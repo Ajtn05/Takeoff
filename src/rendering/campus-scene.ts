@@ -1,22 +1,26 @@
 import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
 import { buildingBase, NORTH, SOUTH } from '../maps/residences';
+import { buildSurroundings } from './surroundings';
 import { buildPaving } from './campus-paving';
 import { buildCampusBuilding } from './campus-buildings';
 import { buildCampusTrees } from './trees';
-import { terrainGeometry, terrainSurface } from './terrain';
+import { createTerrainRaycaster, terrainGeometry, terrainSurface } from './terrain';
 import { buildingHeight, footprintCenter } from '../maps/landmarks';
 
 export function buildCampus(environment: TrainingEnvironment): void {
   const data = environment.map.data!;
   const ground = environment.mesh(terrainGeometry(environment.map), '#ffffff', [0, 0, 0]);
   ground.castShadow = false;
-  ground.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  ground.material = new THREE.MeshLambertMaterial({ vertexColors: true });
   ground.userData.ownedMaterial = ground.userData.noBatch = true;
+  ground.raycast = createTerrainRaycaster(environment.map.terrain!);
   buildPaving(environment);
+  buildSurroundings(environment);
   // Keep the full skyline. Cull small window, mullion and pier geometry by
   // neighborhood, independently for the aerial observer and aircraft camera.
   const details = new Map<string, THREE.Group>();
+  const skipRaycast = () => false as unknown as void;
   function facadeGroup(points: [number, number][]) {
     const [cx, cz] = footprintCenter(points);
     const x = Math.round(cx / 160) * 160,
@@ -29,12 +33,17 @@ export function buildCampus(environment: TrainingEnvironment): void {
       lod.position.set(x, environment.map.ground(x, z), z);
       group.position.copy(lod.position).negate();
       lod.addLevel(group, 0);
-      lod.addLevel(new THREE.Group(), Math.abs(z) < 360 ? 620 : 400);
+      lod.addLevel(new THREE.Group(), Math.abs(z) < 360 ? 395 : 290);
+      // Solid building shells handle raycasting; skip dense window/mullion trims.
+      lod.raycast = skipRaycast;
       environment.group.add(lod);
       details.set(key, group);
     }
     return group;
   }
+  const landmarkIds = new Set(
+    environment.map.spots.map((s) => s.featureId).filter((id): id is number => id !== undefined),
+  );
   for (const feature of data.features) {
     if (feature.kind === 'road' || feature.kind === 'parking') continue;
     if (feature.kind !== 'building') {
@@ -47,15 +56,45 @@ export function buildCampus(environment: TrainingEnvironment): void {
       mesh.castShadow = false;
       continue;
     }
-    const selected = feature.id === environment.spot.featureId;
-    const parent = selected ? environment.subject : environment.group;
-    if (selected) environment.group.add(environment.subject);
+    if (landmarkIds.has(feature.id)) {
+      const landmark = new THREE.Group();
+      const [cx, cz] = footprintCenter(feature.points);
+      const detailGroup = new THREE.Group();
+      const lod = new THREE.LOD();
+      lod.position.set(cx, environment.map.ground(cx, cz), cz);
+      detailGroup.position.copy(lod.position).negate();
+      lod.addLevel(detailGroup, 0);
+      lod.addLevel(new THREE.Group(), Math.abs(cz) < 360 ? 395 : 290);
+      lod.raycast = skipRaycast;
+      buildCampusBuilding(
+        feature,
+        environment.map,
+        landmark,
+        (geometry, color, position, group) => {
+          const m = environment.mesh(geometry, color, position, group);
+          if (group === detailGroup) m.castShadow = false;
+          return m;
+        },
+        detailGroup,
+      );
+      environment.batchStaticMeshes(detailGroup);
+      environment.batchStaticMeshes(landmark);
+      landmark.add(lod);
+      environment.group.add(landmark);
+      environment.landmarks.set(feature.id, { group: landmark, lod });
+      continue;
+    }
+    const detail = facadeGroup(feature.points);
     buildCampusBuilding(
       feature,
       environment.map,
-      parent,
-      (geometry, color, position, group) => environment.mesh(geometry, color, position, group),
-      selected ? parent : facadeGroup(feature.points),
+      environment.group,
+      (geometry, color, position, group) => {
+        const m = environment.mesh(geometry, color, position, group);
+        if (group === detail) m.castShadow = false;
+        return m;
+      },
+      detail,
     );
   }
   environment.forest = buildCampusTrees(environment.map.trees!, environment.group, (color) =>
@@ -75,6 +114,6 @@ export function buildCampus(environment: TrainingEnvironment): void {
     );
   }
   for (const group of details.values()) environment.batchStaticMeshes(group);
-  environment.batchStaticMeshes(environment.group);
-  environment.batchStaticMeshes(environment.subject);
+  // Spatial batching lets frustum culling, shadow passes and rays skip distant campus blocks.
+  environment.batchStaticMeshes(environment.group, 400);
 }

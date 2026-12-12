@@ -9,10 +9,13 @@ import {
 } from '../maps/landmarks';
 import type { CampusFeature, TrainingMap } from '../maps/maps';
 import { buildingBase } from '../maps/residences';
+import { frontFrame, ivory } from '../maps/campus-architecture';
 import { buildFacades } from './campus-facades';
-import { triangleMesh } from './architectural-detail';
+import { beam, triangleMesh } from './architectural-detail';
 import { churchDetail } from './campus-church';
 import { residenceDetail } from './campus-residences';
+import { sportsDetail } from './campus-sports';
+import { COURTS, LS_POOL } from '../maps/campus-facilities';
 import { gymDetail } from './campus-gym';
 
 export type DrawMesh = (
@@ -62,9 +65,51 @@ function roofDetails(part: BuildingPart, base: number, draw: DrawMesh) {
   if (ribs.length) draw(triangleMesh(ribs), '#e8e7df', [0, base, 0]);
 }
 
+// Thin trim follows the same eaves as the solid roofs. Keep these in the
+// nearby detail group, including the exposed edges of the covered courts.
+function roofTrim(part: BuildingPart, base: number, draw: DrawMesh) {
+  const { kind, edge } = part;
+  if (edge && (kind === 'arts' || kind === 'court' || kind === 'crown')) {
+    for (const [i, a] of edge.entries()) {
+      const b = edge[(i + 1) % edge.length];
+      if (kind === 'court') {
+        beam(draw, base - 0.18, a, b, 0.32, ivory);
+      } else {
+        beam(draw, base, a, b, 0.2, kind === 'arts' ? '#aaa89e' : '#879398');
+      }
+    }
+  }
+  if (kind === 'stair' && part.roof.length && part.height > 14) {
+    const peak = part.roof.flat().filter(([, y]) => Math.abs(y - part.height) < 0.01);
+    if (peak.length) {
+      const [x, y, z] = peak[Math.floor(peak.length / 2)];
+      beam(draw, base, [x, y, z], [x, y + 0.95, z], 0.074, '#595d5d');
+    }
+  }
+  if (kind === 'innovation') {
+    const frame = frontFrame(part.points, part.sign![0]);
+    // Parallel panel banks leave the stepped ends and the central
+    // service aisle clear on the Innovation Wing.
+    const panels: RoofFace[] = [];
+    for (let i = 0; i < 24; i++)
+      for (let j = 0; j < 8; j++) {
+        const u = -24.2 + i * 2.1,
+          d = 1.5 + 2.18 * j + (j >= 4 ? 1.12 : 0);
+        const point = (x: number, z: number) =>
+          frame.vertex(u + x, part.height + 0.09 + z * 0.082, d + z);
+        const a = point(0, 0),
+          b = point(2, 0),
+          c = point(2, 1.92),
+          e = point(0, 1.92);
+        panels.push([a, b, c], [c, e, a]);
+      }
+    draw(triangleMesh(panels), '#354357', [0, base, 0]);
+  }
+}
+
 // Custom profiled buildings carry the actual eave line in perimeter order.
 // Close it down to the foundation, including the two curved gym end walls.
-function profiledWalls(edge: Vertex[], bottom: number) {
+function profiledWalls(edge: Vertex[], bottom: number, thickness?: number) {
   const faces: RoofFace[] = [];
   const area = edge.reduce((sum, a, i) => {
     const b = edge[(i + 1) % edge.length];
@@ -73,12 +118,22 @@ function profiledWalls(edge: Vertex[], bottom: number) {
   for (let i = 0; i < edge.length; i++) {
     const a = edge[i],
       b = edge[(i + 1) % edge.length];
-    const c: Vertex = [a[0], bottom, a[2]],
-      d: Vertex = [b[0], bottom, b[2]];
+    const c: Vertex = [a[0], thickness ? a[1] - thickness : bottom, a[2]],
+      d: Vertex = [b[0], thickness ? b[1] - thickness : bottom, b[2]];
     if (area < 0) faces.push([a, c, b], [b, c, d]);
     else faces.push([a, b, c], [b, d, c]);
   }
-  return triangleMesh(faces);
+  const wall = triangleMesh(faces);
+  const uv = wall.getAttribute('uv'),
+    positions = wall.getAttribute('position');
+  for (let i = 0; i < edge.length; i++) {
+    const a = edge[i];
+    for (let j = i * 6; j < (i + 1) * 6; j++) {
+      const distance = Math.hypot(positions.getX(j) - a[0], positions.getZ(j) - a[2]);
+      uv.setXY(j, distance, positions.getY(j));
+    }
+  }
+  return wall;
 }
 
 export function buildCampusBuilding(
@@ -98,14 +153,29 @@ export function buildCampusBuilding(
   const detail: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, facades);
   const parts = buildingParts(feature);
   if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
+  if (feature.id === LS_POOL || COURTS.has(feature.id)) sportsDetail(feature, base, draw);
   for (const model of parts) {
+    if (parts[0].kind !== 'residence') {
+      buildFacades(model, parts, base, detail);
+      roofTrim(model, base, detail);
+    }
     const lowest = model.underside
       ? base + model.underside
       : Math.min(base, ...model.points.map(([x, z]) => map.ground(x, z))) - 0.4;
     if (model.edge || model.kind === 'cupola') {
-      if (model.edge) draw(profiledWalls(model.edge, lowest - base), model.color, [0, base, 0]);
+      if (model.edge)
+        draw(profiledWalls(model.edge, lowest - base, model.thickness), model.color, [0, base, 0]);
       draw(triangleMesh(model.roof), model.roofColor, [0, base, 0]);
-      if (model.underside) {
+      if (model.thickness) {
+        const soffit = triangleMesh(model.roof);
+        // Reverse the winding for the underside, keeping the sloping
+        // clearance identical to the aircraft's collision sampler.
+        const indices: number[] = [];
+        for (let i = 0; i < model.roof.length * 3; i += 3) indices.push(i, i + 2, i + 1);
+        soffit.setIndex(indices);
+        soffit.computeVertexNormals();
+        draw(soffit, model.color, [0, base - model.thickness, 0]);
+      } else if (model.underside) {
         const soffit = new THREE.ShapeGeometry(
           new THREE.Shape(model.points.map(([x, z]) => new THREE.Vector2(x, z))),
         );
@@ -132,7 +202,5 @@ export function buildCampusBuilding(
       roof.rotateX(-Math.PI / 2);
       draw(roof, model.roofColor, [0, base + model.height + 0.025, 0]);
     }
-    if (model.kind !== 'cross' && parts[0].kind !== 'residence')
-      buildFacades(model, parts, base, detail);
   }
 }

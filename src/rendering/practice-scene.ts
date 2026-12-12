@@ -80,8 +80,6 @@ export function buildCourses(environment: TrainingEnvironment): void {
     route.computeLineDistances();
     route.layers.set(2);
     environment.group.add(route);
-    if (course.id !== environment.spot.courseId)
-      environment.label(course.name.toUpperCase(), [course.pad.x, 1, course.pad.z + 3], 8);
     const start = environment.mesh(new THREE.CylinderGeometry(2.5, 2.5, 0.025, 32), course.color, [
       course.pad.x,
       0.005,
@@ -92,8 +90,20 @@ export function buildCourses(environment: TrainingEnvironment): void {
   environment.setCourseProgress(0);
 }
 export function buildPracticeAids(environment: TrainingEnvironment): void {
+  const aids = environment.aidsGroup;
   const { x, z } = environment.spot.pad;
   const base = environment.map.ground(x, z);
+  if (environment.map.id === 'park') {
+    for (const course of PRACTICE_COURSES)
+      if (course.id !== environment.spot.courseId)
+        environment.label(
+          course.name.toUpperCase(),
+          [course.pad.x, 1, course.pad.z + 3],
+          8,
+          true,
+          aids,
+        );
+  }
   if (environment.map.terrain) {
     const point = (radius: number, angle: number): [number, number] => [
       x + Math.sin(angle) * radius,
@@ -104,6 +114,7 @@ export function buildPracticeAids(environment: TrainingEnvironment): void {
       terrainSurface(circle, environment.map, 0.004),
       '#354e55',
       [0, 0, 0],
+      aids,
     ).castShadow = false;
     const rings = Array.from({ length: 48 }, (_, i) =>
       terrainSurface(
@@ -117,7 +128,7 @@ export function buildPracticeAids(environment: TrainingEnvironment): void {
         0.006,
       ),
     );
-    environment.mesh(mergeGeometries(rings), '#e4d9ba', [0, 0, 0]).castShadow = false;
+    environment.mesh(mergeGeometries(rings), '#e4d9ba', [0, 0, 0], aids).castShadow = false;
     rings.forEach((g) => g.dispose());
     for (const [cx, width, depth] of [
       [x - 0.35, 0.08, 1.1],
@@ -137,50 +148,88 @@ export function buildPracticeAids(environment: TrainingEnvironment): void {
         ),
         '#e4d9ba',
         [0, 0, 0],
+        aids,
       ).castShadow = false;
     }
   } else {
-    environment.mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.005, 48), '#354e55', [x, base, z]);
-    const ring = environment.mesh(new THREE.TorusGeometry(1.9, 0.006, 8, 48), '#e4d9ba', [
-      x,
-      base + 0.005,
-      z,
-    ]);
+    const pad = environment.mesh(
+      new THREE.CylinderGeometry(2.3, 2.3, 0.005, 48),
+      '#354e55',
+      [x, base, z],
+      aids,
+    );
+    pad.castShadow = false;
+    const ring = environment.mesh(
+      new THREE.TorusGeometry(1.9, 0.006, 8, 48),
+      '#e4d9ba',
+      [x, base + 0.005, z],
+      aids,
+    );
     ring.rotation.x = Math.PI / 2;
-    environment.box([0.08, 0.004, 1.1], '#e4d9ba', [x - 0.35, base + 0.005, z]);
-    environment.box([0.08, 0.004, 1.1], '#e4d9ba', [x + 0.35, base + 0.005, z]);
-    environment.box([0.7, 0.004, 0.08], '#e4d9ba', [x, base + 0.005, z]);
+    ring.castShadow = false;
+    for (const [size, pos] of [
+      [
+        [0.08, 0.004, 1.1],
+        [x - 0.35, base + 0.005, z],
+      ],
+      [
+        [0.08, 0.004, 1.1],
+        [x + 0.35, base + 0.005, z],
+      ],
+      [
+        [0.7, 0.004, 0.08],
+        [x, base + 0.005, z],
+      ],
+    ] as [[number, number, number], [number, number, number]][]) {
+      environment.box(size, '#e4d9ba', pos, aids).castShadow = false;
+    }
   }
+  environment.batchStaticMeshes(aids);
   if (!environment.spot.courseId && !environment.map.circuit) {
     const markerPosition = translationMarker(environment.spot, environment.map.ground);
     const marker = environment.mesh(
       new THREE.TorusGeometry(1, 0.055, 8, 40),
       '#e6b95c',
       markerPosition,
+      aids,
     );
+    marker.castShadow = false;
     marker.layers.set(2);
-    environment.label('02  ·  TRANSLATE', [
-      markerPosition[0],
-      markerPosition[1] + 2,
-      markerPosition[2],
-    ]);
+    environment.label(
+      '02  ·  TRANSLATE',
+      [markerPosition[0], markerPosition[1] + 2, markerPosition[2]],
+      5,
+      true,
+      aids,
+    );
   }
-  if (!environment.spot.courseId) environment.label('HOME', [x, base + 1.2, z + 2]);
-  if (environment.map.id === 'park') environment.label('PHOTO SUBJECT', [0, 6.2, -13]);
+  if (!environment.spot.courseId) environment.label('HOME', [x, base + 1.2, z + 2], 5, true, aids);
+  if (environment.map.id === 'park')
+    environment.label('PHOTO SUBJECT', [0, 6.2, -13], 5, true, aids);
   const b = environment.map.bounds;
-  const points = (
-    b.footprint ?? [
-      [b.minX, b.minZ],
-      [b.maxX, b.minZ],
-      [b.maxX, b.maxZ],
-      [b.minX, b.maxZ],
-    ]
-  ).map(([px, pz]) => new THREE.Vector3(px, environment.map.ground(px, pz) + 0.12, pz));
+  const boundary = b.footprint ?? [
+    [b.minX, b.minZ],
+    [b.maxX, b.minZ],
+    [b.maxX, b.maxZ],
+    [b.minX, b.maxZ],
+  ];
+  // A long edge would disappear into hills if sampled only at the corners.
+  const points = boundary.flatMap(([x, z], i) => {
+    const [endX, endZ] = boundary[(i + 1) % boundary.length];
+    const n = environment.map.terrain
+      ? Math.max(1, Math.ceil(Math.hypot(endX - x, endZ - z) / 6))
+      : 1;
+    return Array.from({ length: n }, (_, j) => {
+      const px = x + ((endX - x) * j) / n,
+        pz = z + ((endZ - z) * j) / n;
+      return new THREE.Vector3(px, environment.map.ground(px, pz) + 0.12, pz);
+    });
+  });
   points.push(points[0].clone());
   const outline = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints(points),
     new THREE.LineBasicMaterial({ color: '#e8c783' }),
   );
   outline.layers.set(2);
-  environment.group.add(outline);
+  aids.add(outline);
 }

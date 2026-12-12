@@ -29,6 +29,10 @@ export async function mount(app: HTMLElement): Promise<void> {
   const renderView = bindGameView(app);
   const world = new RushWorld(getElement('game-stage'), getElement('game-camera'));
   let run = createRushRun();
+  const prevDrone = { ...run.drone };
+  const renderDrone = { ...run.drone };
+  let prevDistance = run.distance;
+  const renderRun = { ...run, drone: renderDrone };
   let best = readBestScore();
   let newBest = false;
   let paused = true;
@@ -59,6 +63,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (source === 'phone' && (!connectedPhone || !remote.fresh(performance.now())))
       return 'Pair your phone and enable its controls before starting.';
   };
+  let previous = performance.now();
   const start = () => {
     if (run.phase === 'over')
       return { ok: false, message: 'Restart the run on the laptop to fly again.' };
@@ -67,6 +72,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     keyboard.clear();
     launchRush(run);
     paused = false;
+    previous = performance.now();
     reason = run.phase === 'takeoff' ? 'Taking off. The course starts at 6 m.' : 'Run in progress';
     updateUI();
     getElement('game-stage').focus({ preventScroll: true });
@@ -83,6 +89,8 @@ export async function mount(app: HTMLElement): Promise<void> {
     best = saveBestScore(run.score);
     pause('Run reset. Launch when ready.');
     run = createRushRun();
+    Object.assign(prevDrone, run.drone);
+    prevDistance = run.distance;
     captures = 0;
     newBest = false;
     world.resetCamera();
@@ -228,7 +236,6 @@ export async function mount(app: HTMLElement): Promise<void> {
   updateUI();
   // Rendering and keyboard play do not wait for the pairing service.
   void pairing.connect();
-  let previous = performance.now();
   let lastStatus = 0;
   let animationTime = 0;
   const clock = new FlightClock();
@@ -238,9 +245,11 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Resume when ready.');
     if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
+    const input = !paused ? (source === 'phone' ? remote.read(now) : keyboard.read()) : undefined;
     clock.advance(elapsed, paused, (seconds) => {
-      const input = source === 'phone' ? remote.read(now) : keyboard.read();
-      const events = stepRush(run, input, seconds);
+      Object.assign(prevDrone, run.drone);
+      prevDistance = run.distance;
+      const events = stepRush(run, input!, seconds);
       animationTime += seconds * 1000;
       for (const event of events) {
         getElement('game-feedback').textContent = event.message;
@@ -252,7 +261,36 @@ export async function mount(app: HTMLElement): Promise<void> {
     });
     if (now > feedbackUntil && getElement('game-feedback').textContent)
       getElement('game-feedback').textContent = '';
-    world.update(run, Math.min(elapsed / 1000, 0.05), animationTime);
+    const frameDt = Math.min(elapsed / 1000, 0.05);
+    const active = !paused && run.phase !== 'ready' && run.phase !== 'over';
+    const alpha = active ? clock.alpha : 1;
+    let displayRun = run;
+    if (active && alpha < 1) {
+      const curr = run.drone;
+      const dHeading = ((curr.heading - prevDrone.heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      renderDrone.x = prevDrone.x + (curr.x - prevDrone.x) * alpha;
+      renderDrone.y = prevDrone.y + (curr.y - prevDrone.y) * alpha;
+      renderDrone.z = prevDrone.z + (curr.z - prevDrone.z) * alpha;
+      renderDrone.vx = curr.vx;
+      renderDrone.vy = curr.vy;
+      renderDrone.vz = curr.vz;
+      renderDrone.heading = (prevDrone.heading + dHeading * alpha + Math.PI * 2) % (Math.PI * 2);
+      renderDrone.yawVelocity = curr.yawVelocity;
+      renderDrone.gimbal = prevDrone.gimbal + (curr.gimbal - prevDrone.gimbal) * alpha;
+      renderDrone.bank = prevDrone.bank + (curr.bank - prevDrone.bank) * alpha;
+      renderDrone.pitch = prevDrone.pitch + (curr.pitch - prevDrone.pitch) * alpha;
+      renderDrone.mode = curr.mode;
+      renderDrone.collision = curr.collision;
+      renderRun.phase = run.phase;
+      renderRun.gates = run.gates;
+      renderRun.distance = prevDistance + (run.distance - prevDistance) * alpha;
+      displayRun = renderRun;
+    } else if (!active) {
+      Object.assign(prevDrone, run.drone);
+      prevDistance = run.distance;
+    }
+    const visualTime = active ? animationTime + alpha * (1000 / 60) : animationTime;
+    world.update(displayRun, frameDt, visualTime);
     world.render();
     if (now - lastStatus > STATUS_INTERVAL_MS) {
       lastStatus = now;

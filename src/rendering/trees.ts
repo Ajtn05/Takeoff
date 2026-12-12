@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import type { AcaciaTree } from '../maps/vegetation';
 
+const _rayBox = new THREE.Box3();
+const _rayHit = new THREE.Vector3();
+function raycastInstancedPatch(
+  this: THREE.InstancedMesh,
+  raycaster: THREE.Raycaster,
+  intersects: THREE.Intersection[],
+): void {
+  if (this.boundingBox === null) this.computeBoundingBox();
+  _rayBox.copy(this.boundingBox!).applyMatrix4(this.matrixWorld);
+  if (!_rayBox.containsPoint(raycaster.ray.origin)) {
+    if (raycaster.ray.intersectBox(_rayBox, _rayHit) === null) return;
+    if (raycaster.ray.origin.distanceToSquared(_rayHit) > raycaster.far * raycaster.far) return;
+  }
+  THREE.InstancedMesh.prototype.raycast.call(this, raycaster, intersects);
+}
+
 export function buildCampusTrees(
   trees: AcaciaTree[],
   parent: THREE.Object3D,
@@ -38,7 +54,11 @@ export function buildCampusTrees(
   }
   crownGeometry.computeVertexNormals();
   const crownMaterial = material('#416f3a').clone();
-  if (crownMaterial instanceof THREE.MeshStandardMaterial) crownMaterial.color.set('#ffffff');
+  if (
+    crownMaterial instanceof THREE.MeshStandardMaterial ||
+    crownMaterial instanceof THREE.MeshLambertMaterial
+  )
+    crownMaterial.color.set('#ffffff');
   const shades = ['#325c36', '#416f3a', '#578341'].map((color) => new THREE.Color(color));
   // Local instance batches let rendering, shadows and camera rays skip distant groves.
   for (const patch of patches.values()) {
@@ -61,8 +81,13 @@ export function buildCampusTrees(
       matrix.compose(position, rotation, scale);
       trunks.setMatrixAt(i, matrix);
     });
+    trunks.computeBoundingBox();
+    trunks.computeBoundingSphere();
+    trunks.raycast = raycastInstancedPatch;
     trunks.name = 'Acacia trunks and swept branches';
-    trunks.castShadow = trunks.receiveShadow = true;
+    // Wide canopies already cast the ground and facade shadows beneath each tree.
+    trunks.castShadow = false;
+    trunks.receiveShadow = true;
     forest.add(trunks);
     const crowns = patch.flatMap((tree) => tree.crowns);
     const canopy = new THREE.InstancedMesh(crownGeometry, crownMaterial, crowns.length);
@@ -74,6 +99,9 @@ export function buildCampusTrees(
       canopy.setMatrixAt(i, matrix);
       canopy.setColorAt(i, shades[c.shade]);
     });
+    canopy.computeBoundingBox();
+    canopy.computeBoundingSphere();
+    canopy.raycast = raycastInstancedPatch;
     canopy.userData.ownedMaterial = true;
     canopy.name = 'Raised acacia canopy';
     canopy.castShadow = canopy.receiveShadow = true;

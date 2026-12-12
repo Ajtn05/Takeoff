@@ -43,12 +43,22 @@ test('academic wings match the campus footprints and pitched roofs cover them wi
       const total = parts
         .filter(
           (p) =>
-            !['ramp', 'canopy', 'column', 'dormLink', 'dormStair', 'basin', 'planter'].includes(
-              p.kind,
-            ),
+            ![
+              'crown',
+              'ramp',
+              'canopy',
+              'column',
+              'dormLink',
+              'dormStair',
+              'basin',
+              'planter',
+            ].includes(p.kind),
         )
         .reduce((s, p) => s + area(p.points), 0);
-      const plan = area(f.points) - (f.courtyard ? area(f.courtyard) : 0);
+      const plan =
+        area(f.points) -
+        (f.courtyard ? area(f.courtyard) : 0) -
+        (f.secondCourtyard ? area(f.secondCourtyard) : 0);
       assert.ok(Math.abs(total - plan) < 0.01, f.name + ' ' + [total, plan]);
     }
     for (const p of parts) {

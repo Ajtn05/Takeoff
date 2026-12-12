@@ -3,7 +3,15 @@ import '../styles/practice.css';
 import { FlightClock, MAX_FRAME_MS, STATUS_INTERVAL_MS } from '../flight/clock';
 import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
 import { KeyboardInput, RemoteInput } from '../flight/input';
-import { initialState, stepFlight, takeoff, land, aircraftEnvelope } from '../flight/simulation';
+import {
+  initialState,
+  stepFlight,
+  takeoff,
+  land,
+  aircraftEnvelope,
+  type DroneState,
+  type Obstacle,
+} from '../flight/simulation';
 import { PhonePairing } from '../network/pairing';
 import { PRACTICE_PAIRING_COPY } from '../ui/pairing-copy';
 import { practiceMarkup } from '../ui/templates/practice';
@@ -64,6 +72,12 @@ export async function mount(app: HTMLElement): Promise<void> {
   let treesVisible = readPreference('trainer-trees-visible') !== 'false';
   world.setTreesVisible(treesVisible);
   let obstacles = flightObstacles(activeMap, treesVisible);
+  let rallyObstacles: Obstacle[] = [];
+  const syncObstacles = (next: Obstacle[]) => {
+    obstacles = next;
+    rallyObstacles = next.slice();
+  };
+  syncObstacles(obstacles);
   let droneSettings = parseDroneSettings(readPreference(PROFILE_STORAGE_KEY));
   let model = selectedAircraft(droneSettings).id;
   const envelope = () => aircraftEnvelope(model);
@@ -106,11 +120,14 @@ export async function mount(app: HTMLElement): Promise<void> {
     return launch;
   };
   let state = launchState();
+  const prevState: DroneState = { ...state };
+  const renderState: DroneState = { ...state };
   let paused = true;
   let reason = 'Take off to begin.';
   let course = PRACTICE_COURSES.find((route) => route.id === spot.courseId);
   let nextGate = 0;
   let rally: RallySession | undefined;
+  let prevRallyDistance = 0;
   const updateCourse = () => {
     const panel = getElement('course-progress');
     panel.hidden = !course && !rally;
@@ -176,11 +193,13 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (source === 'phone' && (!connectedPhone || !remote.fresh(performance.now())))
       return 'Pair a phone and enable its controls before starting.';
   };
+  let previous = performance.now();
   const start = () => {
     const blocked = startBlock();
     if (blocked) return { ok: false, message: blocked };
     keyboard.clear();
     paused = false;
+    previous = performance.now();
     reason = 'Practice in progress.';
     return { ok: true, message: reason };
   };
@@ -246,8 +265,10 @@ export async function mount(app: HTMLElement): Promise<void> {
     pause(message);
     placeAircraft();
     state = launchState();
+    Object.assign(prevState, state);
     world.resetTrail();
     rally = activeMap.circuit ? initialRallySession() : undefined;
+    prevRallyDistance = 0;
     world.updateRally(0);
     nextGate = 0;
     updateCourse();
@@ -306,11 +327,14 @@ export async function mount(app: HTMLElement): Promise<void> {
   getElement('trees').onclick = () => {
     treesVisible = !treesVisible;
     world.setTreesVisible(treesVisible);
-    obstacles = flightObstacles(activeMap, treesVisible);
+    syncObstacles(flightObstacles(activeMap, treesVisible));
     if (state.mode === 'grounded' && droneSettings.aircraftType === 'helicopter') {
       const pad = spot.pad;
       placeAircraft();
-      if (pad.x !== spot.pad.x || pad.z !== spot.pad.z) state = launchState();
+      if (pad.x !== spot.pad.x || pad.z !== spot.pad.z) {
+        state = launchState();
+        Object.assign(prevState, state);
+      }
     }
     getElement('trees').setAttribute('aria-pressed', String(treesVisible));
     savePreference('trainer-trees-visible', String(treesVisible));
@@ -319,12 +343,15 @@ export async function mount(app: HTMLElement): Promise<void> {
     profile.speed = Number((event.target as HTMLSelectElement).value);
   };
   getElement<HTMLInputElement>('gimbal').oninput = (event) => {
-    if (source === 'keyboard') state.gimbal = Number((event.target as HTMLInputElement).value);
+    if (source === 'keyboard') {
+      state.gimbal = Number((event.target as HTMLInputElement).value);
+      prevState.gimbal = state.gimbal;
+    }
   };
   const applyMap = () => {
     course = PRACTICE_COURSES.find((route) => route.id === spot.courseId);
     getElement('stage').dataset.tracking = String(Boolean(activeMap.circuit));
-    obstacles = flightObstacles(activeMap, treesVisible);
+    syncObstacles(flightObstacles(activeMap, treesVisible));
     placeAircraft(true);
     resetFlight('Location changed. Take off when ready.');
     getElement('trees').hidden = activeMap.id !== 'ateneo';
@@ -332,7 +359,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     getElement('silverstone-credit').hidden = activeMap.id !== 'silverstone';
     const b = activeMap.bounds;
     getElement('map-boundary').textContent =
-      `${activeMap.id === 'ateneo' ? 'Loyola Heights campus' : `${b.maxX - b.minX} × ${b.maxZ - b.minZ} m`} · ${b.ceiling} m ceiling`;
+      `${activeMap.id === 'ateneo' ? 'Loyola Heights, Katipunan & Marikina · ' : ''}${b.maxX - b.minX} × ${b.maxZ - b.minZ} m · ${b.ceiling} m ceiling`;
     setMapTip(spot.tip);
     setObserverMode(activeMap.id === 'ateneo' || Boolean(course) ? 'follow' : 'fixed');
     populateSpots();
@@ -484,7 +511,6 @@ export async function mount(app: HTMLElement): Promise<void> {
     },
   });
   void pairing.connect();
-  let previous = performance.now();
   let lastStatus = 0;
   let frames = 0;
   let fps = 0;
@@ -504,37 +530,49 @@ export async function mount(app: HTMLElement): Promise<void> {
     lastInputSeq: remote.sequence,
   });
   const clock = new FlightClock();
+  const stepBefore = { x: 0, y: 0, z: 0 };
   const frame = (now: number) => {
     const elapsed = now - previous;
     previous = now;
     if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Start practice to resume.');
     if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
-    let trackingSeconds = 0,
-      flightSeconds = 0;
+    let trackingSeconds = 0;
+    const controls = !paused
+      ? source === 'phone'
+        ? remote.read(now)
+        : keyboard.read()
+      : undefined;
+    const currentEnvelope = envelope();
     clock.advance(elapsed, paused, (seconds) => {
-      const before = { x: state.x, y: state.y, z: state.z };
-      flightSeconds += seconds;
+      Object.assign(prevState, state);
+      stepBefore.x = state.x;
+      stepBefore.y = state.y;
+      stepBefore.z = state.z;
       const wasFlying = state.mode === 'flying';
       const circuit = activeMap.circuit;
-      if (rally && wasFlying) advanceRally(rally, seconds, circuit!.pose);
-      const flightObstaclesNow = rally
-        ? [
-            ...obstacles,
-            rallyCarObstacle(circuit!.pose(rally.distance), circuit!.car, circuit!.carName),
-          ]
-        : obstacles;
+      if (rally) {
+        prevRallyDistance = rally.distance;
+        if (wasFlying) advanceRally(rally, seconds, circuit!.pose);
+        rallyObstacles[obstacles.length] = rallyCarObstacle(
+          circuit!.pose(rally.distance),
+          circuit!.car,
+          circuit!.carName,
+        );
+      }
       stepFlight(
         state,
-        source === 'phone' ? remote.read(now) : keyboard.read(),
+        controls!,
         seconds,
         profile,
-        flightObstaclesNow,
+        rally ? rallyObstacles : obstacles,
         activeMap.bounds,
         activeMap.ground,
-        envelope(),
+        currentEnvelope,
       );
       if (state.mode === 'collided') {
+        Object.assign(prevState, state);
+        if (rally) prevRallyDistance = rally.distance;
         pause(`Collision with ${state.collision}. Reset the flight to try again.`);
         getElement('collision-details').textContent =
           `Hit ${state.collision}. Reset to the launch point.`;
@@ -543,7 +581,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         return false;
       }
       if (course && wasFlying && state.mode === 'flying') {
-        const advanced = advanceCourse(course, nextGate, before, state, envelope());
+        const advanced = advanceCourse(course, nextGate, stepBefore, state, currentEnvelope);
         if (advanced !== nextGate) {
           nextGate = advanced;
           updateCourse();
@@ -552,8 +590,40 @@ export async function mount(app: HTMLElement): Promise<void> {
       if (rally && wasFlying && state.mode === 'flying') trackingSeconds += seconds;
       return true;
     });
-    if (rally) world.updateRally(rally.distance);
-    world.update(state, paused ? 0 : now, flightSeconds);
+    const frameDt = Math.min(elapsed / 1000, 0.05);
+    const activeFlight = !paused && state.mode !== 'collided';
+    const alpha = activeFlight ? clock.alpha : 1;
+    let displayState = state;
+    if (activeFlight && alpha < 1) {
+      const dHeading =
+        ((state.heading - prevState.heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      renderState.x = prevState.x + (state.x - prevState.x) * alpha;
+      renderState.y = prevState.y + (state.y - prevState.y) * alpha;
+      renderState.z = prevState.z + (state.z - prevState.z) * alpha;
+      renderState.vx = state.vx;
+      renderState.vy = state.vy;
+      renderState.vz = state.vz;
+      renderState.heading = (prevState.heading + dHeading * alpha + Math.PI * 2) % (Math.PI * 2);
+      renderState.yawVelocity = state.yawVelocity;
+      renderState.gimbal = prevState.gimbal + (state.gimbal - prevState.gimbal) * alpha;
+      renderState.bank = prevState.bank + (state.bank - prevState.bank) * alpha;
+      renderState.pitch = prevState.pitch + (state.pitch - prevState.pitch) * alpha;
+      renderState.mode = state.mode;
+      renderState.collision = state.collision;
+      displayState = renderState;
+    } else if (paused) {
+      Object.assign(prevState, state);
+      if (rally) prevRallyDistance = rally.distance;
+    }
+    if (rally) {
+      const displayDistance =
+        activeFlight && alpha < 1
+          ? prevRallyDistance + (rally.distance - prevRallyDistance) * alpha
+          : rally.distance;
+      world.updateRally(displayDistance);
+    }
+    const rotorSeconds = activeFlight && state.mode !== 'grounded' ? frameDt : 0;
+    world.update(displayState, paused ? 0 : now, rotorSeconds, frameDt);
     world.render();
     if (rally && trackingSeconds) recordTracking(rally, trackingSeconds, world.subjectInFrame());
     if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {

@@ -4,7 +4,7 @@ import { campusMaterial } from './campus-materials';
 
 export class SceneBuilder {
   readonly group = new THREE.Group();
-  private materials = new Map<string, THREE.MeshStandardMaterial>();
+  private materials = new Map<string, THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>();
   material(color: string) {
     if (!this.materials.has(color)) this.materials.set(color, campusMaterial(color));
     return this.materials.get(color)!;
@@ -29,7 +29,13 @@ export class SceneBuilder {
   ) {
     return this.mesh(new THREE.BoxGeometry(...size), color, position, parent);
   }
-  label(text: string, position: [number, number, number], width = 5, observerOnly = true) {
+  label(
+    text: string,
+    position: [number, number, number],
+    width = 5,
+    observerOnly = true,
+    parent: THREE.Object3D = this.group,
+  ) {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 100;
@@ -50,11 +56,23 @@ export class SceneBuilder {
     sprite.position.set(...position);
     sprite.scale.set(width, width / 5, 1);
     sprite.layers.set(observerOnly ? 2 : 0);
-    this.group.add(sprite);
+    parent.add(sprite);
   }
-  batchStaticMeshes(group: THREE.Group) {
-    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    for (const object of [...group.children]) {
+  batchStaticMeshes(group: THREE.Group, cellSize = 0) {
+    interface Batch {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      geometries: THREE.BufferGeometry[];
+      allIndexed: boolean;
+      anyIndexed: boolean;
+    }
+    const batches = new Map<string, Batch>();
+    const materialIds = new Map<THREE.Material, number>();
+    const kept: THREE.Object3D[] = [];
+    const geometryRefs = new Map<THREE.BufferGeometry, number>();
+    for (let i = 0; i < group.children.length; i++) {
+      const object = group.children[i];
       if (
         !(object instanceof THREE.Mesh) ||
         object instanceof THREE.InstancedMesh ||
@@ -63,22 +81,74 @@ export class SceneBuilder {
         Array.isArray(object.material)
       )
         continue;
-      object.updateMatrix();
-      const geometry = object.geometry.index
-        ? object.geometry.toNonIndexed()
-        : object.geometry.clone();
-      geometry.applyMatrix4(object.matrix);
-      const geometries = batches.get(object.material) ?? [];
-      geometries.push(geometry);
-      batches.set(object.material, geometries);
-      object.geometry.dispose();
-      group.remove(object);
+      geometryRefs.set(object.geometry, (geometryRefs.get(object.geometry) ?? 0) + 1);
     }
-    for (const [material, geometries] of batches) {
-      const geometry = mergeGeometries(geometries);
-      geometries.forEach((g) => g.dispose());
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = mesh.receiveShadow = true;
+    for (let i = 0; i < group.children.length; i++) {
+      const object = group.children[i];
+      if (
+        !(object instanceof THREE.Mesh) ||
+        object instanceof THREE.InstancedMesh ||
+        object.userData.noBatch ||
+        object.userData.ownedMaterial ||
+        Array.isArray(object.material)
+      ) {
+        kept.push(object);
+        continue;
+      }
+      object.updateMatrix();
+      const shared = (geometryRefs.get(object.geometry) ?? 0) > 1;
+      const geometry = shared ? object.geometry.clone() : object.geometry;
+      geometry.applyMatrix4(object.matrix);
+      let matId = materialIds.get(object.material);
+      if (matId === undefined) {
+        matId = materialIds.size;
+        materialIds.set(object.material, matId);
+      }
+      let cellKey = '';
+      if (cellSize > 0) {
+        const pos = geometry.getAttribute('position');
+        const cx = pos.count > 0 ? pos.getX(0) : object.position.x;
+        const cz = pos.count > 0 ? pos.getZ(0) : object.position.z;
+        cellKey = `|${Math.floor(cx / cellSize)},${Math.floor(cz / cellSize)}`;
+      }
+      const key = `${matId}|${object.castShadow ? 1 : 0}|${object.receiveShadow ? 1 : 0}${cellKey}`;
+      let batch = batches.get(key);
+      if (!batch) {
+        batch = {
+          material: object.material,
+          castShadow: object.castShadow,
+          receiveShadow: object.receiveShadow,
+          geometries: [],
+          allIndexed: true,
+          anyIndexed: false,
+        };
+        batches.set(key, batch);
+      }
+      const indexed = geometry.index !== null;
+      batch.allIndexed &&= indexed;
+      batch.anyIndexed ||= indexed;
+      batch.geometries.push(geometry);
+      object.parent = null;
+    }
+    group.children = kept;
+    for (const [geometry, count] of geometryRefs) if (count > 1) geometry.dispose();
+    for (const batch of batches.values()) {
+      const source =
+        batch.anyIndexed && !batch.allIndexed
+          ? batch.geometries.map((g) => {
+              if (!g.index) return g;
+              const nonIndexed = g.toNonIndexed();
+              g.dispose();
+              return nonIndexed;
+            })
+          : batch.geometries;
+      const geometry = mergeGeometries(source);
+      for (let i = 0; i < source.length; i++) source[i].dispose();
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, batch.material);
+      mesh.castShadow = batch.castShadow;
+      mesh.receiveShadow = batch.receiveShadow;
       group.add(mesh);
     }
   }

@@ -6,7 +6,6 @@ export type Facade =
   | 'buttress'
   | 'cross'
   | 'belfry'
-  | 'arete'
   | 'library'
   | 'oldLibrary'
   | 'ricci'
@@ -32,7 +31,21 @@ export type Facade =
   | 'mvp'
   | 'laboratory'
   | 'pavilion'
-  | 'generic';
+  | 'arts'
+  | 'innovation'
+  | 'social'
+  | 'faber'
+  | 'court'
+  | 'pool'
+  | 'theater'
+  | 'sports'
+  | 'chapel'
+  | 'school'
+  | 'grade'
+  | 'institute'
+  | 'service'
+  | 'dome'
+  | 'crown';
 
 export type Vertex = [number, number, number];
 export type RoofFace = [Vertex, Vertex, Vertex];
@@ -50,6 +63,8 @@ export interface BuildingPart {
   sign?: [edge: number, name: string];
   solar?: boolean;
   underside?: number;
+  /** A thin sloping roof with the underside following the roof triangles. */
+  thickness?: number;
 }
 
 export function footprintCenter(points: MapPoint[]): MapPoint {
@@ -83,7 +98,11 @@ export function pitched(
 }
 
 // The mesh and the flight surface use the same triangles, including the hip ends.
-export function roofHeight(part: BuildingPart, x: number, z: number): number {
+export function roofHeight(
+  part: Pick<BuildingPart, 'roof' | 'wallHeight' | 'height'>,
+  x: number,
+  z: number,
+): number {
   if (!part.roof.length) return part.height;
   for (const [a, b, c] of part.roof) {
     const det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
@@ -115,4 +134,20 @@ export function facadeFrame(left: MapPoint, right: MapPoint) {
     (x - cx) * uz - (z - cz) * ux,
   ];
   return { span, point, vertex, local, yaw: Math.atan2(-uz, ux) };
+}
+
+export function rectangle(
+  frame: ReturnType<typeof facadeFrame>,
+  u: number,
+  depth: number,
+  w: number,
+  d: number,
+) {
+  const { point } = frame;
+  return [
+    point(u - w / 2, depth - d / 2),
+    point(u + w / 2, depth - d / 2),
+    point(u + w / 2, depth + d / 2),
+    point(u - w / 2, depth + d / 2),
+  ];
 }

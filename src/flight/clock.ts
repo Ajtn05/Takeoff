@@ -5,6 +5,10 @@ export const STATUS_INTERVAL_MS = 100;
 export class FlightClock {
   private accumulator = 0;
 
+  get alpha(): number {
+    return this.accumulator / FLIGHT_STEP_SECONDS;
+  }
+
   advance(elapsedMs: number, paused: boolean, step: (seconds: number) => boolean): void {
     if (paused) {
       this.accumulator = 0;

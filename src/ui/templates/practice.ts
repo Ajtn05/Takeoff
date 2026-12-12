@@ -297,8 +297,9 @@ export function practiceMarkup(): string {
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
         >OpenStreetMap contributors</a
       >
-      · <a href="/data/ateneo-campus.json" download>Campus data (ODbL)</a> · elevation courtesy of
-      USGS via
+      · <a href="/data/ateneo-campus.json" download>Campus data (ODbL)</a> ·
+      <a href="/data/ateneo-surroundings.json" download>Surroundings (ODbL)</a> · elevation courtesy
+      of USGS via
       <a
         href="https://registry.opendata.aws/terrain-tiles/"
         target="_blank"

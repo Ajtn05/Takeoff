@@ -10,6 +10,8 @@ import { createHelicopter } from './helicopter';
 import { TrainingEnvironment } from './training-environment';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
+const MAX_TRAIL_POINTS = 400;
+const MAX_TRAIL_STEP_SQ = 0.3 * 0.3;
 export class TrainingWorld {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.01, 2500);
@@ -19,26 +21,50 @@ export class TrainingWorld {
   private aircraft!: Aircraft;
   private aidCamera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.15, 12);
   private frustum = new THREE.CameraHelper(this.aidCamera);
+  private directionPositions = new Float32Array(6);
+  private directionAttribute = new THREE.BufferAttribute(this.directionPositions, 3).setUsage(
+    THREE.DynamicDrawUsage,
+  );
   private direction = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+    new THREE.BufferGeometry().setAttribute('position', this.directionAttribute),
     new THREE.LineBasicMaterial({ color: 0xe8ac49 }),
   );
+  private trailPositions = new Float32Array(MAX_TRAIL_POINTS * 3);
+  private trailAttribute = new THREE.BufferAttribute(this.trailPositions, 3).setUsage(
+    THREE.DynamicDrawUsage,
+  );
   private trail = new THREE.Line(
-    new THREE.BufferGeometry(),
+    new THREE.BufferGeometry().setAttribute('position', this.trailAttribute),
     new THREE.LineBasicMaterial({ color: 0x428980, transparent: true, opacity: 0.65 }),
   );
-  private trailPoints: THREE.Vector3[] = [];
+  private trailCount = 0;
+  private lastTrailPoint = new THREE.Vector3(NaN, NaN, NaN);
   private model: AircraftModel = 'generic';
   private orbitNeedsReset = true;
   private ray = new THREE.Raycaster();
-  private photoTarget = new THREE.WebGLRenderTarget(1280, 720);
+  private rayHits: THREE.Intersection[] = [];
+  private rayBox = new THREE.Box3();
+  private rayBoxHit = new THREE.Vector3();
+  private photoTarget?: THREE.WebGLRenderTarget;
+  private photoPixels?: Uint8Array;
+  private photoCanvas?: HTMLCanvasElement;
   private pixelRatio = Math.min(devicePixelRatio, 2);
   private environment = new TrainingEnvironment();
-  private shadowPose: number[] = [];
+  private hasShadowPose = false;
+  private lastShadowX = 0;
+  private lastShadowY = 0;
+  private lastShadowZ = 0;
+  private lastShadowHeading = 0;
+  private lastShadowPitch = 0;
+  private lastShadowBank = 0;
+  private lastShadowRally = 0;
   private lastShadowUpdate = 0;
   private aidPosition = new THREE.Vector3(NaN, NaN, NaN);
   private aidRotation = new THREE.Quaternion();
-  private framingPose: number[] = [];
+  private hasFramingPose = false;
+  private lastFramingPos = new THREE.Vector3();
+  private lastFramingQuat = new THREE.Quaternion();
+  private lastFramingAspect = 0;
   private framingResult = false;
   private map = PRACTICE_MAP;
   private spot = PRACTICE_MAP.spots[0];
@@ -55,8 +81,47 @@ export class TrainingWorld {
   private followNeedsSnap = true;
   private updatingControls = false;
   private lastState?: DroneState;
+  private flightPanel: HTMLElement | null;
+  private scratchFollowFocus = new THREE.Vector3();
+  private scratchFollowDesired = new THREE.Vector3();
+  private scratchCloseupFocus = new THREE.Vector3();
+  private scratchCloseupOffset = new THREE.Vector3();
+  private scratchDirection = new THREE.Vector3();
+  private scratchProjected = new THREE.Vector3();
+  private scratchDelta = new THREE.Vector3();
+  private scratchDirNorm = new THREE.Vector3();
   onFollowCustomChange?: (custom: boolean) => void;
-  aids = true;
+  private _aids = true;
+  private dirty = true;
+  private lastRenderX = NaN;
+  private lastRenderY = NaN;
+  private lastRenderZ = NaN;
+  private lastRenderHeading = NaN;
+  private lastRenderPitch = NaN;
+  private lastRenderBank = NaN;
+  private lastRenderGimbal = NaN;
+  private lastRenderMode = '';
+  private lastShowAids = true;
+  private lastObserverPos = new THREE.Vector3(NaN, NaN, NaN);
+  private lastObserverQuat = new THREE.Quaternion(NaN, NaN, NaN, NaN);
+  private lastStageW = 0;
+  private lastStageH = 0;
+  private lastObsL = 0;
+  private lastObsT = 0;
+  private lastObsW = 0;
+  private lastObsH = 0;
+  private lastCamL = 0;
+  private lastCamT = 0;
+  private lastCamW = 0;
+  private lastCamH = 0;
+  get aids(): boolean {
+    return this._aids;
+  }
+  set aids(value: boolean) {
+    if (this._aids === value) return;
+    this._aids = value;
+    this.dirty = true;
+  }
   private observerMode: ObserverMode = 'fixed';
   get overview(): boolean {
     return this.observerMode === 'overview';
@@ -70,10 +135,12 @@ export class TrainingWorld {
     private observerView: HTMLElement,
     private cameraView: HTMLElement,
   ) {
+    this.flightPanel = stage.querySelector<HTMLElement>('#flight-panel');
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       logarithmicDepthBuffer: true,
+      powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -96,6 +163,7 @@ export class TrainingWorld {
     const observerKeys = document.createElement('div');
     this.observerControls.listenToKeyEvents(observerKeys);
     this.observerControls.addEventListener('change', () => {
+      this.dirty = true;
       if (this.observerMode === 'fixed') {
         this.fixedPosition.copy(this.observer.position);
         this.fixedTarget.copy(this.observerControls.target);
@@ -162,7 +230,10 @@ export class TrainingWorld {
     this.observer.layers.enable(2);
     this.frustum.layers.set(2);
     this.direction.layers.set(2);
+    this.direction.frustumCulled = false;
     this.trail.layers.set(2);
+    this.trail.frustumCulled = false;
+    this.trail.geometry.setDrawRange(0, 0);
     this.scene.add(this.frustum, this.direction, this.trail);
     const markerCanvas = document.createElement('canvas');
     markerCanvas.width = markerCanvas.height = 64;
@@ -181,20 +252,23 @@ export class TrainingWorld {
     this.droneMarker.layers.set(2);
     this.droneMarker.scale.set(0.6, 0.6, 1);
     this.scene.add(this.droneMarker);
-    this.photoTarget.texture.colorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       window.dispatchEvent(new CustomEvent('trainer-context-lost'));
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.dirty = true;
     });
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
     this.map = map;
     this.spot = spot;
     this.environment.setMap(map, spot);
-    this.framingPose = [];
-    this.shadowPose = [];
+    this.dirty = true;
+    this.hasFramingPose = false;
+    this.hasShadowPose = false;
     this.aidPosition.set(NaN, NaN, NaN);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.resetTrail();
     const campus = map.id === 'ateneo';
     this.renderer.domElement.setAttribute(
@@ -208,9 +282,9 @@ export class TrainingWorld {
       silverstone ? 2400 : campus ? 900 : 400,
       silverstone ? 6500 : campus ? 2800 : 1500,
     );
-    this.camera.far = silverstone ? 8000 : 2500;
+    this.camera.far = silverstone ? 8000 : campus ? 3800 : 2500;
     this.camera.updateProjectionMatrix();
-    this.observer.far = silverstone ? 16000 : 3000;
+    this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
     const base = map.ground(spot.pad.x, spot.pad.z);
     this.sun.position.set(spot.pad.x - 60, base + 100, spot.pad.z + 45);
@@ -232,17 +306,22 @@ export class TrainingWorld {
     this.observerControls.update();
     this.updatingControls = false;
   }
-  private followFocus(s: DroneState, envelope = aircraftEnvelope(this.model)): THREE.Vector3 {
+  private followFocus(
+    s: DroneState,
+    envelope = aircraftEnvelope(this.model),
+    target = this.scratchFollowFocus,
+  ): THREE.Vector3 {
     const helicopter = isHelicopter(this.model);
-    return new THREE.Vector3(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
+    return target.set(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
   }
   private defaultFollowPosition(
     s: DroneState,
     envelope = aircraftEnvelope(this.model),
+    target = this.scratchFollowDesired,
   ): THREE.Vector3 {
     const helicopter = isHelicopter(this.model);
     const distance = helicopter ? envelope.radius * 2.55 : 4.5;
-    return new THREE.Vector3(
+    return target.set(
       s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 1.25),
       s.y + (helicopter ? envelope.radius : 2.5),
       s.z + Math.cos(s.heading) * distance,
@@ -265,6 +344,7 @@ export class TrainingWorld {
   }
   setObserverMode(mode: ObserverMode): void {
     this.observerMode = mode;
+    this.dirty = true;
     const closeup = mode === 'closeup';
     const follow = mode === 'follow';
     this.orbitNeedsReset = closeup;
@@ -348,15 +428,18 @@ export class TrainingWorld {
     this.camera.updateProjectionMatrix();
     this.aidCamera.updateProjectionMatrix();
     this.aidPosition.set(NaN, NaN, NaN);
-    this.framingPose = [];
+    this.hasFramingPose = false;
+    this.dirty = true;
   }
   setCourseProgress(next: number): void {
     this.environment.setCourseProgress(next);
+    this.dirty = true;
   }
   updateRally(distance: number): void {
     if (this.environment.updateRally(distance)) {
-      this.framingPose = [];
+      this.hasFramingPose = false;
       this.aidPosition.set(NaN, NaN, NaN);
+      this.dirty = true;
     }
   }
   private attachAircraft() {
@@ -389,29 +472,79 @@ export class TrainingWorld {
     if (this.observerMode === 'closeup' || this.observerMode === 'follow')
       this.setObserverMode(this.observerMode);
     this.attachAircraft();
-    this.shadowPose = [];
-    this.framingPose = [];
+    this.hasShadowPose = false;
+    this.hasFramingPose = false;
     this.aidPosition.set(NaN, NaN, NaN);
-    this.renderer.shadowMap.needsUpdate = true;
+    this.dirty = true;
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
   }
   setQuality(low: boolean): void {
     this.pixelRatio = low ? 1 : Math.min(devicePixelRatio, 2);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = !low;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.dirty = true;
+    if (!low) this.renderer.shadowMap.needsUpdate = true;
   }
   setTreesVisible(visible: boolean): void {
     this.environment.setTreesVisible(visible);
-    this.renderer.shadowMap.needsUpdate = true;
-    this.framingPose = [];
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    this.hasFramingPose = false;
     this.aidPosition.set(NaN, NaN, NaN);
+    this.dirty = true;
   }
   resetTrail(): void {
-    this.trailPoints = [];
-    this.trail.geometry.dispose();
-    this.trail.geometry = new THREE.BufferGeometry();
+    this.trailCount = 0;
+    this.lastTrailPoint.set(NaN, NaN, NaN);
+    this.trail.geometry.setDrawRange(0, 0);
+    this.dirty = true;
   }
-  update(s: DroneState, time: number, flightSeconds: number): void {
+  private raycastObjectPruned(
+    object: THREE.Object3D,
+    skipObject: THREE.Object3D | null,
+    stopOnFirst: boolean,
+  ): boolean {
+    if (!object.visible || object === skipObject) return false;
+    if (object.layers.test(this.ray.layers)) {
+      if (
+        object instanceof THREE.Mesh &&
+        !(object instanceof THREE.InstancedMesh) &&
+        object.raycast === THREE.Mesh.prototype.raycast
+      ) {
+        const geometry = object.geometry;
+        if (geometry.boundingBox === null) geometry.computeBoundingBox();
+        this.rayBox.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld);
+        if (
+          this.rayBox.containsPoint(this.ray.ray.origin) ||
+          (this.ray.ray.intersectBox(this.rayBox, this.rayBoxHit) !== null &&
+            this.ray.ray.origin.distanceToSquared(this.rayBoxHit) <= this.ray.far * this.ray.far)
+        ) {
+          object.raycast(this.ray, this.rayHits);
+        }
+      } else {
+        const result = object.raycast(this.ray, this.rayHits) as unknown;
+        if (result === false) return false;
+      }
+      if (this.rayHits.length > 0) {
+        if (stopOnFirst) {
+          this.rayHits.length = 0;
+          return true;
+        }
+        let best = this.ray.far;
+        for (let i = 0; i < this.rayHits.length; i++) {
+          const d = this.rayHits[i].distance;
+          if (d < best) best = d;
+        }
+        this.ray.far = best;
+        this.rayHits.length = 0;
+      }
+    }
+    const children = object.children;
+    for (let i = 0; i < children.length; i++) {
+      if (this.raycastObjectPruned(children[i], skipObject, stopOnFirst)) return true;
+    }
+    return false;
+  }
+  update(s: DroneState, time: number, flightSeconds: number, frameDt = 1 / 60): void {
     this.lastState = s;
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
@@ -428,17 +561,35 @@ export class TrainingWorld {
     const ground = this.map.ground(s.x, s.z);
     this.sun.position.set(s.x - 60, ground + 100, s.z + 45);
     this.sun.target.position.set(s.x, ground, s.z);
-    const shadowPose = [s.x, s.y, s.z, s.heading, s.pitch, s.bank, this.environment.rallyDistance];
-    if (
-      shadowPose.some((value, i) => value !== this.shadowPose[i]) &&
-      (time === 0 || time - this.lastShadowUpdate >= 100)
-    ) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowPose = shadowPose;
-      this.lastShadowUpdate = time;
+    if (this.renderer.shadowMap.enabled) {
+      const rallyDistance = this.environment.rallyDistance;
+      const changed =
+        !this.hasShadowPose ||
+        s.x !== this.lastShadowX ||
+        s.y !== this.lastShadowY ||
+        s.z !== this.lastShadowZ ||
+        s.heading !== this.lastShadowHeading ||
+        s.pitch !== this.lastShadowPitch ||
+        s.bank !== this.lastShadowBank ||
+        rallyDistance !== this.lastShadowRally;
+      if (changed && (time === 0 || time - this.lastShadowUpdate >= 100)) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.hasShadowPose = true;
+        this.lastShadowX = s.x;
+        this.lastShadowY = s.y;
+        this.lastShadowZ = s.z;
+        this.lastShadowHeading = s.heading;
+        this.lastShadowPitch = s.pitch;
+        this.lastShadowBank = s.bank;
+        this.lastShadowRally = rallyDistance;
+        this.lastShadowUpdate = time;
+      }
     }
+    const showAids = this.aids && this.observerMode !== 'closeup';
     if (
-      this.aids &&
+      showAids &&
+      this.observerView.offsetWidth > 0 &&
+      this.observerView.offsetHeight > 0 &&
       (!this.aidPosition.equals(this.camera.position) ||
         !this.aidRotation.equals(this.camera.quaternion))
     ) {
@@ -448,28 +599,48 @@ export class TrainingWorld {
       this.aidCamera.quaternion.copy(this.camera.quaternion);
       this.aidCamera.updateMatrixWorld();
       this.frustum.update();
-      const direction = this.camera.getWorldDirection(new THREE.Vector3());
+      const direction = this.camera.getWorldDirection(this.scratchDirection);
       this.ray.set(this.camera.position, direction);
       this.ray.far = 25;
-      const hit = this.ray.intersectObjects(this.scene.children, true)[0];
-      const end = this.camera.position.clone().addScaledVector(direction, hit?.distance ?? 14);
-      this.direction.geometry.setFromPoints([this.camera.position, end]);
+      this.rayHits.length = 0;
+      this.raycastObjectPruned(this.environment.group, null, false);
+      const length = this.ray.far < 25 ? this.ray.far : 14;
+      const p = this.directionPositions;
+      p[0] = this.camera.position.x;
+      p[1] = this.camera.position.y;
+      p[2] = this.camera.position.z;
+      p[3] = p[0] + direction.x * length;
+      p[4] = p[1] + direction.y * length;
+      p[5] = p[2] + direction.z * length;
+      this.directionAttribute.needsUpdate = true;
     }
     if (
       s.mode !== 'grounded' &&
-      (this.trailPoints.length === 0 ||
-        this.trailPoints.at(-1)!.distanceTo(this.drone.position) > 0.3)
+      (this.trailCount === 0 ||
+        this.lastTrailPoint.distanceToSquared(this.drone.position) > MAX_TRAIL_STEP_SQ)
     ) {
-      this.trailPoints.push(this.drone.position.clone());
-      if (this.trailPoints.length > 400) this.trailPoints.shift();
-      this.trail.geometry.dispose();
-      this.trail.geometry = new THREE.BufferGeometry().setFromPoints(this.trailPoints);
+      if (this.trailCount === MAX_TRAIL_POINTS) {
+        this.trailPositions.copyWithin(0, 3);
+        const offset = (MAX_TRAIL_POINTS - 1) * 3;
+        this.trailPositions[offset] = s.x;
+        this.trailPositions[offset + 1] = s.y;
+        this.trailPositions[offset + 2] = s.z;
+      } else {
+        const offset = this.trailCount * 3;
+        this.trailPositions[offset] = s.x;
+        this.trailPositions[offset + 1] = s.y;
+        this.trailPositions[offset + 2] = s.z;
+        this.trailCount++;
+        this.trail.geometry.setDrawRange(0, this.trailCount);
+      }
+      this.lastTrailPoint.set(s.x, s.y, s.z);
+      this.trailAttribute.needsUpdate = true;
     }
     if (this.observerMode === 'closeup') {
       const controls = this.observerControls;
       const helicopter = isHelicopter(this.model);
       // Leave room for telemetry along the lower edge of the view.
-      const focus = this.drone.position.clone();
+      const focus = this.scratchCloseupFocus.copy(this.drone.position);
       focus.y -= envelope.radius * (helicopter ? 0.14 : 0.11);
       // Translate the orbit with the aircraft, preserving the user's zoom and azimuth.
       if (this.orbitNeedsReset) {
@@ -477,8 +648,8 @@ export class TrainingWorld {
         const aspect = Math.max(0.5, view.width / Math.max(1, view.height));
         const distance = ((helicopter ? 2.35 : 2.74) * envelope.radius) / Math.min(1.56, aspect);
         const offset = helicopter
-          ? new THREE.Vector3(-1, 0.26, -0.54)
-          : new THREE.Vector3(-0.52, 0.43, -1);
+          ? this.scratchCloseupOffset.set(-1, 0.26, -0.54)
+          : this.scratchCloseupOffset.set(-0.52, 0.43, -1);
         this.observer.position
           .copy(offset.applyQuaternion(this.drone.quaternion).setLength(distance))
           .add(focus);
@@ -496,7 +667,7 @@ export class TrainingWorld {
           this.observer.position.copy(desired);
           this.followNeedsSnap = false;
         } else {
-          this.observer.position.lerp(desired, 0.06);
+          this.observer.position.lerp(desired, 1 - Math.exp(-3.71 * Math.min(frameDt, 0.05)));
         }
       }
       this.observerControls.target.copy(focus);
@@ -507,7 +678,9 @@ export class TrainingWorld {
       const b = this.map.bounds;
       // Fit the complete map above instruments that cover the bottom of this view.
       const view = this.observerView.getBoundingClientRect();
-      const panel = this.stage.querySelector<HTMLElement>('#flight-panel')!.getBoundingClientRect();
+      const panel = (
+        this.flightPanel ?? this.stage.querySelector<HTMLElement>('#flight-panel')!
+      ).getBoundingClientRect();
       const height = Math.max(1, view.height);
       const width = Math.max(1, view.width);
       const covered =
@@ -527,38 +700,115 @@ export class TrainingWorld {
       this.observer.position.set(x, distance + ground, z + 0.01);
       this.observer.lookAt(x, ground, z);
     } else this.updateObserverControls();
-    const showAids = this.aids && this.observerMode !== 'closeup';
     this.frustum.visible = this.direction.visible = this.trail.visible = showAids;
     this.droneMarker.visible = showAids && s.mode !== 'grounded';
     if (showAids) this.observer.layers.enable(2);
     else this.observer.layers.disable(2);
+    if (
+      flightSeconds > 0 ||
+      showAids !== this.lastShowAids ||
+      s.x !== this.lastRenderX ||
+      s.y !== this.lastRenderY ||
+      s.z !== this.lastRenderZ ||
+      s.heading !== this.lastRenderHeading ||
+      s.pitch !== this.lastRenderPitch ||
+      s.bank !== this.lastRenderBank ||
+      s.gimbal !== this.lastRenderGimbal ||
+      s.mode !== this.lastRenderMode ||
+      !this.observer.position.equals(this.lastObserverPos) ||
+      !this.observer.quaternion.equals(this.lastObserverQuat)
+    ) {
+      this.dirty = true;
+      this.lastShowAids = showAids;
+      this.lastRenderX = s.x;
+      this.lastRenderY = s.y;
+      this.lastRenderZ = s.z;
+      this.lastRenderHeading = s.heading;
+      this.lastRenderPitch = s.pitch;
+      this.lastRenderBank = s.bank;
+      this.lastRenderGimbal = s.gimbal;
+      this.lastRenderMode = s.mode;
+      this.lastObserverPos.copy(this.observer.position);
+      this.lastObserverQuat.copy(this.observer.quaternion);
+    }
   }
   render(): void {
+    const sw = this.stage.clientWidth;
+    const sh = this.stage.clientHeight;
+    const obsRect = this.observerView.getBoundingClientRect();
+    const camRect = this.cameraView.getBoundingClientRect();
+    if (
+      sw !== this.lastStageW ||
+      sh !== this.lastStageH ||
+      obsRect.left !== this.lastObsL ||
+      obsRect.top !== this.lastObsT ||
+      obsRect.width !== this.lastObsW ||
+      obsRect.height !== this.lastObsH ||
+      camRect.left !== this.lastCamL ||
+      camRect.top !== this.lastCamT ||
+      camRect.width !== this.lastCamW ||
+      camRect.height !== this.lastCamH
+    ) {
+      this.dirty = true;
+      this.lastStageW = sw;
+      this.lastStageH = sh;
+      this.lastObsL = obsRect.left;
+      this.lastObsT = obsRect.top;
+      this.lastObsW = obsRect.width;
+      this.lastObsH = obsRect.height;
+      this.lastCamL = camRect.left;
+      this.lastCamT = camRect.top;
+      this.lastCamW = camRect.width;
+      this.lastCamH = camRect.height;
+    }
+    if (!this.dirty) return;
+    this.dirty = false;
     resizeRenderer(this.renderer, this.stage);
     this.renderer.setScissorTest(false);
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();
     this.renderer.setScissorTest(true);
+    const stageBounds = this.stage.getBoundingClientRect();
     const fog = this.scene.fog;
     if (this.overview) this.scene.fog = null;
-    renderViewport(this.renderer, this.scene, this.observer, this.observerView, this.stage);
+    renderViewport(
+      this.renderer,
+      this.scene,
+      this.observer,
+      this.observerView,
+      this.stage,
+      stageBounds,
+      obsRect,
+    );
     this.scene.fog = fog;
-    renderViewport(this.renderer, this.scene, this.camera, this.cameraView, this.stage);
+    renderViewport(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.cameraView,
+      this.stage,
+      stageBounds,
+      camRect,
+    );
   }
   subjectInFrame(): boolean {
-    const pose = [
-      ...this.camera.position.toArray(),
-      ...this.camera.quaternion.toArray(),
-      this.camera.aspect,
-    ];
-    if (pose.every((value, i) => value === this.framingPose[i])) return this.framingResult;
-    this.framingPose = pose;
+    if (
+      this.hasFramingPose &&
+      this.lastFramingPos.equals(this.camera.position) &&
+      this.lastFramingQuat.equals(this.camera.quaternion) &&
+      this.lastFramingAspect === this.camera.aspect
+    )
+      return this.framingResult;
+    this.hasFramingPose = true;
+    this.lastFramingPos.copy(this.camera.position);
+    this.lastFramingQuat.copy(this.camera.quaternion);
+    this.lastFramingAspect = this.camera.aspect;
     this.framingResult = this.checkSubjectInFrame();
     return this.framingResult;
   }
   private checkSubjectInFrame(): boolean {
     this.camera.updateMatrixWorld();
-    const projected = this.environment.target.clone().project(this.camera);
+    const projected = this.scratchProjected.copy(this.environment.target).project(this.camera);
     if (
       Math.abs(projected.x) > 0.85 ||
       Math.abs(projected.y) > 0.8 ||
@@ -566,28 +816,34 @@ export class TrainingWorld {
       projected.z > 1
     )
       return false;
-    const delta = this.environment.target.clone().sub(this.camera.position);
-    this.ray.set(this.camera.position, delta.clone().normalize());
-    this.ray.far = delta.length() + 1;
-    const hit = this.ray.intersectObjects(this.scene.children, true)[0];
-    if (!hit) return false;
-    let object: THREE.Object3D | null = hit.object;
-    while (object) {
-      if (object === this.environment.subject) return true;
-      object = object.parent;
-    }
-    return false;
+    const delta = this.scratchDelta.copy(this.environment.target).sub(this.camera.position);
+    const distance = delta.length();
+    if (distance === 0) return false;
+    this.ray.set(this.camera.position, this.scratchDirNorm.copy(delta).divideScalar(distance));
+    this.ray.far = distance + 1;
+    // Test the target subject first; if the ray hits it, check only for closer occluders.
+    this.rayHits.length = 0;
+    this.ray.intersectObject(this.environment.subject, true, this.rayHits);
+    if (this.rayHits.length === 0) return false;
+    const subjectDistance = this.rayHits[0].distance;
+    this.rayHits.length = 0;
+    this.ray.far = Math.max(0, subjectDistance - 1e-4);
+    return !this.raycastObjectPruned(this.environment.group, this.environment.subject, true);
   }
   async capture(): Promise<Blob> {
+    if (!this.photoTarget) {
+      this.photoTarget = new THREE.WebGLRenderTarget(1280, 720);
+      this.photoTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    }
     const camera = this.camera.clone();
     camera.aspect = 16 / 9;
     camera.updateProjectionMatrix();
     camera.layers.set(0);
     this.renderer.setScissorTest(false);
     this.renderer.setRenderTarget(this.photoTarget);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, camera);
-    const pixels = new Uint8Array(1280 * 720 * 4);
+    const pixels = (this.photoPixels ??= new Uint8Array(1280 * 720 * 4));
     // Queue the GPU copy, then restore the screen target before yielding to animation frames.
     const readback = this.renderer.readRenderTargetPixelsAsync(
       this.photoTarget,
@@ -599,7 +855,7 @@ export class TrainingWorld {
     );
     this.renderer.setRenderTarget(null);
     await readback;
-    const canvas = document.createElement('canvas');
+    const canvas = (this.photoCanvas ??= document.createElement('canvas'));
     canvas.width = 1280;
     canvas.height = 720;
     const ctx = canvas.getContext('2d')!;

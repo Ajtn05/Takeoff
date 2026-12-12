@@ -31,6 +31,14 @@ import {
   SOUTH,
   LOBBY,
 } from './residences';
+import {
+  neighborhood,
+  gradeRiver,
+  FLIGHT_AREA,
+  type Neighborhood,
+  type NeighborhoodData,
+} from './surroundings';
+import { gradeCampus } from './campus-grading';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
 import { acaciaObstacle, campusTrees, type AcaciaTree } from './vegetation';
@@ -50,6 +58,7 @@ export interface CampusFeature {
   name: string;
   points: MapPoint[];
   courtyard?: MapPoint[];
+  secondCourtyard?: MapPoint[];
   height?: number;
   heightEstimated?: boolean;
   type?: string;
@@ -88,6 +97,7 @@ export interface TrainingMap {
   spots: PhotoSpot[];
   data?: CampusData;
   terrain?: TerrainGrid;
+  surroundings?: Neighborhood;
   trees?: AcaciaTree[];
   walks?: CoveredWalk[];
   ground: GroundSampler;
@@ -179,13 +189,17 @@ export const SILVERSTONE_MAP: TrainingMap = {
 let campus: TrainingMap | undefined;
 export async function loadCampus(): Promise<TrainingMap> {
   if (campus) return campus;
-  const [response, elevation] = await Promise.all([
+  const [response, elevation, nearby] = await Promise.all([
     fetch('/data/ateneo-campus.json'),
     fetch('/data/ateneo-elevation.json'),
+    fetch('/data/ateneo-surroundings.json'),
   ]);
-  if (!response.ok || !elevation.ok) throw new Error('Campus map could not be loaded. Try again.');
+  if (!response.ok || !elevation.ok || !nearby.ok)
+    throw new Error('Campus map could not be loaded. Try again.');
   const data = (await response.json()) as CampusData;
   const terrain = (await elevation.json()) as TerrainGrid;
+  const neighborhoodData = (await nearby.json()) as NeighborhoodData;
+  gradeRiver(terrain, neighborhoodData.river);
   // The 30 m radar grid rises through the buildings and slopes across the
   // entrances. Fit the two platforms to their mean perimeter elevation before
   // sampling any ground, so paving, meshes and flight share the same surface.
@@ -205,16 +219,18 @@ export async function loadCampus(): Promise<TrainingMap> {
     }
   }
   gradeResidences(terrain);
+  gradeCampus(terrain, data.features);
   const ground: GroundSampler = (x, z) => terrainHeight(terrain, x, z);
-  const xs = data.boundary.map(([x]) => x);
-  const zs = data.boundary.map(([, z]) => z);
+  const surroundings = neighborhood(neighborhoodData, ground);
+  const xs = FLIGHT_AREA.map(([x]) => x);
+  const zs = FLIGHT_AREA.map(([, z]) => z);
   const bounds: FlightBounds = {
     minX: Math.min(...xs),
     maxX: Math.max(...xs),
     minZ: Math.min(...zs),
     maxZ: Math.max(...zs),
     ceiling: FLIGHT_CEILING,
-    footprint: data.boundary,
+    footprint: FLIGHT_AREA,
   };
   const partNames: Partial<Record<BuildingPart['kind'], string>> = {
     belfry: 'Gesù bell tower',
@@ -252,6 +268,10 @@ export async function loadCampus(): Promise<TrainingMap> {
           Math.max(...footprint.map(([, z]) => z)),
         ],
         topAt: part.roof.length ? (x, z) => base + roofHeight(part, x, z) : undefined,
+        intersects: part.thickness
+          ? (x, y, z, _radius, halfHeight) =>
+              y + halfHeight > base + roofHeight(part, x, z) - part.thickness!
+          : undefined,
       };
       obstacles.push(obstacle);
       owner.set(obstacle, feature.id);
@@ -273,6 +293,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     approach?: number;
     preferredPad?: PhotoSpot['pad'] & { clearance?: number };
     focus?: MapPoint;
+    focusHeight?: number;
   })[] = [
     {
       ...centeredView(GESU_ID, 1, 69, 24.2),
@@ -283,12 +304,17 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 568930822,
+      focus: [-325, -165],
+      focusHeight: 7, // Center of the glazed bridge between the wings.
+      preferredPad: { x: -307, z: -122, clearance: 9 },
       observerOffset: [65, 55, 90],
       name: 'Areté',
       tip: 'Try a slow sideways reveal of the arts building, keeping its facade on a thirds line.',
     },
     {
       featureId: 160456354,
+      focus: [-283.4, -10.4],
+      preferredPad: { x: -255, z: -30.5, clearance: 9 },
       observerOffset: [86, 37, 22],
       name: 'Rizal Library',
       approach: 90,
@@ -303,11 +329,14 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25850724,
+      focus: [-121, 431],
+      preferredPad: { x: -135, z: 472, clearance: 9 },
       name: 'Manila Observatory',
-      tip: 'Explore the observatory footprint and frame it against the surrounding campus.',
+      tip: 'Frame the curved observatory shutters above the field, then climb to see the smaller radio dome to the east.',
     },
     {
       featureId: 25766486,
+      focus: [-181, 197],
       observerOffset: [6, 64, -141],
       name: 'Science Education Complex',
       approach: 195,
@@ -316,16 +345,22 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25766701,
+      focus: [-199, -4],
+      preferredPad: { x: -164, z: -4, clearance: 9 },
       name: 'Horacio de la Costa Hall',
       tip: 'Use the cream balcony bands and brick entrance tower to compose a low architectural view.',
     },
     {
       featureId: 25766779,
+      focus: [-275, -100],
+      preferredPad: { x: -291, z: -128, clearance: 9 },
       name: 'Ricardo & Rosita Leong Hall',
       tip: 'Frame the tall glass bay, brick piers, and cream facade bands through the surrounding acacias.',
     },
     {
       featureId: 25766555,
+      focus: [-283, 155],
+      preferredPad: { x: -298, z: 119, clearance: 9 },
       observerOffset: [119, 46, -61],
       name: 'JG School of Management',
       approach: 205,
@@ -333,6 +368,8 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25766748,
+      focus: [-33.2, -15.6],
+      preferredPad: { x: -12, z: -53, clearance: 9 },
       observerOffset: [37, 30, -66],
       name: 'Xavier Hall',
       approach: 150,
@@ -340,6 +377,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25766591,
+      focus: [-85, 89],
       observerOffset: [-17, 45, -95],
       name: 'Gonzaga Hall',
       approach: 180,
@@ -351,11 +389,13 @@ export async function loadCampus(): Promise<TrainingMap> {
       observerOffset: [72, 50, 31],
       name: 'Faura Hall',
       approach: 90,
-      preferredPad: { x: -185, z: 42 },
+      preferredPad: { x: -185, z: 42, clearance: 9 },
+      focus: [-201, 38],
       tip: 'Start at College Lane and climb for a view into the central courtyard between the two classroom wings.',
     },
     {
       featureId: 25766834,
+      focus: [-201, 251],
       observerOffset: [40, 53, -100],
       name: 'Matteo Ricci Hall',
       approach: 180,
@@ -408,98 +448,119 @@ export async function loadCampus(): Promise<TrainingMap> {
       tip: 'Look across Cervini Field at the curved windows. Follow the colonnade to the glazed stair between the two wings.',
     },
   ];
-  const spots: PhotoSpot[] = sites.map(({ approach = 0, preferredPad, focus, ...site }) => {
-    const feature = data.features.find((f) => f.id === site.featureId);
-    if (!feature) throw new Error(`Campus landmark missing: ${site.name}`);
-    const center = footprintCenter(feature.points);
-    const [x, z] = focus ?? center;
-    const target: [number, number, number] = [
-      x,
-      buildingBase(feature, ground) + buildingHeight(feature) / 2,
-      z,
-    ];
-    const radius = Math.max(...feature.points.map((p) => Math.hypot(p[0] - x, p[1] - z))) + 24;
-    // Prefer photographed elevations, then search either side of that bearing.
-    function* candidates() {
-      if (preferredPad) yield preferredPad;
-      for (let ring = 0; ring < 8; ring++) {
-        const distance = radius + ring * 12;
-        for (let i = 0; i < 24; i++) {
-          const angle = ((approach + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 15) * Math.PI) / 180;
-          yield { x: x + Math.sin(angle) * distance, z: z + Math.cos(angle) * distance };
+  const spots: PhotoSpot[] = sites.map(
+    ({ approach = 0, preferredPad, focus, focusHeight, ...site }) => {
+      const feature = data.features.find((f) => f.id === site.featureId);
+      if (!feature) throw new Error(`Campus landmark missing: ${site.name}`);
+      const center = footprintCenter(feature.points);
+      const [x, z] = focus ?? center;
+      const target: [number, number, number] = [
+        x,
+        buildingBase(feature, ground) + (focusHeight ?? buildingHeight(feature) / 2),
+        z,
+      ];
+      const radius = Math.max(...feature.points.map((p) => Math.hypot(p[0] - x, p[1] - z))) + 24;
+      // Prefer photographed elevations, then search either side of that bearing.
+      function* candidates() {
+        if (preferredPad) yield preferredPad;
+        for (let ring = 0; ring < 8; ring++) {
+          const distance = radius + ring * 12;
+          for (let i = 0; i < 24; i++) {
+            const angle = ((approach + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 15) * Math.PI) / 180;
+            yield { x: x + Math.sin(angle) * distance, z: z + Math.cos(angle) * distance };
+          }
         }
       }
-    }
-    for (const pad of candidates()) {
-      // The north entrance is in a narrow gap between the two lobbies.
-      const clearance = pad === preferredPad ? (preferredPad.clearance ?? 12) : 12;
-      if (
-        !pointInPolygon(pad.x, pad.z, data.boundary) ||
-        obstacles.some((o) =>
-          !o.footprint && o.intersects
-            ? o.intersects(pad.x, ground(pad.x, pad.z) + 1.5, pad.z, 3, 1.6)
-            : o.footprint
-              ? overlapsFootprint(pad.x, pad.z, o.footprint, clearance)
-              : pad.x > o.min[0] - clearance &&
-                pad.x < o.max[0] + clearance &&
-                pad.z > o.min[2] - clearance &&
-                pad.z < o.max[2] + clearance,
-        )
-      )
-        continue;
-      // Keep another hall or nearby tree from hiding the selected facade at the 3 m hover.
-      const cameraY = ground(pad.x, pad.z) + 3.065;
-      const occluders = obstacles.filter(
-        (o) =>
-          owner.get(o) !== feature.id &&
-          o.max[0] >= Math.min(pad.x, x) &&
-          o.min[0] <= Math.max(pad.x, x) &&
-          o.max[2] >= Math.min(pad.z, z) &&
-          o.min[2] <= Math.max(pad.z, z),
-      );
-      let blocked = false;
-      // Sample closely enough to catch thin colonnades and covered walks.
-      const samples = Math.ceil(Math.hypot(pad.x - x, pad.z - z) / 0.2);
-      for (let step = 1; step < samples; step++) {
-        const t = step / samples;
-        const px = pad.x + (x - pad.x) * t;
-        const pz = pad.z + (z - pad.z) * t;
-        const py = cameraY + (target[1] - cameraY) * t;
+      for (const pad of candidates()) {
+        // The north entrance is in a narrow gap between the two lobbies.
+        const clearance = pad === preferredPad ? (preferredPad.clearance ?? 12) : 12;
         if (
-          occluders.some(
-            (o) =>
-              px > o.min[0] &&
-              px < o.max[0] &&
-              pz > o.min[2] &&
-              pz < o.max[2] &&
-              py > o.min[1] &&
-              py < (o.topAt?.(px, pz) ?? o.max[1]) &&
-              (!o.footprint || pointInPolygon(px, pz, o.footprint)) &&
-              (!o.intersects || o.intersects(px, py, pz, 0, 0)),
-          )
-        ) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
-      return {
-        ...site,
-        id: String(site.featureId),
-        // Aim at the selected facade from the initial 3 m hover.
-        initialGimbal: focus
-          ? Math.round(
-              (Math.atan2(target[1] - cameraY, Math.hypot(x - pad.x, z - pad.z)) * 180) / Math.PI,
+          !pointInPolygon(pad.x, pad.z, data.boundary) ||
+          obstacles.some((o) => {
+            if (!o.footprint && o.intersects) {
+              return (
+                pad.x > o.min[0] - 3 &&
+                pad.x < o.max[0] + 3 &&
+                pad.z > o.min[2] - 3 &&
+                pad.z < o.max[2] + 3 &&
+                o.intersects(pad.x, ground(pad.x, pad.z) + 1.5, pad.z, 3, 1.6)
+              );
+            }
+            if (
+              pad.x <= o.min[0] - clearance ||
+              pad.x >= o.max[0] + clearance ||
+              pad.z <= o.min[2] - clearance ||
+              pad.z >= o.max[2] + clearance
             )
-          : undefined,
-        pad: { x: pad.x, z: pad.z },
-        heading: (Math.atan2(x - pad.x, pad.z - z) + Math.PI * 2) % (Math.PI * 2),
-        target,
-      };
-    }
-    throw new Error(`No open practice pad found near ${site.name}`);
-  });
+              return false;
+            return o.footprint ? overlapsFootprint(pad.x, pad.z, o.footprint, clearance) : true;
+          })
+        )
+          continue;
+        // Keep another hall or nearby tree from hiding the selected facade at the 3 m hover.
+        const cameraY = ground(pad.x, pad.z) + 3.065;
+        const occluders = obstacles.filter(
+          (o) =>
+            owner.get(o) !== feature.id &&
+            o.max[0] >= Math.min(pad.x, x) &&
+            o.min[0] <= Math.max(pad.x, x) &&
+            o.max[2] >= Math.min(pad.z, z) &&
+            o.min[2] <= Math.max(pad.z, z),
+        );
+        let blocked = false;
+        // Sample closely enough to catch thin colonnades and covered walks.
+        const samples = Math.ceil(Math.hypot(pad.x - x, pad.z - z) / 0.2);
+        for (let step = 1; step < samples; step++) {
+          const t = step / samples;
+          const px = pad.x + (x - pad.x) * t;
+          const pz = pad.z + (z - pad.z) * t;
+          const py = cameraY + (target[1] - cameraY) * t;
+          if (
+            occluders.some(
+              (o) =>
+                px > o.min[0] &&
+                px < o.max[0] &&
+                pz > o.min[2] &&
+                pz < o.max[2] &&
+                py > o.min[1] &&
+                py < (o.topAt?.(px, pz) ?? o.max[1]) &&
+                (!o.footprint || pointInPolygon(px, pz, o.footprint)) &&
+                (!o.intersects || o.intersects(px, py, pz, 0, 0)),
+            )
+          ) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        return {
+          ...site,
+          id: String(site.featureId),
+          // Aim at the selected facade from the initial 3 m hover.
+          initialGimbal: focus
+            ? Math.round(
+                (Math.atan2(target[1] - cameraY, Math.hypot(x - pad.x, z - pad.z)) * 180) / Math.PI,
+              )
+            : undefined,
+          pad: { x: pad.x, z: pad.z },
+          heading: (Math.atan2(x - pad.x, pad.z - z) + Math.PI * 2) % (Math.PI * 2),
+          target,
+        };
+      }
+      throw new Error(`No open practice pad found near ${site.name}`);
+    },
+  );
+  // Choose launch sites within the surveyed campus. The surrounding
+  // buildings are all outside it and belong to both flight obstacle sets.
+  const extra = [
+    ...surroundings.buildings,
+    ...surroundings.decks.map((d) => d.obstacle),
+    ...surroundings.piers,
+  ];
+  obstaclesWithoutTrees.push(...extra);
+  obstacles.push(...extra);
   campus = {
+    surroundings,
     id: 'ateneo',
     name: 'Ateneo de Manila · Loyola Heights',
     bounds,

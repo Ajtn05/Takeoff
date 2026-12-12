@@ -1,6 +1,7 @@
 import {
   campusRoadWidth,
   COLLEGE_LANE,
+  COLLEGE_APPROACHES,
   CERVINI_DRIVE,
   DORM_PATHS,
   NORTH_PARKING,
@@ -39,7 +40,7 @@ export interface AcaciaTree {
   crowns: TreeCrown[];
 }
 
-// Approximate canopy regions traced from the user's satellite reference, in campus meters.
+// Approximate canopy regions based on campus aerial views, in meters.
 // They supplement the two OSM tree nodes; individual trunks are estimated, not surveyed.
 export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint[] }[] = [
   {
@@ -165,6 +166,17 @@ export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint
       [-330, 641],
     ],
   },
+  {
+    name: 'High school and northern gardens',
+    spacing: 32,
+    points: [
+      [125, -748],
+      [434, -776],
+      [431, -368],
+      [329, -264],
+      [110, -288],
+    ],
+  },
 ];
 const OPEN_LAWNS: MapPoint[][] = [
   // Bellarmine lawn, the oval surrounding the football pitch, and observatory lawn.
@@ -198,15 +210,54 @@ const noise = (seed: number) => {
   const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return n - Math.floor(n);
 };
-const distanceToSegment = (x: number, z: number, a: MapPoint, b: MapPoint): number => {
+const distanceToSegmentSq = (x: number, z: number, a: MapPoint, b: MapPoint): number => {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
-  const t = Math.max(
-    0,
-    Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)),
-  );
-  return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz);
+  const lenSq = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lenSq));
+  const rx = x - a[0] - t * dx;
+  const rz = z - a[1] - t * dz;
+  return rx * rx + rz * rz;
 };
+
+interface BoundedPolygon {
+  points: MapPoint[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  margin: number;
+}
+function boundedPolygon(points: MapPoint[], margin: number): BoundedPolygon {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const [x, z] = points[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return {
+    points,
+    minX: minX - margin,
+    maxX: maxX + margin,
+    minZ: minZ - margin,
+    maxZ: maxZ + margin,
+    margin,
+  };
+}
+function overlapsBounded(x: number, z: number, poly: BoundedPolygon): boolean {
+  return (
+    x >= poly.minX &&
+    x <= poly.maxX &&
+    z >= poly.minZ &&
+    z <= poly.maxZ &&
+    overlapsFootprint(x, z, poly.points, poly.margin)
+  );
+}
 
 export function createAcacia(x: number, z: number, ground: GroundSampler): AcaciaTree {
   const seed = x * 0.71 + z * 2.13;
@@ -272,13 +323,16 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
       const shapes = buildingParts(f).map((p) => p.points);
       if (!shapes.includes(f.points)) shapes.push(f.points);
       return shapes;
-    });
-  const paved = data.features.filter((f) => f.kind === 'parking' || f.area).map((f) => f.points);
+    })
+    .map((points) => boundedPolygon(points, 6));
+  const pavedRaw = data.features.filter((f) => f.kind === 'parking' || f.area).map((f) => f.points);
   const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
-  paved.push(GYM_APRON, CERVINI_DRIVE, NORTH_PARKING, ...DORM_PATHS);
-  if (collegeLane) paved.push(...redBrickRoad(collegeLane));
+  pavedRaw.push(GYM_APRON, CERVINI_DRIVE, NORTH_PARKING, ...DORM_PATHS);
+  if (collegeLane) pavedRaw.push(...redBrickRoad(collegeLane));
+  const paved = pavedRaw.map((points) => boundedPolygon(points, 1.2));
   const lawns = [
     ...OPEN_LAWNS,
+    ...COLLEGE_APPROACHES,
     ...SEC_LINKS,
     ...data.features
       .filter(
@@ -287,14 +341,70 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
           ['Science Education Complex Field', 'Matteo Field', 'Cervini Field'].includes(f.name),
       )
       .map((f) => f.points),
-  ];
-  const roads = data.features
-    .filter((f) => f.kind === 'road')
-    .flatMap((f) =>
-      f.points
-        .slice(1)
-        .map((b, i) => ({ a: f.points[i], b, clearance: campusRoadWidth(f) / 2 + 1.2 })),
-    );
+  ].map((points) => boundedPolygon(points, 5));
+  const gesuPlaza = boundedPolygon(GESU_PLAZA, 12);
+  const roadGrid = new Map<
+    string,
+    {
+      a: MapPoint;
+      b: MapPoint;
+      clearanceSq: number;
+      minX: number;
+      maxX: number;
+      minZ: number;
+      maxZ: number;
+    }[]
+  >();
+  const roadCell = 48;
+  for (const f of data.features) {
+    if (f.kind !== 'road') continue;
+    const clearance = campusRoadWidth(f) / 2 + 1.2;
+    const clearanceSq = clearance * clearance;
+    for (let i = 1; i < f.points.length; i++) {
+      const a = f.points[i - 1];
+      const b = f.points[i];
+      const seg = {
+        a,
+        b,
+        clearanceSq,
+        minX: Math.min(a[0], b[0]) - clearance,
+        maxX: Math.max(a[0], b[0]) + clearance,
+        minZ: Math.min(a[1], b[1]) - clearance,
+        maxZ: Math.max(a[1], b[1]) + clearance,
+      };
+      const c0 = Math.floor(seg.minX / roadCell);
+      const c1 = Math.floor(seg.maxX / roadCell);
+      const r0 = Math.floor(seg.minZ / roadCell);
+      const r1 = Math.floor(seg.maxZ / roadCell);
+      for (let r = r0; r <= r1; r++)
+        for (let c = c0; c <= c1; c++) {
+          const k = `${c},${r}`;
+          let bucket = roadGrid.get(k);
+          if (!bucket) {
+            bucket = [];
+            roadGrid.set(k, bucket);
+          }
+          bucket.push(seg);
+        }
+    }
+  }
+  const buildingGrid = new Map<string, BoundedPolygon[]>();
+  for (const b of buildings) {
+    const c0 = Math.floor(b.minX / roadCell);
+    const c1 = Math.floor(b.maxX / roadCell);
+    const r0 = Math.floor(b.minZ / roadCell);
+    const r1 = Math.floor(b.maxZ / roadCell);
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const k = `${c},${r}`;
+        let bucket = buildingGrid.get(k);
+        if (!bucket) {
+          bucket = [];
+          buildingGrid.set(k, bucket);
+        }
+        bucket.push(b);
+      }
+  }
   // A spatial hash avoids comparing every new trunk to every existing tree.
   const cells = new Map<string, AcaciaTree[]>();
   const key = (x: number, z: number) => `${Math.floor(x / 14)},${Math.floor(z / 14)}`;
@@ -308,18 +418,31 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
   const add = (x: number, z: number) => {
     if (
       !pointInPolygon(x, z, data.boundary) ||
-      lawns.some((p) => overlapsFootprint(x, z, p, 5)) ||
-      overlapsFootprint(x, z, GESU_PLAZA, 12) ||
-      paved.some((points) => overlapsFootprint(x, z, points, 1.2)) ||
-      buildings.some((points) => overlapsFootprint(x, z, points, 6))
+      overlapsBounded(x, z, gesuPlaza) ||
+      lawns.some((p) => overlapsBounded(x, z, p)) ||
+      paved.some((p) => overlapsBounded(x, z, p))
     )
       return;
-    if (roads.some((r) => distanceToSegment(x, z, r.a, r.b) < r.clearance)) return;
+    const gridKey = `${Math.floor(x / roadCell)},${Math.floor(z / roadCell)}`;
+    const nearbyBuildings = buildingGrid.get(gridKey);
+    if (nearbyBuildings?.some((p) => overlapsBounded(x, z, p))) return;
+    const nearbyRoads = roadGrid.get(gridKey);
+    if (
+      nearbyRoads?.some(
+        (r) =>
+          x >= r.minX &&
+          x <= r.maxX &&
+          z >= r.minZ &&
+          z <= r.maxZ &&
+          distanceToSegmentSq(x, z, r.a, r.b) < r.clearanceSq,
+      )
+    )
+      return;
     const col = Math.floor(x / 14);
     const row = Math.floor(z / 14);
     for (let i = col - 1; i <= col + 1; i++)
       for (let j = row - 1; j <= row + 1; j++)
-        if (cells.get(`${i},${j}`)?.some((t) => Math.hypot(t.x - x, t.z - z) < 14)) return;
+        if (cells.get(`${i},${j}`)?.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 196)) return;
     const tree = createAcacia(x, z, ground);
     trees.push(tree);
     insert(tree);

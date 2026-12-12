@@ -4,6 +4,7 @@ import {
   facadeFrame,
   footprintCenter,
   pitched,
+  rectangle,
   type BuildingPart,
   type Vertex,
 } from './building-geometry';
@@ -47,7 +48,11 @@ export function buildingBase(feature: CampusFeature, ground: GroundSampler) {
     return ground(...entrance(feature).point(0, 0));
   if (feature.id === NORTH || feature.id === SOUTH) return ground(...DORM_CIRCLE) - TOWER_STOREY;
   if (feature.id === LOBBY) return ground(...DORM_CIRCLE);
-  return ground(...footprintCenter(feature.points));
+  // On the steeper eastern and southern slopes, expose a foundation on
+  // the downhill side so the uphill wall still clears the ground.
+  const center = ground(...footprintCenter(feature.points));
+  if (feature.id === INTERNATIONAL) return center;
+  return Math.max(center, ...feature.points.map((p) => ground(...p) - 0.85));
 }
 
 function block(
@@ -73,16 +78,6 @@ function block(
 }
 
 type Frame = ReturnType<typeof facadeFrame>;
-function rectangle(frame: Frame, u: number, depth: number, w: number, d: number) {
-  const { point } = frame;
-  return [
-    point(u - w / 2, depth - d / 2),
-    point(u + w / 2, depth - d / 2),
-    point(u + w / 2, depth + d / 2),
-    point(u - w / 2, depth + d / 2),
-  ];
-}
-
 // Join corresponding corners of the outer wall and the court. Each wing
 // slopes down from a continuous ridge to *both* eaves. Extra exterior vertices
 // preserve the jogs beside the stairwells without putting a lid on the court.

@@ -18,11 +18,15 @@ function rallyRibbon(
   circuit: RaceCircuit = environment.map.circuit!,
   start = 0,
   end = circuit.path.length - 1,
+  stride = 1,
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const indices: number[] = [];
-  circuit.path.slice(start, end + 1).forEach((point, i) => {
-    const pose = circuit.pose(((start + i) / (circuit.path.length - 1)) * circuit.length);
+  const last = circuit.path.length - 1;
+  let count = 0;
+  for (let idx = start; idx <= end; idx += stride) {
+    const point = circuit.path[idx];
+    const pose = circuit.pose((idx / last) * circuit.length);
     for (const side of [-1, 1]) {
       const right = offset + (side * width) / 2;
       positions.push(
@@ -31,11 +35,13 @@ function rallyRibbon(
         point.z + Math.sin(pose.heading) * right,
       );
     }
-    if (i) {
-      const a = (i - 1) * 2;
+    if (count) {
+      const a = (count - 1) * 2;
       indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
-  });
+    count++;
+    if (idx < end && idx + stride > end) idx = end - stride;
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
@@ -53,7 +59,11 @@ export function buildSilverstone(environment: TrainingEnvironment): void {
   ground.rotation.x = -Math.PI / 2;
   ground.castShadow = false;
   const surface = (width: number, offset: number, height: number, color: string) => {
-    const road = environment.mesh(rallyRibbon(environment, width, offset), color, [0, height, 0]);
+    const road = environment.mesh(
+      rallyRibbon(environment, width, offset, circuit, 0, circuit.path.length - 1, 4),
+      color,
+      [0, height, 0],
+    );
     road.castShadow = false;
   };
   surface(36, 0, 0.01, '#baa98c'); // Gravel runoff
@@ -73,6 +83,7 @@ export function buildSilverstone(environment: TrainingEnvironment): void {
           circuit,
           i,
           Math.min(i + step, circuit.path.length - 1),
+          2,
         ),
       );
     }
@@ -122,6 +133,7 @@ export function buildSilverstone(environment: TrainingEnvironment): void {
         );
       }
     }
+    environment.batchStaticMeshes(group);
     environment.label(structure.name.toUpperCase(), [x, h + 6, z], Math.min(w, 75));
   }
   for (const [name, x, z] of SILVERSTONE_CORNERS) {
@@ -151,7 +163,19 @@ export function buildRally(environment: TrainingEnvironment): void {
     [0.3, -0.9, 0.03, '#938369'],
     [0.3, 0.9, 0.03, '#938369'],
   ] as const) {
-    const road = environment.mesh(rallyRibbon(environment, width, offset), color, [0, height, 0]);
+    const road = environment.mesh(
+      rallyRibbon(
+        environment,
+        width,
+        offset,
+        environment.map.circuit!,
+        0,
+        environment.map.circuit!.path.length - 1,
+        2,
+      ),
+      color,
+      [0, height, 0],
+    );
     road.castShadow = false;
   }
   // Alternating start-line squares cross the home straight.
@@ -220,12 +244,11 @@ export function buildRally(environment: TrainingEnvironment): void {
   }
   environment.rallyWheels.forEach((wheel) => environment.batchStaticMeshes(wheel));
   environment.batchStaticMeshes(environment.subject);
-  const dustMaterial = new THREE.MeshStandardMaterial({
+  const dustMaterial = new THREE.MeshLambertMaterial({
     color: '#d5c4a0',
     transparent: true,
     opacity: 0.17,
     depthWrite: false,
-    roughness: 1,
   });
   environment.rallyDust = new THREE.InstancedMesh(
     new THREE.IcosahedronGeometry(1, 1),

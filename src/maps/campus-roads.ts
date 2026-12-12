@@ -58,6 +58,34 @@ export function redBrickRoad(lane: CampusFeature): RoadSpan[] {
   return roadSpans(lane.points.slice(4), 6.5, -8.3);
 }
 
+// Entrance courts link the main pedestrian paths to the recessed lobbies.
+export const COLLEGE_APPROACHES = [
+  ...roadSpans(
+    [
+      [-315.28, -130.21],
+      [-308.5, -147],
+      [-318, -168],
+      [-322, -181],
+    ],
+    7.6,
+  ),
+  ...roadSpans(
+    [
+      [-298, 119],
+      [-283.4, 154.5],
+    ],
+    4.2,
+  ),
+  ...roadSpans(
+    [
+      [-282.9, -11.8],
+      [-263, -12.5],
+      [-252, -26],
+    ],
+    5.6,
+  ),
+];
+
 // Short returns from the curved gallery to the brick stair cores and Escaler
 // are visible from above but absent from the OSM pedestrian centerlines.
 export const SEC_LINKS = [

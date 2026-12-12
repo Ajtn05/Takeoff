@@ -63,13 +63,16 @@ export function elevation(left: MapPoint, right: MapPoint, base: number, draw: D
     depth: number,
     color: string,
     offset = depth / 2,
-  ) =>
-    place(
+  ) => {
+    const mesh = place(
       depth ? new THREE.BoxGeometry(w, h, depth) : new THREE.PlaneGeometry(w, h),
       color,
       u,
       y,
       offset,
     );
+    if (!depth) mesh.castShadow = false;
+    return mesh;
+  };
   return { span, at, place, panel };
 }

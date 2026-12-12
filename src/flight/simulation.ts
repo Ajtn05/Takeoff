@@ -139,12 +139,121 @@ export function land(s: DroneState): boolean {
   s.mode = 'landing';
   return true;
 }
+const NEUTRAL_CONTROLS: Controls = Object.freeze(neutralControls());
+const SPATIAL_THRESHOLD = 32;
+const SPATIAL_CELL_SIZE = 28;
+interface ObstacleGrid {
+  length: number;
+  minX: number;
+  minZ: number;
+  cols: number;
+  rows: number;
+  invCell: number;
+  cells: (number[] | undefined)[];
+  large: number[];
+  stamps: Uint32Array;
+  stamp: number;
+}
+const obstacleGrids = new WeakMap<Obstacle[], ObstacleGrid | null>();
+
+function buildObstacleGrid(obstacles: Obstacle[]): ObstacleGrid | null {
+  const n = obstacles.length;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const maxSpan = SPATIAL_CELL_SIZE * 16;
+  for (let i = 0; i < n; i++) {
+    const o = obstacles[i];
+    const x0 = o.min[0];
+    const x1 = o.max[0];
+    const z0 = o.min[2];
+    const z1 = o.max[2];
+    if (
+      !Number.isFinite(x0) ||
+      !Number.isFinite(x1) ||
+      !Number.isFinite(z0) ||
+      !Number.isFinite(z1) ||
+      x1 - x0 > maxSpan ||
+      z1 - z0 > maxSpan
+    )
+      continue;
+    if (x0 < minX) minX = x0;
+    if (x1 > maxX) maxX = x1;
+    if (z0 < minZ) minZ = z0;
+    if (z1 > maxZ) maxZ = z1;
+  }
+  if (!Number.isFinite(minX)) return null;
+  const invCell = 1 / SPATIAL_CELL_SIZE;
+  const cols = Math.floor((maxX - minX) * invCell) + 1;
+  const rows = Math.floor((maxZ - minZ) * invCell) + 1;
+  if (cols * rows > 65536) return null;
+  const cells: (number[] | undefined)[] = new Array(cols * rows);
+  const large: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const o = obstacles[i];
+    const x0 = o.min[0];
+    const x1 = o.max[0];
+    const z0 = o.min[2];
+    const z1 = o.max[2];
+    if (
+      !Number.isFinite(x0) ||
+      !Number.isFinite(x1) ||
+      !Number.isFinite(z0) ||
+      !Number.isFinite(z1) ||
+      x1 - x0 > maxSpan ||
+      z1 - z0 > maxSpan
+    ) {
+      large.push(i);
+      continue;
+    }
+    const c0 = Math.max(0, Math.floor((x0 - minX) * invCell));
+    const c1 = Math.min(cols - 1, Math.floor((x1 - minX) * invCell));
+    const r0 = Math.max(0, Math.floor((z0 - minZ) * invCell));
+    const r1 = Math.min(rows - 1, Math.floor((z1 - minZ) * invCell));
+    for (let r = r0; r <= r1; r++) {
+      const rowOffset = r * cols;
+      for (let c = c0; c <= c1; c++) {
+        const index = rowOffset + c;
+        let bucket = cells[index];
+        if (!bucket) {
+          bucket = [];
+          cells[index] = bucket;
+        }
+        bucket.push(i);
+      }
+    }
+  }
+  return {
+    length: n,
+    minX,
+    minZ,
+    cols,
+    rows,
+    invCell,
+    cells,
+    large,
+    stamps: new Uint32Array(n),
+    stamp: 0,
+  };
+}
+
+function getObstacleGrid(obstacles: Obstacle[]): ObstacleGrid | null {
+  let grid = obstacleGrids.get(obstacles);
+  if (grid !== undefined && (grid === null || grid.length === obstacles.length)) return grid;
+  grid = buildObstacleGrid(obstacles);
+  obstacleGrids.set(obstacles, grid);
+  return grid;
+}
+
 export function pointInPolygon(x: number, z: number, polygon: MapPoint[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [ax, az] = polygon[i];
-    const [bx, bz] = polygon[j];
-    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    const a = polygon[i];
+    const b = polygon[j];
+    const az = a[1];
+    const bz = b[1];
+    if (az > z !== bz > z && x < ((b[0] - a[0]) * (z - az)) / (bz - az) + a[0]) inside = !inside;
   }
   return inside;
 }
@@ -155,12 +264,69 @@ export function overlapsFootprint(
   radius = DRONE_RADIUS,
 ): boolean {
   if (pointInPolygon(x, z, polygon)) return true;
-  return polygon.some(([ax, az], i) => {
-    const [bx, bz] = polygon[(i + 1) % polygon.length];
-    const length = (bx - ax) ** 2 + (bz - az) ** 2;
-    const t = length ? clamp(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / length, 0, 1) : 0;
-    return Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < radius;
-  });
+  const radiusSq = radius * radius;
+  const n = polygon.length;
+  for (let i = 0; i < n; i++) {
+    const a = polygon[i];
+    const b = polygon[i + 1 === n ? 0 : i + 1];
+    const abx = b[0] - a[0];
+    const abz = b[1] - a[1];
+    const lengthSq = abx * abx + abz * abz;
+    const t = lengthSq ? clamp(((x - a[0]) * abx + (z - a[1]) * abz) / lengthSq, 0, 1) : 0;
+    const dx = x - a[0] - t * abx;
+    const dz = z - a[1] - t * abz;
+    if (dx * dx + dz * dz < radiusSq) return true;
+  }
+  return false;
+}
+function obstacleIntersectsPoint(
+  o: Obstacle,
+  cx: number,
+  y: number,
+  cz: number,
+  r: number,
+  halfHeight: number,
+): boolean {
+  return (
+    (!o.topAt || y - halfHeight < o.topAt(cx, cz)) &&
+    (!o.footprint || overlapsFootprint(cx, cz, o.footprint, r)) &&
+    (!o.intersects || o.intersects(cx, y, cz, r, halfHeight))
+  );
+}
+function obstacleMatches(
+  o: Obstacle,
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  halfHeight: number,
+  sections: AircraftEnvelope['sections'],
+  dx: number,
+  dz: number,
+): boolean {
+  if (
+    x + radius <= o.min[0] ||
+    x - radius >= o.max[0] ||
+    z + radius <= o.min[2] ||
+    z - radius >= o.max[2] ||
+    y + halfHeight <= o.min[1] ||
+    y - halfHeight >= o.max[1]
+  )
+    return false;
+  if (!sections) return obstacleIntersectsPoint(o, x, y, z, radius, halfHeight);
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i];
+    const cx = x + dx * section.aft;
+    const cz = z + dz * section.aft;
+    const distanceX = cx - clamp(cx, o.min[0], o.max[0]);
+    const distanceZ = cz - clamp(cz, o.min[2], o.max[2]);
+    if (
+      distanceX * distanceX + distanceZ * distanceZ < section.radius * section.radius &&
+      obstacleIntersectsPoint(o, cx, y, cz, section.radius, halfHeight)
+    )
+      return true;
+  }
+  return false;
 }
 // A tail extends behind the mast, so a helicopter can pass a wall to
 // its side without needing the full nose-to-tail distance in every direction.
@@ -172,36 +338,58 @@ export function findObstacle(
 ) {
   const dx = sections ? -Math.sin(heading) : 0;
   const dz = sections ? Math.cos(heading) : 0;
-  for (const o of obstacles) {
-    if (
-      x + radius <= o.min[0] ||
-      x - radius >= o.max[0] ||
-      z + radius <= o.min[2] ||
-      z - radius >= o.max[2] ||
-      y + halfHeight <= o.min[1] ||
-      y - halfHeight >= o.max[1]
-    )
-      continue;
-    const intersects = (cx: number, cz: number, r: number) =>
-      (!o.topAt || y - halfHeight < o.topAt(cx, cz)) &&
-      (!o.footprint || overlapsFootprint(cx, cz, o.footprint, r)) &&
-      (!o.intersects || o.intersects(cx, y, cz, r, halfHeight));
-    if (!sections) {
-      if (intersects(x, z, radius)) return o;
-    } else
-      for (const section of sections) {
-        const cx = x + dx * section.aft,
-          cz = z + dz * section.aft;
-        const distanceX = cx - clamp(cx, o.min[0], o.max[0]),
-          distanceZ = cz - clamp(cz, o.min[2], o.max[2]);
-        if (
-          distanceX ** 2 + distanceZ ** 2 < section.radius ** 2 &&
-          intersects(cx, cz, section.radius)
-        )
-          return o;
-      }
+  if (obstacles.length <= SPATIAL_THRESHOLD) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (obstacleMatches(o, x, y, z, radius, halfHeight, sections, dx, dz)) return o;
+    }
+    return undefined;
   }
+  const grid = getObstacleGrid(obstacles);
+  if (!grid) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (obstacleMatches(o, x, y, z, radius, halfHeight, sections, dx, dz)) return o;
+    }
+    return undefined;
+  }
+  for (let i = 0; i < grid.large.length; i++) {
+    const o = obstacles[grid.large[i]];
+    if (obstacleMatches(o, x, y, z, radius, halfHeight, sections, dx, dz)) return o;
+  }
+  const c0 = Math.floor((x - radius - grid.minX) * grid.invCell);
+  const c1 = Math.floor((x + radius - grid.minX) * grid.invCell);
+  const r0 = Math.floor((z - radius - grid.minZ) * grid.invCell);
+  const r1 = Math.floor((z + radius - grid.minZ) * grid.invCell);
+  if (c1 < 0 || c0 >= grid.cols || r1 < 0 || r0 >= grid.rows) return undefined;
+  const minC = Math.max(0, c0);
+  const maxC = Math.min(grid.cols - 1, c1);
+  const minR = Math.max(0, r0);
+  const maxR = Math.min(grid.rows - 1, r1);
+  let stamp = (grid.stamp + 1) >>> 0;
+  if (stamp === 0) {
+    grid.stamps.fill(0);
+    stamp = 1;
+  }
+  grid.stamp = stamp;
+  const { cells, cols, stamps } = grid;
+  for (let r = minR; r <= maxR; r++) {
+    const rowOffset = r * cols;
+    for (let c = minC; c <= maxC; c++) {
+      const bucket = cells[rowOffset + c];
+      if (!bucket) continue;
+      for (let k = 0; k < bucket.length; k++) {
+        const idx = bucket[k];
+        if (stamps[idx] === stamp) continue;
+        stamps[idx] = stamp;
+        const o = obstacles[idx];
+        if (obstacleMatches(o, x, y, z, radius, halfHeight, sections, dx, dz)) return o;
+      }
+    }
+  }
+  return undefined;
 }
+const nextPosition = { x: 0, y: 0, z: 0 };
 export function stepFlight(
   s: DroneState,
   controls: Controls,
@@ -213,85 +401,99 @@ export function stepFlight(
   envelope = DRONE_ENVELOPE,
 ): void {
   if (dt <= 0 || dt > 0.05 || s.mode === 'collided') return;
-  const subdivisions = Math.ceil(
-    (Math.hypot(s.vx, s.vy, s.vz) * dt + profile.acceleration * dt * dt) /
-      (Math.min(envelope.radius, DRONE_RADIUS) / 2),
-  );
-  if (subdivisions > 1) {
-    for (let i = 0; i < subdivisions; i++)
-      stepFlight(s, controls, dt / subdivisions, profile, obstacles, bounds, ground, envelope);
+  if (s.mode === 'grounded') {
+    s.gimbal = clamp(
+      s.gimbal + controls.gimbal * profile.gimbalRate * dt,
+      profile.gimbalMin,
+      profile.gimbalMax,
+    );
     return;
   }
-  s.gimbal = clamp(
-    s.gimbal + controls.gimbal * profile.gimbalRate * dt,
-    profile.gimbalMin,
-    profile.gimbalMax,
+  const subdivisions = Math.max(
+    1,
+    Math.ceil(
+      (Math.hypot(s.vx, s.vy, s.vz) * dt + profile.acceleration * dt * dt) /
+        (Math.min(envelope.radius, DRONE_RADIUS) / 2),
+    ),
   );
-  if (s.mode === 'grounded') return;
-  const automatic = s.mode === 'taking-off' || s.mode === 'landing';
-  const input = automatic ? neutralControls() : controls;
-  s.yawVelocity = approach(s.yawVelocity, input.yaw * profile.yawRate, Math.PI * 3 * dt);
-  s.heading = (s.heading + s.yawVelocity * dt + Math.PI * 2) % (Math.PI * 2);
-  const length = Math.max(1, Math.hypot(input.forward, input.right));
-  const [tx, tz] = headingVelocity(
-    (input.forward / length) * profile.speed,
-    (input.right / length) * profile.speed,
-    s.heading,
-  );
-  const dx = tx - s.vx;
-  const dz = tz - s.vz;
-  const distance = Math.hypot(dx, dz);
-  const rate = Math.hypot(tx, tz) < Math.hypot(s.vx, s.vz) ? profile.braking : profile.acceleration;
-  const scale = distance === 0 ? 0 : Math.min(1, (rate * dt) / distance);
-  s.vx += dx * scale;
-  s.vz += dz * scale;
-  let targetClimb = input.climb * (input.climb >= 0 ? profile.climbRate : profile.descentRate);
-  const rest = ground(s.x, s.z) + envelope.restHeight;
-  if (s.mode === 'taking-off')
-    targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
-  if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
-  s.vy = approach(s.vy, targetClimb, profile.acceleration * dt);
-  const next = { x: s.x + s.vx * dt, y: s.y + s.vy * dt, z: s.z + s.vz * dt };
-  const hit = findObstacle(obstacles, next, envelope, s.heading);
-  const nextGround = ground(next.x, next.z);
-  const nextRest = nextGround + envelope.restHeight;
-  const boundary =
-    next.x < bounds.minX ||
-    next.x > bounds.maxX ||
-    next.z < bounds.minZ ||
-    next.z > bounds.maxZ ||
-    next.y - nextRest > bounds.ceiling ||
-    (bounds.footprint && !pointInPolygon(next.x, next.z, bounds.footprint));
-  const groundHit = next.y < nextRest && s.mode !== 'landing';
-  if (hit || boundary || groundHit) {
-    s.mode = 'collided';
-    s.collision = hit?.name ?? (groundHit ? 'ground' : 'practice boundary');
-    s.vx = s.vy = s.vz = s.yawVelocity = 0;
-    return;
+  const stepDt = dt / subdivisions;
+  for (let step = 0; step < subdivisions; step++) {
+    s.gimbal = clamp(
+      s.gimbal + controls.gimbal * profile.gimbalRate * stepDt,
+      profile.gimbalMin,
+      profile.gimbalMax,
+    );
+    if (s.mode === 'grounded') return;
+    const automatic = s.mode === 'taking-off' || s.mode === 'landing';
+    const input = automatic ? NEUTRAL_CONTROLS : controls;
+    s.yawVelocity = approach(s.yawVelocity, input.yaw * profile.yawRate, Math.PI * 3 * stepDt);
+    s.heading = (s.heading + s.yawVelocity * stepDt + Math.PI * 2) % (Math.PI * 2);
+    const sinH = Math.sin(s.heading);
+    const cosH = Math.cos(s.heading);
+    const length = Math.max(1, Math.hypot(input.forward, input.right));
+    const fwd = (input.forward / length) * profile.speed;
+    const right = (input.right / length) * profile.speed;
+    const tx = sinH * fwd + cosH * right;
+    const tz = -cosH * fwd + sinH * right;
+    const dx = tx - s.vx;
+    const dz = tz - s.vz;
+    const distance = Math.hypot(dx, dz);
+    const rate =
+      tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz ? profile.braking : profile.acceleration;
+    const scale = distance === 0 ? 0 : Math.min(1, (rate * stepDt) / distance);
+    s.vx += dx * scale;
+    s.vz += dz * scale;
+    let targetClimb = input.climb * (input.climb >= 0 ? profile.climbRate : profile.descentRate);
+    const rest = ground(s.x, s.z) + envelope.restHeight;
+    if (s.mode === 'taking-off')
+      targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
+    if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
+    s.vy = approach(s.vy, targetClimb, profile.acceleration * stepDt);
+    const nx = s.x + s.vx * stepDt;
+    const ny = s.y + s.vy * stepDt;
+    const nz = s.z + s.vz * stepDt;
+    nextPosition.x = nx;
+    nextPosition.y = ny;
+    nextPosition.z = nz;
+    const hit = findObstacle(obstacles, nextPosition, envelope, s.heading);
+    const nextGround = ground(nx, nz);
+    const nextRest = nextGround + envelope.restHeight;
+    const boundary =
+      nx < bounds.minX ||
+      nx > bounds.maxX ||
+      nz < bounds.minZ ||
+      nz > bounds.maxZ ||
+      ny - nextRest > bounds.ceiling ||
+      (bounds.footprint && !pointInPolygon(nx, nz, bounds.footprint));
+    const groundHit = ny < nextRest && s.mode !== 'landing';
+    if (hit || boundary || groundHit) {
+      s.mode = 'collided';
+      s.collision = hit?.name ?? (groundHit ? 'ground' : 'practice boundary');
+      s.vx = s.vy = s.vz = s.yawVelocity = 0;
+      return;
+    }
+    s.x = nx;
+    s.y = Math.max(nextRest, ny);
+    s.z = nz;
+    if (s.mode === 'taking-off' && s.y >= (s.takeoffY ?? nextRest + TAKEOFF_HEIGHT) - 0.03) {
+      s.y = s.takeoffY ?? nextRest + TAKEOFF_HEIGHT;
+      s.vy = 0;
+      s.mode = 'flying';
+    }
+    if (s.mode === 'landing' && s.y <= nextRest + 0.01) {
+      s.y = nextRest;
+      s.vx = s.vy = s.vz = 0;
+      s.mode = 'grounded';
+    }
+    s.bank = approach(
+      s.bank,
+      clamp(-(s.vx * cosH + s.vz * sinH) / profile.speed, -1, 1) * 0.42,
+      stepDt * 0.9,
+    );
+    s.pitch = approach(
+      s.pitch,
+      clamp(-(s.vx * sinH - s.vz * cosH) / profile.speed, -1, 1) * 0.42,
+      stepDt * 0.9,
+    );
   }
-  s.x = next.x;
-  s.y = Math.max(nextRest, next.y);
-  s.z = next.z;
-  if (s.mode === 'taking-off' && s.y >= (s.takeoffY ?? nextRest + TAKEOFF_HEIGHT) - 0.03) {
-    s.y = s.takeoffY ?? nextRest + TAKEOFF_HEIGHT;
-    s.vy = 0;
-    s.mode = 'flying';
-  }
-  if (s.mode === 'landing' && s.y <= nextRest + 0.01) {
-    s.y = nextRest;
-    s.vx = s.vy = s.vz = 0;
-    s.mode = 'grounded';
-  }
-  const [bodyRightX, bodyRightZ] = headingVelocity(0, 1, s.heading);
-  const [bodyForwardX, bodyForwardZ] = headingVelocity(1, 0, s.heading);
-  s.bank = approach(
-    s.bank,
-    clamp(-(s.vx * bodyRightX + s.vz * bodyRightZ) / profile.speed, -1, 1) * 0.42,
-    dt * 0.9,
-  );
-  s.pitch = approach(
-    s.pitch,
-    clamp(-(s.vx * bodyForwardX + s.vz * bodyForwardZ) / profile.speed, -1, 1) * 0.42,
-    dt * 0.9,
-  );
 }

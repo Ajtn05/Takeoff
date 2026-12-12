@@ -1,6 +1,124 @@
 import * as THREE from 'three';
 import type { TrainingMap } from '../maps/maps';
 import type { MapPoint } from '../flight/simulation';
+import type { TerrainGrid } from '../maps/terrain';
+
+const _va = new THREE.Vector3();
+const _vb = new THREE.Vector3();
+const _vc = new THREE.Vector3();
+const _vd = new THREE.Vector3();
+const _hit = new THREE.Vector3();
+
+// Exact DDA raycast against the terrain heightfield grid matching terrainGeometry triangles.
+export function createTerrainRaycaster(grid: TerrainGrid) {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < grid.heights.length; i++) {
+    const h = grid.heights[i];
+    if (h < minY) minY = h;
+    if (h > maxY) maxY = h;
+  }
+  const maxX = grid.minX + (grid.columns - 1) * grid.step;
+  const maxZ = grid.minZ + (grid.rows - 1) * grid.step;
+  const invStep = 1 / grid.step;
+  return function raycastTerrain(
+    this: THREE.Object3D,
+    raycaster: THREE.Raycaster,
+    intersects: THREE.Intersection[],
+  ): void {
+    const ray = raycaster.ray;
+    const ox = ray.origin.x;
+    const oy = ray.origin.y;
+    const oz = ray.origin.z;
+    const dx = ray.direction.x;
+    const dy = ray.direction.y;
+    const dz = ray.direction.z;
+    let tMin = raycaster.near;
+    let tMax = raycaster.far;
+    if (dx !== 0) {
+      const inv = 1 / dx;
+      const t1 = (grid.minX - ox) * inv;
+      const t2 = (maxX - ox) * inv;
+      tMin = Math.max(tMin, Math.min(t1, t2));
+      tMax = Math.min(tMax, Math.max(t1, t2));
+    } else if (ox < grid.minX || ox > maxX) return;
+    if (dy !== 0) {
+      const inv = 1 / dy;
+      const t1 = (minY - oy) * inv;
+      const t2 = (maxY - oy) * inv;
+      tMin = Math.max(tMin, Math.min(t1, t2));
+      tMax = Math.min(tMax, Math.max(t1, t2));
+    } else if (oy < minY || oy > maxY) return;
+    if (dz !== 0) {
+      const inv = 1 / dz;
+      const t1 = (grid.minZ - oz) * inv;
+      const t2 = (maxZ - oz) * inv;
+      tMin = Math.max(tMin, Math.min(t1, t2));
+      tMax = Math.min(tMax, Math.max(t1, t2));
+    } else if (oz < grid.minZ || oz > maxZ) return;
+    if (tMin > tMax) return;
+
+    const maxCol = grid.columns - 2;
+    const maxRow = grid.rows - 2;
+    const startX = ox + dx * tMin;
+    const startZ = oz + dz * tMin;
+    let col = Math.max(0, Math.min(maxCol, Math.floor((startX - grid.minX) * invStep)));
+    let row = Math.max(0, Math.min(maxRow, Math.floor((startZ - grid.minZ) * invStep)));
+    const stepCol = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepRow = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+    const tDeltaX = dx !== 0 ? Math.abs(grid.step / dx) : Infinity;
+    const tDeltaZ = dz !== 0 ? Math.abs(grid.step / dz) : Infinity;
+    let tNextX =
+      dx > 0
+        ? (grid.minX + (col + 1) * grid.step - ox) / dx
+        : dx < 0
+          ? (grid.minX + col * grid.step - ox) / dx
+          : Infinity;
+    let tNextZ =
+      dz > 0
+        ? (grid.minZ + (row + 1) * grid.step - oz) / dz
+        : dz < 0
+          ? (grid.minZ + row * grid.step - oz) / dz
+          : Infinity;
+    const { heights, columns, step } = grid;
+    let bestDistance = Infinity;
+    let tCurrent = tMin;
+    while (col >= 0 && col <= maxCol && row >= 0 && row <= maxRow && tCurrent <= tMax) {
+      if (tCurrent > bestDistance) break;
+      const x = grid.minX + col * step;
+      const z = grid.minZ + row * step;
+      const idx = row * columns + col;
+      _va.set(x, heights[idx], z);
+      _vb.set(x + step, heights[idx + 1], z);
+      _vc.set(x, heights[idx + columns], z + step);
+      _vd.set(x + step, heights[idx + columns + 1], z + step);
+      if (ray.intersectTriangle(_va, _vd, _vb, true, _hit)) {
+        const dist = ray.origin.distanceTo(_hit);
+        if (dist >= raycaster.near && dist <= raycaster.far) {
+          intersects.push({ distance: dist, point: _hit.clone(), object: this });
+          if (dist < bestDistance) bestDistance = dist;
+        }
+      }
+      if (ray.intersectTriangle(_va, _vc, _vd, true, _hit)) {
+        const dist = ray.origin.distanceTo(_hit);
+        if (dist >= raycaster.near && dist <= raycaster.far) {
+          intersects.push({ distance: dist, point: _hit.clone(), object: this });
+          if (dist < bestDistance) bestDistance = dist;
+        }
+      }
+      if (stepCol === 0 && stepRow === 0) break;
+      if (tNextX < tNextZ) {
+        tCurrent = tNextX;
+        tNextX += tDeltaX;
+        col += stepCol;
+      } else {
+        tCurrent = tNextZ;
+        tNextZ += tDeltaZ;
+        row += stepRow;
+      }
+    }
+  };
+}
 
 export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
   const t = map.terrain!;
@@ -8,17 +126,26 @@ export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
   const colors: number[] = [];
   const indices: number[] = [];
   const color = new THREE.Color();
-  for (let row = 0; row < t.rows; row++)
-    for (let col = 0; col < t.columns; col++) {
-      const h = t.heights[row * t.columns + col];
-      positions.push(t.minX + col * t.step, h, t.minZ + row * t.step);
-      const variation = Math.sin(col * 13.12 + row * 7.73) * 0.015;
+  // Extend just the outermost row beyond the flight area. This closes
+  // the horizon from the east bank without increasing the simulation grid.
+  const stride = t.columns + 2;
+  function coordinate(i: number, n: number) {
+    return i < 0 ? -3000 : i >= n ? (n - 1) * t.step + 3000 : i * t.step;
+  }
+  for (let row = -1; row <= t.rows; row++)
+    for (let col = -1; col <= t.columns; col++) {
+      const r = Math.min(t.rows - 1, Math.max(0, row)),
+        c = Math.min(t.columns - 1, Math.max(0, col));
+      const h = t.heights[r * t.columns + c];
+      positions.push(t.minX + coordinate(col, t.columns), h, t.minZ + coordinate(row, t.rows));
+      const fade = Math.min(1, c / 3, r / 3, (t.columns - 1 - c) / 3, (t.rows - 1 - r) / 3);
+      const variation = Math.sin(c * 13.12 + r * 7.73) * 0.015 * fade;
       color.setHSL(0.245 + variation, 0.33, 0.177 + h / 1600 + variation);
       colors.push(color.r, color.g, color.b);
-      if (row < t.rows - 1 && col < t.columns - 1) {
-        const a = row * t.columns + col;
+      if (row < t.rows && col < t.columns) {
+        const a = (row + 1) * stride + col + 1;
         const b = a + 1;
-        const c = a + t.columns;
+        const c = a + stride;
         const d = c + 1;
         indices.push(a, d, b, a, c, d);
       }
@@ -71,22 +198,19 @@ export function terrainSurface(
     points.map(([x, z]) => new THREE.Vector2(x, z)),
     [],
   )) {
-    const triangle = face.map((i) => points[i]);
-    const minCol = Math.max(
-      0,
-      Math.floor((Math.min(...triangle.map(([x]) => x)) - grid.minX) / grid.step),
-    );
+    const p0 = points[face[0]];
+    const p1 = points[face[1]];
+    const p2 = points[face[2]];
+    const triangle: MapPoint[] = [p0, p1, p2];
+    const minCol = Math.max(0, Math.floor((Math.min(p0[0], p1[0], p2[0]) - grid.minX) / grid.step));
     const maxCol = Math.min(
       grid.columns - 2,
-      Math.floor((Math.max(...triangle.map(([x]) => x)) - grid.minX) / grid.step),
+      Math.floor((Math.max(p0[0], p1[0], p2[0]) - grid.minX) / grid.step),
     );
-    const minRow = Math.max(
-      0,
-      Math.floor((Math.min(...triangle.map(([, z]) => z)) - grid.minZ) / grid.step),
-    );
+    const minRow = Math.max(0, Math.floor((Math.min(p0[1], p1[1], p2[1]) - grid.minZ) / grid.step));
     const maxRow = Math.min(
       grid.rows - 2,
-      Math.floor((Math.max(...triangle.map(([, z]) => z)) - grid.minZ) / grid.step),
+      Math.floor((Math.max(p0[1], p1[1], p2[1]) - grid.minZ) / grid.step),
     );
     for (let row = minRow; row <= maxRow; row++)
       for (let col = minCol; col <= maxCol; col++) {

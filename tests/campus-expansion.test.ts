@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { before, test } from 'node:test';
+import * as THREE from 'three';
+import { neutralControls } from '../shared/protocol';
+import {
+  DRONE_ENVELOPE,
+  findObstacle,
+  GENERIC_PROFILE,
+  initialState,
+  pointInPolygon,
+  stepFlight,
+  type MapPoint,
+} from '../src/flight/simulation';
+import { buildingParts, footprintCenter, roofHeight } from '../src/maps/landmarks';
+import { buildingBase } from '../src/maps/residences';
+import { loadCampus, type TrainingMap } from '../src/maps/maps';
+import { buildCampusBuilding } from '../src/rendering/campus-buildings';
+import { districtGeometry } from '../src/rendering/surroundings';
+import { COURTS, LS_POOL } from '../src/maps/campus-facilities';
+import { DECK_THICKNESS } from '../src/maps/surroundings';
+
+let map: TrainingMap;
+before(async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    new Response(await readFile(new URL('../public' + String(url), import.meta.url), 'utf8'));
+  try {
+    map = await loadCampus();
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+const hit = ([x, z]: MapPoint, y: number) =>
+  findObstacle(map.obstacles, { x, y, z }, DRONE_ENVELOPE, 0);
+
+test('the hover camera faces the chosen building at every campus launch', () => {
+  const buildings = map.data!.features.filter((f) => f.kind === 'building');
+  assert.equal(buildings.length, 165);
+  const scene = new THREE.Group(),
+    material = new THREE.MeshBasicMaterial();
+  for (const f of buildings) {
+    if (!map.spots.some((s) => s.featureId === f.id)) continue;
+    buildCampusBuilding(f, map, scene, (geometry, _, position, parent) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...position);
+      mesh.userData.featureId = f.id;
+      parent.add(mesh);
+      return mesh;
+    });
+  }
+  scene.updateMatrixWorld(true);
+  for (const spot of map.spots) {
+    const { x, z } = spot.pad;
+    const eye = new THREE.Vector3(x, map.ground(x, z) + 3.065, z);
+    const delta = new THREE.Vector3(...spot.target).sub(eye);
+    const ray = new THREE.Raycaster(eye, delta.clone().normalize(), 0, delta.length() + 1);
+    assert.equal(
+      ray.intersectObject(scene)[0]?.object.userData.featureId,
+      spot.featureId,
+      spot.name,
+    );
+    assert.ok(spot.initialGimbal! <= GENERIC_PROFILE.gimbalMax, spot.name);
+  }
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+  });
+  material.dispose();
+});
+
+test('courtyards, college galleries and covered courts are open below their roofs', () => {
+  let courts = 0,
+    galleries = 0;
+  for (const f of map.data!.features.filter((f) => f.kind === 'building')) {
+    const base = buildingBase(f, map.ground);
+    if (COURTS.has(f.id) || f.id === LS_POOL) {
+      for (const p of f.points) assert.ok(Math.abs(map.ground(...p) - base) < 0.001, f.name);
+    }
+    for (const ring of [f.courtyard, f.secondCourtyard]) {
+      if (!ring) continue;
+      const p = footprintCenter(ring);
+      for (const h of [4, 8, 12]) assert.equal(hit(p, base + h), undefined, f.name);
+      courts++;
+    }
+    for (const part of buildingParts(f)) {
+      if (!part.underside) continue;
+      if (['quad', 'xavier', 'oldLibrary'].includes(part.kind)) {
+        const p = footprintCenter(part.points);
+        assert.equal(hit(p, base + 2), undefined, f.name);
+        assert.equal(hit(p, base + part.underside + 0.4)?.name, f.name);
+        galleries++;
+      }
+      if (part.thickness && COURTS.has(f.id)) {
+        const p = footprintCenter(part.points);
+        const peak = base + roofHeight(part, ...p);
+        assert.ok(peak > base + part.wallHeight + 1, f.name);
+        assert.equal(hit(p, peak - part.thickness - 0.25), undefined, f.name);
+        assert.ok(hit(p, peak - 0.14), f.name);
+        assert.equal(hit(p, peak + 0.25), undefined, f.name);
+      }
+    }
+  }
+  assert.equal(courts, 8);
+  assert.equal(galleries, 5);
+});
+
+test('the enlarged flight area spans Katipunan and the Marikina River and ends inside the terrain', () => {
+  const { bounds, ground, terrain } = map;
+  assert.equal(bounds.maxX - bounds.minX, 2650);
+  assert.equal(bounds.maxZ - bounds.minZ, 2200);
+  for (const [x, z] of bounds.footprint!) {
+    assert.ok(x > terrain!.minX && x < terrain!.minX + (terrain!.columns - 1) * terrain!.step);
+    assert.ok(z > terrain!.minZ && z < terrain!.minZ + (terrain!.rows - 1) * terrain!.step);
+  }
+  for (const x of [-820, 1400, 1650]) {
+    assert.ok(!pointInPolygon(x, 0, map.data!.boundary));
+    const state = initialState({ x, z: 0 }, 0, ground);
+    state.mode = 'flying';
+    state.y += 210;
+    stepFlight(state, neutralControls(), 1 / 60, GENERIC_PROFILE, map.obstacles, bounds, ground);
+    assert.equal(state.mode, 'flying', state.collision);
+  }
+  const { data, decks, piers } = map.surroundings!;
+  assert.ok(pointInPolygon(1400, 0, data.river));
+  assert.equal(ground(1400, 0), ground(1530, 422));
+  assert.equal(hit([1400, 0], ground(1400, 0) + 1), undefined);
+  for (const point of [
+    [1530, 422.5],
+    [-503, 760],
+  ] as MapPoint[]) {
+    const deck = decks.find((d) => pointInPolygon(...point, d.obstacle.footprint!))!.obstacle;
+    const top = deck.topAt!(...point);
+    assert.ok(top - ground(...point) > 5);
+    assert.equal(hit(point, top + 0.2), undefined);
+    assert.equal(hit(point, top - 0.25), deck);
+    assert.equal(hit(point, top - DECK_THICKNESS - 0.35), undefined);
+  }
+  for (const pier of piers) {
+    const [x, y, z] = pier.min;
+    assert.ok(hit([x + 1.2, z + 1.2], (y + pier.max[1]) / 2));
+  }
+});
+
+test('near and distant city meshes retain mapped roof positions and solid obstacles', () => {
+  const { buildings } = map.surroundings!;
+  assert.ok(buildings.length > 10000);
+  assert.ok(
+    buildings.every((b) => !pointInPolygon(...footprintCenter(b.footprint!), map.data!.boundary)),
+  );
+  const material = new THREE.MeshBasicMaterial();
+  for (const side of [-1, 1]) {
+    const b = buildings.find(
+      (b) =>
+        b.footprint!.length === 4 &&
+        b.min[0] * side > 550 &&
+        b.max[0] < 1650 &&
+        Math.abs(b.min[2]) < 900,
+    )!;
+    const [x, z] = footprintCenter(b.footprint!);
+    const { geometry, skylineCount } = districtGeometry([b]);
+    const mesh = new THREE.Mesh(geometry, material);
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 300, z), new THREE.Vector3(0, -1, 0));
+    for (const count of [geometry.index!.count, skylineCount]) {
+      geometry.setDrawRange(0, count);
+      assert.ok(Math.abs(ray.intersectObject(mesh)[0].point.y - b.max[1]) < 0.001);
+    }
+    assert.equal(hit([x, z], b.max[1] - 0.2), b);
+    assert.equal(
+      findObstacle(map.obstaclesWithoutTrees!, { x, y: b.max[1] - 0.2, z }, DRONE_ENVELOPE, 0),
+      b,
+    );
+    geometry.dispose();
+  }
+  material.dispose();
+});

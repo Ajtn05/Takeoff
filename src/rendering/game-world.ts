@@ -13,19 +13,22 @@ export class RushWorld {
   private aircraft = createDrone();
   private previousTime = 0;
   private gates = new Map<number, THREE.Group>();
-  private scenery: { group: THREE.Group; z: number }[] = [];
-  private stripes: THREE.Mesh[] = [];
+  private sceneryData: { side: number; x: number; h: number; z: number }[] = [];
+  private sceneryBuildings: THREE.InstancedMesh;
+  private sceneryAccents: THREE.InstancedMesh;
+  private stripes: THREE.InstancedMesh;
+  private unitBox = new THREE.BoxGeometry(1, 1, 1);
+  private beaconGeometry = new THREE.OctahedronGeometry(0.32);
+  private instanceDummy = new THREE.Object3D();
+  private targetPosition = new THREE.Vector3();
   private flightLine: THREE.Line;
-  private wall = new THREE.MeshStandardMaterial({
+  private wall = new THREE.MeshLambertMaterial({
     color: '#193942',
     transparent: true,
     opacity: 0.7,
-    roughness: 0.85,
   });
-  private architecture = new THREE.MeshStandardMaterial({
+  private architecture = new THREE.MeshLambertMaterial({
     color: '#254b57',
-    roughness: 0.8,
-    metalness: 0.15,
   });
   private accent = new THREE.MeshBasicMaterial({ color: '#5aafa0' });
   private initializedCamera = false;
@@ -34,7 +37,10 @@ export class RushWorld {
     private stage: HTMLElement,
     private inset: HTMLElement,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -55,35 +61,34 @@ export class RushWorld {
     this.scene.add(sun);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(34, 340),
-      new THREE.MeshStandardMaterial({ color: '#183c49', roughness: 0.95 }),
+      new THREE.MeshLambertMaterial({ color: '#183c49' }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.03, -125);
     this.scene.add(ground);
     const horizon = new THREE.Mesh(
       new THREE.PlaneGeometry(1000, 1000),
-      new THREE.MeshStandardMaterial({ color: '#102733' }),
+      new THREE.MeshLambertMaterial({ color: '#102733' }),
     );
     horizon.rotation.x = -Math.PI / 2;
     horizon.position.y = -0.12;
     this.scene.add(horizon);
-    for (let i = 0; i < 42; i++) {
-      const stripe = this.box([0.1, 0.03, 2.6], this.accent, [0, 0, 0]);
-      this.stripes.push(stripe);
-    }
+    this.stripes = new THREE.InstancedMesh(this.unitBox, this.accent, 42);
+    this.stripes.frustumCulled = false;
+    this.scene.add(this.stripes);
     for (const x of [-14, 14]) this.box([0.12, 0.12, 330], this.accent, [x, 0.06, -125]);
+    this.sceneryBuildings = new THREE.InstancedMesh(this.unitBox, this.architecture, 32);
+    this.sceneryAccents = new THREE.InstancedMesh(this.unitBox, this.accent, 32);
+    this.sceneryBuildings.frustumCulled = false;
+    this.sceneryAccents.frustumCulled = false;
     for (let i = 0; i < 32; i++) {
-      const group = new THREE.Group();
       const side = i % 2 ? 1 : -1;
       const h = 9 + ((i * 17) % 24);
       const x = side * (19 + (i % 3) * 5);
       const z = -i * 11;
-      this.box([6, h, 7], this.architecture, [x, h / 2, 0], group);
-      this.box([0.07, h * 0.8, 0.1], this.accent, [x - side * 3.02, h / 2, 3.55], group);
-      group.position.z = z;
-      this.scene.add(group);
-      this.scenery.push({ group, z });
+      this.sceneryData.push({ side, x, h, z });
     }
+    this.scene.add(this.sceneryBuildings, this.sceneryAccents);
     this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
     this.camera.layers.enable(1);
@@ -108,7 +113,8 @@ export class RushWorld {
     at: [number, number, number],
     parent: THREE.Object3D = this.scene,
   ): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+    const mesh = new THREE.Mesh(this.unitBox, material);
+    mesh.scale.set(...size);
     mesh.position.set(...at);
     parent.add(mesh);
     return mesh;
@@ -130,7 +136,7 @@ export class RushWorld {
     this.box([w, 18 - top, 0.24], this.wall, [move.x, (18 + top) / 2, 0], group);
     for (const y of [bottom, top]) this.box([w + 0.2, 0.12, 0.32], edge, [move.x, y, 0], group);
     for (const x of [left, right]) this.box([0.12, h, 0.32], edge, [x, move.y, 0], group);
-    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.32), edge);
+    const beacon = new THREE.Mesh(this.beaconGeometry, edge);
     beacon.position.set(move.x, move.y, 0);
     group.add(beacon);
     group.userData.beacon = beacon;
@@ -168,23 +174,41 @@ export class RushWorld {
     poseAircraft(this.aircraft, s, (time - this.previousTime) / 1000);
     this.previousTime = time;
     // Chase position follows the aircraft; the forward view stays on the approaching course during yaw exercises.
-    const targetPosition = new THREE.Vector3(s.x * 0.65 + 0.6, Math.max(4.5, s.y + 1.8), s.z + 3.6);
+    this.targetPosition.set(s.x * 0.65 + 0.6, Math.max(4.5, s.y + 1.8), s.z + 3.6);
     if (!this.initializedCamera) {
-      this.camera.position.copy(targetPosition);
+      this.camera.position.copy(this.targetPosition);
       this.initializedCamera = true;
-    } else this.camera.position.lerp(targetPosition, 1 - Math.exp(-6 * dt));
+    } else this.camera.position.lerp(this.targetPosition, 1 - Math.exp(-6 * dt));
     this.camera.lookAt(s.x * 0.7, s.y + 0.4, s.z - 14);
     this.aircraft.gimbal.getWorldPosition(this.fpv.position);
     this.fpv.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
-    for (const { group, z } of this.scenery)
-      group.position.z = ((((run.distance + z + 300) % 352) + 352) % 352) - 300;
-    this.stripes.forEach((stripe, i) => (stripe.position.z = ((run.distance + i * 8) % 336) - 300));
+    const dummy = this.instanceDummy;
+    dummy.rotation.set(0, 0, 0);
+    for (let i = 0; i < this.sceneryData.length; i++) {
+      const { side, x, h, z } = this.sceneryData[i];
+      const gz = ((((run.distance + z + 300) % 352) + 352) % 352) - 300;
+      dummy.position.set(x, h / 2, gz);
+      dummy.scale.set(6, h, 7);
+      dummy.updateMatrix();
+      this.sceneryBuildings.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(x - side * 3.02, h / 2, gz + 3.55);
+      dummy.scale.set(0.07, h * 0.8, 0.1);
+      dummy.updateMatrix();
+      this.sceneryAccents.setMatrixAt(i, dummy.matrix);
+    }
+    this.sceneryBuildings.instanceMatrix.needsUpdate = true;
+    this.sceneryAccents.instanceMatrix.needsUpdate = true;
+    dummy.scale.set(0.1, 0.03, 2.6);
+    for (let i = 0; i < 42; i++) {
+      dummy.position.set(0, 0, ((run.distance + i * 8) % 336) - 300);
+      dummy.updateMatrix();
+      this.stripes.setMatrixAt(i, dummy.matrix);
+    }
+    this.stripes.instanceMatrix.needsUpdate = true;
     const next = nextRushGate(run);
-    const visible = new Set(run.gates.map((gate) => gate.id));
     for (const [id, group] of this.gates) {
-      if (visible.has(id)) continue;
+      if (run.gates.some((gate) => gate.id === id)) continue;
       group.traverse((object) => {
-        if (object instanceof THREE.Mesh) object.geometry.dispose();
         if (object instanceof THREE.Sprite) {
           object.material.map?.dispose();
           object.material.dispose();
@@ -235,11 +259,12 @@ export class RushWorld {
   }
   render(): void {
     resizeRenderer(this.renderer, this.stage);
+    const stageBounds = this.stage.getBoundingClientRect();
     this.renderer.setScissorTest(false);
-    renderViewport(this.renderer, this.scene, this.camera, this.stage, this.stage);
+    renderViewport(this.renderer, this.scene, this.camera, this.stage, this.stage, stageBounds);
     if (!this.inset.hidden) {
       this.renderer.setScissorTest(true);
-      renderViewport(this.renderer, this.scene, this.fpv, this.inset, this.stage);
+      renderViewport(this.renderer, this.scene, this.fpv, this.inset, this.stage, stageBounds);
     }
   }
 }

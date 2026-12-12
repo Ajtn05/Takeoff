@@ -77,11 +77,14 @@ export function rallyPose(distance: number): RallyPose {
   const t = progress - Math.floor(progress);
   const a = RALLY_PATH[i];
   const b = RALLY_PATH[next];
-  const direction = tangents[i].clone().lerp(tangents[next], t).normalize();
+  const ta = tangents[i];
+  const tb = tangents[next];
+  const dx = ta.x + (tb.x - ta.x) * t;
+  const dz = ta.z + (tb.z - ta.z) * t;
   return {
     x: a.x + (b.x - a.x) * t,
     z: a.z + (b.z - a.z) * t,
-    heading: Math.atan2(direction.x, -direction.z),
+    heading: Math.atan2(dx, -dz),
     speed: speeds[i] + (speeds[next] - speeds[i]) * t,
     lap: Math.floor(Math.max(0, distance) / RALLY_LENGTH) + 1,
   };

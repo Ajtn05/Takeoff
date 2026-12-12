@@ -13,8 +13,8 @@ import struct
 from import_utils import DATA_DIRECTORY, parse_retrieval_date, read_json, write_json
 
 GRID_STEP = 30
-GRID_MINIMUM = -1320
-GRID_COUNT = 89
+GRID_MINIMUM = -1950
+GRID_COUNT = 131
 SMOOTHING_WEIGHTS = [(-1, 1), (0, 2), (1, 1)]
 
 

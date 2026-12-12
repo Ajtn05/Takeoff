@@ -14,16 +14,8 @@ import { neutralControls } from '../shared/protocol';
 
 test('campus launches remain within the real boundary and clear every mapped building', async () => {
   const originalFetch = globalThis.fetch;
-  const data = await readFile(
-    new URL('../public/data/ateneo-campus.json', import.meta.url),
-    'utf8',
-  );
-  const elevation = await readFile(
-    new URL('../public/data/ateneo-elevation.json', import.meta.url),
-    'utf8',
-  );
   globalThis.fetch = async (input) =>
-    new Response(String(input).includes('elevation') ? elevation : data);
+    new Response(await readFile(new URL('../public' + String(input), import.meta.url), 'utf8'));
   try {
     const map = await loadCampus();
     assert.equal(map.bounds.ceiling, 300);
@@ -53,6 +45,7 @@ test('campus launches remain within the real boundary and clear every mapped bui
     assert.equal(flightObstacles(PRACTICE_MAP, false), PRACTICE_MAP.obstacles);
     for (const spot of map.spots) {
       assert.ok(pointInPolygon(spot.pad.x, spot.pad.z, map.bounds.footprint!), spot.name);
+      assert.ok(pointInPolygon(spot.pad.x, spot.pad.z, map.data!.boundary), spot.name);
       const state = initialState(spot.pad, spot.heading, map.ground);
       takeoff(state);
       for (let i = 0; i < 600; i++)

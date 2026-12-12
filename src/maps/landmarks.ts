@@ -10,6 +10,17 @@ import {
   type RoofFace,
   type Vertex,
 } from './building-geometry';
+import {
+  block as campusBlock,
+  brick,
+  concrete,
+  foldedRoof,
+  ivory,
+  portico,
+  red,
+} from './campus-architecture';
+import { facilityParts } from './campus-facilities';
+import { collegeParts } from './college';
 import { residenceParts } from './residences';
 export {
   facadeFrame,
@@ -235,17 +246,12 @@ function churchOfTheGesu([a, b, c, d]: MapPoint[]): BuildingPart[] {
   return [shell, cupola, tower, ...fins, cross(0.12, 26.5, 32.5), cross(1.85, 30.65, 30.87)];
 }
 
-const ivory = '#eee9dc',
-  brick = '#ad5844',
-  red = '#a4434b',
-  concrete = '#aaa89e';
-
 // Coordinates are in the bundled campus projection. Numbered corners refer to
 // OSM way nodes in order. Splits separate stair towers, wings and lower links
 // without filling in courtyards. Ridge positions and heights are estimates.
 export function buildingParts(feature: CampusFeature): BuildingPart[] {
-  const dorm = residenceParts(feature);
-  if (dorm) return dorm;
+  const model = residenceParts(feature) ?? collegeParts(feature);
+  if (model) return model;
   const { points, id } = feature;
   const onEdge = (index: number, t: number): MapPoint => {
     const [x, z] = points[index],
@@ -260,23 +266,27 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
     roofColor: string,
     corners?: (number | MapPoint)[],
     sign?: BuildingPart['sign'],
-  ): BuildingPart => ({
-    kind,
-    floors,
-    wallHeight,
-    height: wallHeight,
-    color,
-    roofColor,
-    sign,
-    points: corners ? corners.map((p) => (typeof p === 'number' ? points[p] : p)) : points,
-    roof: [],
-  });
+  ): BuildingPart =>
+    campusBlock(
+      corners ? corners.map((p) => (typeof p === 'number' ? points[p] : p)) : points,
+      kind,
+      floors,
+      wallHeight,
+      color,
+      roofColor,
+      sign,
+    );
   // Bridge undersides keep the paths between wings open at ground level.
   const bridge = (corners: (number | MapPoint)[], floors: number): BuildingPart => ({
     ...block('gallery', floors, (floors + 1) * 3.7, ivory, concrete, corners),
     underside: 3.7,
   });
-  const stair = (corners: (number | MapPoint)[]) => block('stair', 3, 14, brick, concrete, corners);
+  const stair = (corners: (number | MapPoint)[]) => {
+    const tower = block('stair', 3, 13.85, brick, red, corners);
+    return corners.length === 4
+      ? pitched(tower, 1.9, [footprintCenter(tower.points)], [0, 0, 0, 0])
+      : foldedRoof(tower, 1.45);
+  };
   const science = (corners: (number | MapPoint)[], edge: number, letter: string) =>
     block('science', 3, 11.3, ivory, red, corners, [edge, 'Science Education Complex ' + letter]);
   const som = (floors: number, corners?: (number | MapPoint)[], sign?: BuildingPart['sign']) =>
@@ -284,50 +294,14 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
   switch (id) {
     case GESU_ID:
       return churchOfTheGesu(points);
-    case 568930822: {
-      // Areté's Innovation Wing, bridge and clustered Arts Wing volumes.
-      return [
-        block(
-          'arete',
-          4,
-          17,
-          '#d9d5c9',
-          '#deddd5',
-          [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35],
-          [6, 'Areté'],
-        ),
-        bridge([23, 24, 35, 36], 1),
-        block('arete', 3, 14.1, '#e1dfd5', '#e5e5de', [37, 38, 39, 40, 41, 0, 1, 2, 3, 4, 5]),
-        block(
-          'arete',
-          4,
-          18.3,
-          '#e1dfd5',
-          '#deddd5',
-          [5, 6, 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 23, 36, 37],
-        ),
-        block('arete', 4, 20.5, '#e1dfd5', '#efeee7', [11, 12, 13, 14, 15, 16, 17, 18]),
-      ];
-    }
-    case 160456354:
-      return [block('library', 5, 20, '#e6e3d9', red, undefined, [5, 'Rizal Library'])];
-    case 25766706:
-      return [
-        block('oldLibrary', 3, 11.4, '#e3dcca', red, undefined, [
-          0,
-          'Rizal Library · Special Collections',
-        ]),
-      ];
     case GYM_ID:
       return blueEagleGym(points);
-    case 25850724:
-      return [block('observatory', 4, 14, '#e1decc', '#a4978b')];
 
     // SEC B and C face Matteo Field. Their long ridges stop at the stair cores.
     case 25766486:
       return [
         pitched(
-          science([0, 8, 9, 10, 13, 14], 5, 'B'),
+          science([0, onEdge(8, 0.068), 9, 10, 13, 14], 5, 'B'),
           2.25,
           [
             [-176.3, 199.6],
@@ -335,7 +309,7 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
           ],
           [0, 0, 1, 1, 1, 1],
         ),
-        stair([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        stair([0, 1, 2, 3, 4, 5, 6, 7, 8, onEdge(8, 0.068)]),
         stair([10, 11, 12, 13]),
       ];
     case 25766477:
@@ -381,8 +355,6 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
         ),
         stair([5, 6, 7, 8, 9, 16]),
       ];
-    case 25766585:
-      return [block('gallery', 1, 6.4, '#eadfcf', red, undefined, [5, 'Escaler Hall'])];
     case 25766555:
       return [
         {
@@ -436,14 +408,10 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
       ];
     case 25766834:
       return [
-        pitched(
+        foldedRoof(
           block('ricci', 5, 18.2, ivory, '#a65343', undefined, [0, 'Matteo Ricci Hall']),
           2.8,
-          [
-            [-222.3, 260.1],
-            [-180.6, 264.2],
-          ],
-          [0, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+          0,
         ),
       ];
     case 25766839:
@@ -472,21 +440,6 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
         ),
       ];
 
-    case 25766748:
-      return [block('xavier', 2, 8.4, ivory, '#deded5', undefined, [8, 'Xavier Hall'])];
-    case 25766784:
-      return [block('quad', 3, 11.5, '#b3664c', '#e0ddd3', undefined, [4, 'Kostka Hall'])];
-    case 25766683:
-      return [block('quad', 3, 11.5, '#b3664c', '#e0ddd3', undefined, [3, 'Berchmans Hall'])];
-    case 25849497:
-      return [block('quad', 3, 11.5, '#bc765b', '#924449', undefined, [4, 'Bellarmine Hall'])];
-    case 25766591:
-      return [
-        block('quad', 3, 11.7, '#b3664c', red, [15, 9, 10, 11, 12, 13, 14], [5, 'Gonzaga Hall']),
-        block('gallery', 3, 12.6, ivory, red, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15]),
-      ];
-    case 25775009:
-      return [block('quad', 3, 11.7, '#b3664c', red, undefined, [2, 'Faber Hall'])];
     case 25766681:
       return [
         pitched(
@@ -514,15 +467,15 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
         se: MapPoint = [-210.8, 49.7];
       const wing = (corners: (number | MapPoint)[], sign?: BuildingPart['sign']) =>
         block('faura', 3, 11.8, '#bb6244', '#e7e5db', corners, sign);
+      const east = wing([eastS, 2, 3, 4, eastN, ne, se], [2, 'Faura Hall']);
       return [
         wing([0, 1, westS, sw, nw, westN]),
         wing([westS, eastS, se, sw]),
-        wing([eastS, 2, 3, 4, eastN, ne, se], [2, 'Faura Hall']),
+        east,
         wing([westN, nw, ne, eastN]),
+        ...portico(east, 10.5, 4.3, 3.95, -6.8, 2, brick),
       ];
     }
-    case 25766633:
-      return [block('laboratory', 3, 11.6, '#ede7d7', '#8d4544', undefined, [0, 'Schmitt Hall'])];
     case 25766600:
       return [
         pitched(
@@ -535,7 +488,15 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
           [0, 0, 1, 1, 1, 0],
         ),
         pitched(
-          block('laboratory', 3, 11.5, ivory, '#773e42', [0, 1, 2, 9, 10, 11, 12, 13]),
+          block(
+            'laboratory',
+            3,
+            11.5,
+            ivory,
+            '#773e42',
+            [0, 1, 2, 9, 10, 11, 12, 13],
+            [0, 'PIPAC'],
+          ),
           2.2,
           [
             [-202, 109.6],
@@ -545,27 +506,8 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
         ),
         block('gallery', 3, 10.8, ivory, concrete, [2, 3, 8, 9]),
       ];
-    case 25766701:
-      return [
-        block('delaCosta', 3, 11.5, '#bb6244', '#974748', undefined, [
-          0,
-          'Horacio de la Costa Hall',
-        ]),
-      ];
-    case 25766779:
-      return [block('leong', 4, 15.6, brick, red, undefined, [5, 'Ricardo & Rosita Leong Hall'])];
-    case 25766737:
-      return [block('leong', 4, 15.3, brick, red, undefined, [0, 'Social Sciences Building'])];
-    case 316747997:
-    case 287460631:
-    case 316749000:
-    case 795991880:
-    case 795991881:
-      return [block('pavilion', 1, 3.4, ivory, '#9b7568')];
-    default: {
-      const h = feature.height!;
-      return [block('generic', Math.max(1, Math.round(h / 3.5)), h, '#e2d9c3', '#a65343')];
-    }
+    default:
+      return facilityParts(feature);
   }
 }
 

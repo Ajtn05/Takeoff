@@ -1,18 +1,26 @@
 import * as THREE from 'three';
 import { residenceMaterial } from './residence-materials';
 
+export const CLASSROOM = '#557079';
 const brickColors = new Set(['#ae7258', '#bb6244', '#ad5844', '#b3664c']);
 const tileColors = new Set(['#a4434b', '#a65343', '#974748', '#773e42', '#924449', '#8d4544']);
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
-export function campusMaterial(color: string): THREE.MeshStandardMaterial {
+export function campusMaterial(
+  color: string,
+): THREE.MeshStandardMaterial | THREE.MeshLambertMaterial {
+  if (color === CLASSROOM) return classroomGlass();
   const residence = residenceMaterial(color);
   if (residence) return residence;
   const glass = ['#486873', '#365c70', '#284859', '#243e4d', '#354357'].includes(color);
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    roughness: glass ? 0.28 : 0.86,
-    metalness: glass ? 0.24 : 0,
-  });
+  // Matte architectural and landscape surfaces have zero metalness and no environment map;
+  // MeshLambertMaterial matches their diffuse lighting at a fraction of the PBR fragment cost.
+  const material = glass
+    ? new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.28,
+        metalness: 0.24,
+      })
+    : new THREE.MeshLambertMaterial({ color });
   if (glass) {
     // Keep shaded windows legible even without an environment map.
     material.emissive.set(color);
@@ -69,7 +77,6 @@ export function campusMaterial(color: string): THREE.MeshStandardMaterial {
     }
     material.emissive.set(color);
     material.emissiveIntensity = 0.16;
-    material.roughness = 1;
   } else if (bark) {
     ctx.fillStyle = '#dddddd';
     ctx.fillRect(0, 0, 256, 256);
@@ -111,4 +118,36 @@ export function campusMaterial(color: string): THREE.MeshStandardMaterial {
   if (foliage || bark) texture.repeat.set(foliage ? 3 : 2, foliage ? 2 : 1);
   material.map = texture;
   return material;
+}
+
+// An aluminum casement with a transom and partly lowered blinds. The
+// repeat is one paired window, independent of the size of the opening.
+function classroomGlass() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#3f4948';
+  ctx.fillRect(0, 0, 256, 256);
+  for (const left of [6, 132]) {
+    const glass = ctx.createLinearGradient(0, 8, 0, 248);
+    glass.addColorStop(0, '#48616b');
+    glass.addColorStop(0.36, '#8ca6a8');
+    glass.addColorStop(0.58, '#637f84');
+    glass.addColorStop(1, '#384f56');
+    ctx.fillStyle = glass;
+    ctx.fillRect(left, 7, 118, 242);
+    ctx.fillStyle = '#bebfb2';
+    ctx.fillRect(left, 7, 2, 242);
+    ctx.fillRect(left, 59, 118, 4);
+    ctx.fillStyle = '#3d5050';
+    ctx.fillRect(left, 63, 118, 5);
+    ctx.fillStyle = '#b5b7ab80';
+    const bottom = left === 6 ? 119 : 88;
+    for (let y = 68; y < bottom; y += 7) ctx.fillRect(left, y, 118, 5);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 2;
+  return new THREE.MeshStandardMaterial({ map, roughness: 0.46 });
 }

@@ -10,9 +10,6 @@ import math
 
 from import_utils import DATA_DIRECTORY, parse_retrieval_date, read_json, write_json
 
-# Relations whose outer and inner ways are modeled as connected wings.
-RESIDENCE_COURTS = {3812734, 11034659, 11034660}
-
 
 def point_inside_boundary(longitude, latitude, boundary):
     inside = False
@@ -101,15 +98,22 @@ def convert_campus(area, boundary, retrieved):
     features = []
     for element in area['elements']:
         tags = element.get('tags', {})
-        court = None
-        if element['type'] == 'relation' and element['id'] in RESIDENCE_COURTS:
-            # Each of these multipolygons has exactly two closed way members.
-            # Member order differs between the towers.
-            rings = {m['role']: ways[m['ref']]['nodes'] for m in element['members']}
-            if len(element['members']) != 2 or any(r[0] != r[-1] for r in rings.values()):
-                raise ValueError(f"Unexpected residence footprint for {tags['name']}")
-            outline_nodes = rings['outer']
-            court = [project(nodes[node]) for node in rings['inner'][:-1]]
+        courts = []
+        if element['type'] == 'relation' and 'building' in tags:
+            # The residence towers list their inner ways in different orders.
+            # Senior High School has two separate open courts.
+            members = element['members']
+            outer = [m['ref'] for m in members if m['role'] == 'outer']
+            inner = [m['ref'] for m in members if m['role'] == 'inner']
+            if len(outer) != 1 or not 1 <= len(inner) <= 2:
+                raise ValueError(f"Unexpected building rings for {element['id']}")
+            outline_nodes = ways[outer[0]]['nodes']
+            for ref in inner:
+                ring = ways[ref]['nodes']
+                if ring[0] != ring[-1] or outline_nodes[0] != outline_nodes[-1]:
+                    raise ValueError(f"Unclosed ring for {element['id']}")
+                courts.append([project(nodes[node]) for node in ring[:-1]])
+            courts.sort(key=lambda ring: min(p[0] for p in ring))
         elif element['type'] == 'way':
             outline_nodes = element['nodes']
         else:
@@ -135,8 +139,10 @@ def convert_campus(area, boundary, retrieved):
             'points': geometry,
         }
         if kind == 'building':
-            if court:
-                feature['courtyard'] = court
+            if courts:
+                feature['courtyard'] = courts[0]
+            if len(courts) == 2:
+                feature['secondCourtyard'] = courts[1]
             feature['height'] = building_height(tags)
             feature['heightEstimated'] = 'height' not in tags
             feature['type'] = tags['building']

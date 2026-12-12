@@ -10,6 +10,8 @@ import { buildPracticeAids } from './practice-scene';
 
 export class TrainingEnvironment extends SceneBuilder {
   subject = new THREE.Group();
+  readonly aidsGroup = new THREE.Group();
+  readonly landmarks = new Map<number, { group: THREE.Group; lod?: THREE.LOD }>();
   readonly target = new THREE.Vector3(0, 3.5, -13);
   map = PRACTICE_MAP;
   spot = PRACTICE_MAP.spots[0];
@@ -19,14 +21,16 @@ export class TrainingEnvironment extends SceneBuilder {
   rallyDust?: THREE.InstancedMesh;
   rallyDistance = 0;
   private treesEnabled = true;
+  private builtMap?: TrainingMap;
+  private selectedLandmark?: { group: THREE.Group; lod?: THREE.LOD };
   get treesVisible(): boolean {
     return this.treesEnabled;
   }
   private dustParticle = new THREE.Object3D();
-  setMap(map: TrainingMap, spot: PhotoSpot): void {
+  private disposeSubtree(root: THREE.Object3D): void {
     const disposedGeometry = new Set<THREE.BufferGeometry>();
     const disposedMaterial = new Set<THREE.Material>();
-    this.group.traverse((object) => {
+    root.traverse((object) => {
       if (
         (object instanceof THREE.Mesh || object instanceof THREE.Line) &&
         !disposedGeometry.has(object.geometry)
@@ -53,7 +57,42 @@ export class TrainingEnvironment extends SceneBuilder {
         materials.forEach((material) => material.dispose());
       }
     });
+  }
+  private selectLandmark(featureId?: number): void {
+    if (this.selectedLandmark?.lod) this.selectedLandmark.lod.autoUpdate = true;
+    this.selectedLandmark = undefined;
+    if (featureId === undefined) return;
+    const entry = this.landmarks.get(featureId);
+    if (!entry) return;
+    this.subject = entry.group;
+    if (entry.lod) {
+      entry.lod.autoUpdate = false;
+      entry.lod.levels.forEach((level, index) => {
+        level.object.visible = index === 0;
+      });
+    }
+    this.selectedLandmark = entry;
+  }
+  setMap(map: TrainingMap, spot: PhotoSpot): void {
+    if (map === this.builtMap) {
+      this.spot = spot;
+      this.target.set(...spot.target);
+      this.selectLandmark(spot.featureId);
+      this.disposeSubtree(this.aidsGroup);
+      this.aidsGroup.clear();
+      buildPracticeAids(this);
+      if (map.id === 'park') this.setCourseProgress(0);
+      if (map.circuit) {
+        this.rallyDistance = NaN;
+        this.updateRally(0);
+      }
+      return;
+    }
+    this.disposeSubtree(this.group);
     this.group.clear();
+    this.aidsGroup.clear();
+    this.landmarks.clear();
+    this.selectedLandmark = undefined;
     this.courseMarkers.clear();
     this.forest = undefined;
     this.subject = new THREE.Group();
@@ -67,7 +106,10 @@ export class TrainingEnvironment extends SceneBuilder {
     else if (map.id === 'silverstone') buildSilverstone(this);
     else if (map.id === 'rally') buildRally(this);
     else buildPark(this);
+    this.selectLandmark(spot.featureId);
+    this.group.add(this.aidsGroup);
     buildPracticeAids(this);
+    this.builtMap = map;
   }
   setCourseProgress(next: number): void {
     for (const course of PRACTICE_COURSES)

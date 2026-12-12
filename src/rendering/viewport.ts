@@ -15,12 +15,14 @@ export function renderViewport(
   camera: THREE.PerspectiveCamera,
   view: HTMLElement,
   stage: HTMLElement,
+  stageBounds?: DOMRect,
+  viewBounds?: DOMRect,
 ): void {
-  if (!view.offsetWidth || !view.offsetHeight) return;
-  const bounds = view.getBoundingClientRect();
-  const stageBounds = stage.getBoundingClientRect();
-  const x = bounds.left - stageBounds.left;
-  const y = stageBounds.bottom - bounds.bottom;
+  const bounds = viewBounds ?? view.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const stageRect = stageBounds ?? stage.getBoundingClientRect();
+  const x = bounds.left - stageRect.left;
+  const y = stageRect.bottom - bounds.bottom;
   renderer.setViewport(x, y, bounds.width, bounds.height);
   renderer.setScissor(x, y, bounds.width, bounds.height);
   const aspect = bounds.width / bounds.height;

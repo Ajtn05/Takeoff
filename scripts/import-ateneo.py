@@ -43,6 +43,8 @@ def meters_per_degree(latitude):
 def feature_kind(tags):
     if 'building' in tags:
         return 'building'
+    if tags.get('amenity') == 'parking' and tags.get('parking', 'surface') == 'surface':
+        return 'parking'
     if 'highway' in tags:
         return 'road'
     if tags.get('leisure') == 'pitch':
@@ -105,9 +107,10 @@ def convert_campus(area, boundary, retrieved):
         if not any(inside(node) for node in points):
             continue
         geometry = [project(node) for node in points]
-        if kind != 'road' and geometry[0] == geometry[-1]:
+        is_area = tags.get('area') == 'yes' or tags.get('highway') == 'bus_stop'
+        if (kind != 'road' or is_area) and geometry[0] == geometry[-1]:
             geometry.pop()
-        if len(geometry) < (2 if kind == 'road' else 3):
+        if len(geometry) < (2 if kind == 'road' and not is_area else 3):
             continue
         feature = {
             'id': element['id'],
@@ -121,6 +124,30 @@ def convert_campus(area, boundary, retrieved):
             feature['type'] = tags['building']
         elif kind == 'road':
             feature['type'] = tags['highway']
+            if is_area:
+                feature['area'] = True
+            for key in ('service', 'footway', 'surface'):
+                if key in tags:
+                    feature[key] = tags[key]
+            for key in ('covered', 'oneway'):
+                if tags.get(key) == 'yes':
+                    feature[key] = True
+            if tags.get('cycleway') == 'lane':
+                feature['cycleLane'] = True
+            if 'width' in tags:
+                try:
+                    width = float(tags['width'].removesuffix('m').strip())
+                    if 0 < width < 30:
+                        feature['width'] = width
+                except ValueError:
+                    pass
+            if tags['highway'] == 'service':
+                crossings = [
+                    i for i, node in enumerate(points)
+                    if node.get('tags', {}).get('highway') == 'crossing'
+                ]
+                if crossings:
+                    feature['crossings'] = crossings
         features.append(feature)
 
     return {

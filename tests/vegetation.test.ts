@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { campusTrees, createAcacia, acaciaObstacle, campusRoadWidth } from '../src/maps/vegetation';
+import { campusTrees, createAcacia, acaciaObstacle } from '../src/maps/vegetation';
+import { campusRoadWidth, COLLEGE_LANE, redBrickRoad, SEC_LINKS } from '../src/maps/campus-roads';
 import { buildCampusTrees } from '../src/rendering/trees';
 import {
   initialState,
@@ -75,11 +76,18 @@ test('satellite vegetation is deterministic and trunks leave buildings, fields a
     trees.map((t) => [t.x, t.z]),
     campusTrees(data, () => 0).map((t) => [t.x, t.z]),
   );
+  const promenade = redBrickRoad(data.features.find((f) => f.id === COLLEGE_LANE)!);
+  const extraPaving = [...promenade, ...SEC_LINKS];
   for (const tree of trees.slice(data.trees.length)) {
+    for (const surface of extraPaving)
+      assert.equal(overlapsFootprint(tree.x, tree.z, surface, 1.2), false);
+
     assert.ok(pointInPolygon(tree.x, tree.z, data.boundary));
     for (const feature of data.features) {
       if (feature.kind === 'building')
         assert.equal(overlapsFootprint(tree.x, tree.z, feature.points, 6), false, feature.name);
+      if (feature.kind === 'parking' || feature.area)
+        assert.equal(overlapsFootprint(tree.x, tree.z, feature.points, 1.2), false, feature.name);
       if (feature.kind === 'pitch')
         assert.equal(overlapsFootprint(tree.x, tree.z, feature.points, 5), false, feature.name);
       if (feature.kind === 'road')
@@ -94,7 +102,7 @@ test('satellite vegetation is deterministic and trunks leave buildings, fields a
           );
           assert.ok(
             Math.hypot(tree.x - a[0] - t * dx, tree.z - a[1] - t * dz) >=
-              campusRoadWidth(feature.type) / 2 + 1.2,
+              campusRoadWidth(feature) / 2 + 1.2,
           );
         }
     }

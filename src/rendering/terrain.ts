@@ -13,7 +13,7 @@ export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
       const h = t.heights[row * t.columns + col];
       positions.push(t.minX + col * t.step, h, t.minZ + row * t.step);
       const variation = Math.sin(col * 13.12 + row * 7.73) * 0.015;
-      color.setHSL(0.24 + variation, 0.22, 0.31 + h / 1500 + variation);
+      color.setHSL(0.245 + variation, 0.33, 0.177 + h / 1600 + variation);
       colors.push(color.r, color.g, color.b);
       if (row < t.rows - 1 && col < t.columns - 1) {
         const a = row * t.columns + col;
@@ -35,12 +35,17 @@ export function terrainSurface(
   points: MapPoint[],
   map: TrainingMap,
   lift: number,
+  thickness = 0,
 ): THREE.BufferGeometry {
   const grid = map.terrain!;
   const positions: number[] = [];
   const uv: number[] = [];
   const cross = (a: MapPoint, b: MapPoint, p: MapPoint) =>
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  const vertex = ([x, z]: MapPoint, offset: number) => {
+    positions.push(x, map.ground(x, z) + offset, z);
+    uv.push(x / 10, z / 10);
+  };
   const clip = (polygon: MapPoint[], triangle: MapPoint[]): MapPoint[] => {
     const sign = Math.sign(cross(triangle[0], triangle[1], triangle[2]));
     for (let edge = 0; edge < 3 && polygon.length; edge++) {
@@ -100,9 +105,25 @@ export function terrainSurface(
             const vertices = [polygon[0], polygon[i], polygon[i + 1]];
             if (Math.abs(cross(...(vertices as [MapPoint, MapPoint, MapPoint]))) < 1e-8) continue;
             if (cross(...(vertices as [MapPoint, MapPoint, MapPoint])) > 0) vertices.reverse();
-            for (const [px, pz] of vertices) {
-              positions.push(px, map.ground(px, pz) + lift, pz);
-              uv.push(px / 10, pz / 10);
+            for (const p of vertices) vertex(p, lift + thickness);
+            if (!thickness) continue;
+            // Covered paths use the same clipped terrain triangles for the soffit
+            // and roof. Close only the outer edges, leaving no internal walls.
+            for (let j = 2; j >= 0; j--) vertex(vertices[j], lift);
+            for (let j = 0; j < 3; j++) {
+              const p = vertices[j],
+                q = vertices[(j + 1) % 3];
+              const boundary = points.some((a, k) => {
+                const b = points[(k + 1) % points.length];
+                return Math.abs(cross(a, b, p)) < 1e-6 && Math.abs(cross(a, b, q)) < 1e-6;
+              });
+              if (!boundary) continue;
+              vertex(q, lift + thickness);
+              vertex(p, lift + thickness);
+              vertex(p, lift);
+              vertex(q, lift + thickness);
+              vertex(p, lift);
+              vertex(q, lift);
             }
           }
         }

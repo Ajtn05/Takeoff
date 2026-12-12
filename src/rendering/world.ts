@@ -228,8 +228,12 @@ export class TrainingWorld {
   resetFixedView(): void {
     const { pad, target, courseId } = this.spot;
     if (this.map.id === 'ateneo') {
-      this.fixedPosition.set(pad.x + 80, this.map.ground(pad.x, pad.z) + 90, pad.z + 100);
       this.fixedTarget.set(...target);
+      if (this.spot.observerOffset) {
+        this.fixedPosition.set(...this.spot.observerOffset).add(this.fixedTarget);
+      } else {
+        this.fixedPosition.set(pad.x + 80, this.map.ground(pad.x, pad.z) + 90, pad.z + 100);
+      }
     } else if (this.map.id === 'rally') {
       this.fixedPosition.set(0, 290, 220);
       this.fixedTarget.set(0, 0, 0);

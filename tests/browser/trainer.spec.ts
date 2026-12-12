@@ -146,7 +146,8 @@ test('campus spots switch cleanly and preserve photos', async ({ page }) => {
   await expect(page.locator('.photo-library')).toBeVisible();
   await page.locator('#map').selectOption('ateneo');
   await expect(page.locator('#photo-spot')).toBeEnabled();
-  await expect(page.locator('#photo-spot option')).toHaveCount(10);
+  await expect(page.locator('#photo-spot option')).toHaveCount(14);
+  await expect(page.locator('#gimbal')).toHaveValue(/^[1-9]\d*$/);
   await page.locator('#observer-mode').selectOption('overview');
   await expect(page.locator('.world-canvas')).toBeVisible();
   await page.screenshot({ path: 'test-results/ateneo-overview.png', fullPage: true });
@@ -183,11 +184,19 @@ test('campus spots switch cleanly and preserve photos', async ({ page }) => {
     '25766779',
     '1363092068',
     '25766701',
+    '25766748',
+    '25766591',
+    '25766621',
+    '25766834',
     '25766555',
   ]) {
     await page.locator('#photo-spot').selectOption(site);
     await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'grounded');
     await expect(page.locator('#flight-status')).toHaveAttribute('data-paused', 'true');
+    if (site === '24911828') {
+      await expect(page.locator('#gimbal')).toHaveValue(/^[1-9]\d*$/);
+      await page.screenshot({ path: 'test-results/ateneo-gym.png', fullPage: true });
+    }
     await expect(page.locator('#altitude')).toContainText('0.0');
   }
   await page.locator('#observer-mode').selectOption('fixed');

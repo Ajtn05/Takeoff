@@ -89,7 +89,12 @@ export async function mount(app: HTMLElement): Promise<void> {
   };
   updateSpeedMenu();
   updateCameraSpecs();
-  let state = initialState(spot.pad, spot.heading, activeMap.ground, envelope());
+  const launchState = () => {
+    const launch = initialState(spot.pad, spot.heading, activeMap.ground, envelope());
+    if (spot.initialGimbal !== undefined) launch.gimbal = spot.initialGimbal;
+    return launch;
+  };
+  let state = launchState();
   let paused = true;
   let reason = 'Take off to begin.';
   let course = PRACTICE_COURSES.find((route) => route.id === spot.courseId);
@@ -228,7 +233,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   const resetFlight = (message: string) => {
     const collided = state.mode === 'collided';
     pause(message);
-    state = initialState(spot.pad, spot.heading, activeMap.ground, envelope());
+    state = launchState();
     world.resetTrail();
     rally = activeMap.circuit ? initialRallySession() : undefined;
     world.updateRally(0);

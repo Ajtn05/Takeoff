@@ -1,3 +1,5 @@
+import { campusRoadWidth, COLLEGE_LANE, isWalk, redBrickRoad, SEC_LINKS } from './campus-roads';
+import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
 import type { CampusData } from './maps';
 import {
   pointInPolygon,
@@ -56,7 +58,7 @@ export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint
   },
   {
     name: 'Academic gardens',
-    spacing: 27,
+    spacing: 19,
     points: [
       [-317, -120],
       [-80, -145],
@@ -187,8 +189,6 @@ const noise = (seed: number) => {
   const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return n - Math.floor(n);
 };
-export const campusRoadWidth = (type?: string): number =>
-  ['footway', 'path', 'steps', 'pedestrian'].includes(type!) ? 2.5 : type === 'service' ? 5 : 7;
 const distanceToSegment = (x: number, z: number, a: MapPoint, b: MapPoint): number => {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
@@ -255,9 +255,22 @@ export function createAcacia(x: number, z: number, ground: GroundSampler): Acaci
 
 export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree[] {
   const trees = data.trees.map(([x, z]) => createAcacia(x, z, ground));
-  const buildings = data.features.filter((f) => f.kind === 'building');
+  // A mirrored outline can recede slightly from a mapped corner. Keep
+  // trunks clear of both the source footprint and projecting model parts.
+  const buildings = data.features
+    .filter((f) => f.kind === 'building')
+    .flatMap((f) => {
+      const shapes = buildingParts(f).map((p) => p.points);
+      if (!shapes.includes(f.points)) shapes.push(f.points);
+      return shapes;
+    });
+  const paved = data.features.filter((f) => f.kind === 'parking' || f.area).map((f) => f.points);
+  const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
+  paved.push(GYM_APRON);
+  if (collegeLane) paved.push(...redBrickRoad(collegeLane));
   const lawns = [
     ...OPEN_LAWNS,
+    ...SEC_LINKS,
     ...data.features
       .filter(
         (f) =>
@@ -271,7 +284,7 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
     .flatMap((f) =>
       f.points
         .slice(1)
-        .map((b, i) => ({ a: f.points[i], b, clearance: campusRoadWidth(f.type) / 2 + 1.2 })),
+        .map((b, i) => ({ a: f.points[i], b, clearance: campusRoadWidth(f) / 2 + 1.2 })),
     );
   // A spatial hash avoids comparing every new trunk to every existing tree.
   const cells = new Map<string, AcaciaTree[]>();
@@ -287,7 +300,9 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
     if (
       !pointInPolygon(x, z, data.boundary) ||
       lawns.some((p) => overlapsFootprint(x, z, p, 5)) ||
-      buildings.some((f) => overlapsFootprint(x, z, f.points, 6))
+      overlapsFootprint(x, z, GESU_PLAZA, 12) ||
+      paved.some((points) => overlapsFootprint(x, z, points, 1.2)) ||
+      buildings.some((points) => overlapsFootprint(x, z, points, 6))
     )
       return;
     if (roads.some((r) => distanceToSegment(x, z, r.a, r.b) < r.clearance)) return;
@@ -300,13 +315,20 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
     trees.push(tree);
     insert(tree);
   };
+  if (collegeLane) {
+    for (const [, , b, a] of redBrickRoad(collegeLane)) {
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let d = 7; d < length; d += 18)
+        add(a[0] + ((b[0] - a[0]) * d) / length - 1.45, a[1] + ((b[1] - a[1]) * d) / length);
+    }
+  }
   // Plant roadside trunks first: canopies meet overhead while the road surface stays clear.
-  for (const f of data.features.filter((f) => f.kind === 'road' && campusRoadWidth(f.type) > 2.5)) {
+  for (const f of data.features.filter((f) => f.kind === 'road' && !f.area && !isWalk(f))) {
     for (let i = 1; i < f.points.length; i++) {
       const a = f.points[i - 1];
       const b = f.points[i];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const offset = campusRoadWidth(f.type) / 2 + 3;
+      const offset = campusRoadWidth(f) / 2 + 3;
       for (let d = 9; d < length; d += 22)
         for (const side of [-1, 1]) {
           const x = a[0] + ((b[0] - a[0]) * d) / length + ((b[1] - a[1]) / length) * offset * side;

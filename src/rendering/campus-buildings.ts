@@ -1,334 +1,134 @@
 import * as THREE from 'three';
-import { buildingModel, footprintCenter } from '../maps/landmarks';
+import {
+  buildingParts,
+  footprintCenter,
+  roofHeight,
+  type BuildingPart,
+  type RoofFace,
+  type Vertex,
+} from '../maps/landmarks';
 import type { CampusFeature, TrainingMap } from '../maps/maps';
-import { pointInPolygon } from '../flight/simulation';
+import { buildFacades } from './campus-facades';
+import { triangleMesh } from './architectural-detail';
+import { churchDetail } from './campus-church';
+import { gymDetail } from './campus-gym';
 
-type MeshBuilder = (
+export type DrawMesh = (
   geometry: THREE.BufferGeometry,
   color: string,
-  position: [number, number, number],
-  parent?: THREE.Object3D,
+  position: Vertex,
 ) => THREE.Mesh;
+
+// Follow the actual slope of each of the two long roof planes. Narrow gaps
+// expose the red metal roofing between banks of photovoltaic modules.
+function roofDetails(part: BuildingPart, base: number, draw: DrawMesh) {
+  const panels: RoofFace[] = [],
+    ribs: RoofFace[] = [];
+  const lerp = (a: Vertex, b: Vertex, t: number): Vertex => [
+    a[0] + (b[0] - a[0]) * t,
+    0,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+  for (let i = 0; i < part.roof.length - 1; i++) {
+    const [a, b, c] = part.roof[i];
+    const [start, end, d] = part.roof[i + 1];
+    if (start !== c || end !== b) continue;
+    const length = Math.hypot(a[0] - b[0], a[2] - b[2]);
+    if (length < 22) continue;
+    const point = (u: number, v: number): Vertex => {
+      const [x, , z] = lerp(lerp(a, b, u), lerp(c, d, u), v);
+      return [x, roofHeight(part, x, z) + 0.055, z];
+    };
+    const strip = (target: RoofFace[], u: number, w: number, v: number, h: number) => {
+      const p = point(u, v),
+        q = point(u + w, v),
+        r = point(u + w, v + h),
+        s = point(u, v + h);
+      target.push([p, q, s], [s, q, r]);
+    };
+    if (part.solar) {
+      const columns = Math.round(length / 2.15);
+      for (let col = 1; col < columns - 1; col++)
+        for (let row = 0; row < 3; row++)
+          strip(panels, col / columns, 0.95 / columns, 0.17 + row * 0.25, 0.238);
+    } else if (part.kind === 'science') {
+      const bays = Math.round(length / 6);
+      for (let j = 1; j < bays; j++) strip(ribs, j / bays - 0.11 / length, 0.22 / length, 0, 1);
+    }
+  }
+  if (panels.length) draw(triangleMesh(panels), '#354357', [0, base, 0]);
+  if (ribs.length) draw(triangleMesh(ribs), '#e8e7df', [0, base, 0]);
+}
+
+// Custom profiled buildings carry the actual eave line in perimeter order.
+// Close it down to the foundation, including the two curved gym end walls.
+function profiledWalls(edge: Vertex[], bottom: number) {
+  const faces: RoofFace[] = [];
+  const area = edge.reduce((sum, a, i) => {
+    const b = edge[(i + 1) % edge.length];
+    return sum + a[0] * b[2] - a[2] * b[0];
+  }, 0);
+  for (let i = 0; i < edge.length; i++) {
+    const a = edge[i],
+      b = edge[(i + 1) % edge.length];
+    const c: Vertex = [a[0], bottom, a[2]],
+      d: Vertex = [b[0], bottom, b[2]];
+    if (area < 0) faces.push([a, c, b], [b, c, d]);
+    else faces.push([a, b, c], [b, d, c]);
+  }
+  return triangleMesh(faces);
+}
 
 export function buildCampusBuilding(
   feature: CampusFeature,
   map: TrainingMap,
   parent: THREE.Object3D,
-  mesh: MeshBuilder,
+  mesh: (
+    geometry: THREE.BufferGeometry,
+    color: string,
+    position: Vertex,
+    parent: THREE.Object3D,
+  ) => THREE.Mesh,
+  facades: THREE.Object3D = parent,
 ): void {
-  const model = buildingModel(feature.id, feature.height!);
   const center = footprintCenter(feature.points);
   const base = map.ground(...center);
-  const lowest = Math.min(base, ...feature.points.map(([x, z]) => map.ground(x, z))) - 0.4;
-  const shape = new THREE.Shape(feature.points.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const walls = new THREE.ExtrudeGeometry(shape, {
-    depth: base + model.wallHeight - lowest,
-    bevelEnabled: false,
-  });
-  walls.rotateX(-Math.PI / 2);
-  mesh(walls, model.color, [0, lowest, 0], parent);
-  const box = (size: [number, number, number], color: string, p: [number, number, number]) =>
-    mesh(new THREE.BoxGeometry(...size), color, p, parent);
-
-  if (model.kind === 'gesu') {
-    // Tetrahedral roof: same fan and vertical profile as the collision surface.
-    const positions: number[] = [];
-    const peak = model.height - 7;
-    for (let i = 0; i < feature.points.length; i++) {
-      const a = feature.points[i];
-      const b = feature.points[(i + 1) % feature.points.length];
-      positions.push(
-        a[0],
-        base + model.wallHeight,
-        a[1],
-        center[0],
-        base + peak,
-        center[1],
-        b[0],
-        base + model.wallHeight,
-        b[1],
-      );
-    }
-    const roof = new THREE.BufferGeometry();
-    roof.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    roof.computeVertexNormals();
-    const shell = mesh(roof, model.roofColor, [0, 0, 0], parent);
-    shell.material = (shell.material as THREE.MeshStandardMaterial).clone();
-    (shell.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    shell.userData.ownedMaterial = true;
-    // Small glass cupola and its cross, with estimated proportions from exterior photographs.
-    const cupola = mesh(
-      new THREE.ConeGeometry(2.5, 5, 3),
-      '#789e9e',
-      [center[0], base + peak + 2.5, center[1]],
-      parent,
-    );
-    cupola.rotation.y = Math.PI;
-    box([0.16, 2.3, 0.16], '#e8e9df', [center[0], base + 26, center[1]]);
-    box([1.4, 0.14, 0.14], '#e8e9df', [center[0], base + 26.3, center[1]]);
-    // Open entrance colonnade along the wide southern edge.
-    const a = feature.points[1];
-    const b = feature.points[2];
-    for (let i = 0; i <= 10; i++) {
-      const t = i / 10;
-      box([0.4, 4.6, 0.4], '#e5e6dc', [
-        a[0] + (b[0] - a[0]) * t,
-        base + 2.3,
-        a[1] + (b[1] - a[1]) * t + 0.3,
-      ]);
-    }
-    // Front glazing is a triangle, rather than horizontal office-window bands.
-    const glazing = new THREE.BufferGeometry();
-    glazing.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(
-        [
-          a[0],
-          base + 1,
-          a[1] + 0.2,
-          b[0],
-          base + 1,
-          b[1] + 0.2,
-          center[0],
-          base + peak - 1,
-          center[1] + 0.2,
-        ],
-        3,
-      ),
-    );
-    glazing.computeVertexNormals();
-    const glass = mesh(glazing, '#729798', [0, 0, 0], parent);
-    glass.material = (glass.material as THREE.MeshStandardMaterial).clone();
-    (glass.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    glass.userData.ownedMaterial = true;
-    return;
-  }
-
-  if (model.kind === 'gym' && feature.points.length === 4) {
-    const [a, b, c, d] = feature.points;
-    const positions: number[] = [];
-    const uv: number[] = [];
-    const point = (u: number, v: number): [number, number, number] => [
-      (a[0] + (b[0] - a[0]) * u) * (1 - v) + (d[0] + (c[0] - d[0]) * u) * v,
-      base + model.wallHeight + (model.height - model.wallHeight) * Math.sin(Math.PI * u),
-      (a[1] + (b[1] - a[1]) * u) * (1 - v) + (d[1] + (c[1] - d[1]) * u) * v,
-    ];
-    for (let i = 0; i < 32; i++) {
-      const u = i / 32;
-      const next = (i + 1) / 32;
-      for (const [s, v] of [
-        [u, 0],
-        [u, 1],
-        [next, 0],
-        [next, 0],
-        [u, 1],
-        [next, 1],
-      ]) {
-        positions.push(...point(s, v));
-        uv.push(s, v);
+  const draw: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, parent);
+  const detail: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, facades);
+  const parts = buildingParts(feature);
+  for (const model of parts) {
+    const lowest = model.underside
+      ? base + model.underside
+      : Math.min(base, ...model.points.map(([x, z]) => map.ground(x, z))) - 0.4;
+    if (model.edge || model.kind === 'cupola') {
+      if (model.edge) draw(profiledWalls(model.edge, lowest - base), model.color, [0, base, 0]);
+      draw(triangleMesh(model.roof), model.roofColor, [0, base, 0]);
+      if (model.underside) {
+        const soffit = new THREE.ShapeGeometry(
+          new THREE.Shape(model.points.map(([x, z]) => new THREE.Vector2(x, z))),
+        );
+        soffit.rotateX(Math.PI / 2);
+        draw(soffit, model.color, [0, lowest, 0]);
       }
-      for (const v of [0, 1]) {
-        const left = point(u, v);
-        const right = point(next, v);
-        positions.push(...left, right[0], base + model.wallHeight, right[2], ...right);
-        uv.push(u, v, next, v, next, v);
-        positions.push(
-          ...left,
-          left[0],
-          base + model.wallHeight,
-          left[2],
-          right[0],
-          base + model.wallHeight,
-          right[2],
-        );
-        uv.push(u, v, u, v, next, v);
-      }
+      if (model.kind === 'gesu' || model.kind === 'cupola') churchDetail(model, base, detail);
+      if (model.kind === 'gym' || model.kind === 'ramp') gymDetail(model, base, detail);
+      continue;
     }
-    const roof = new THREE.BufferGeometry();
-    roof.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    roof.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    roof.computeVertexNormals();
-    const shell = mesh(roof, model.roofColor, [0, 0, 0], parent);
-    shell.material = (shell.material as THREE.MeshStandardMaterial).clone();
-    (shell.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    shell.userData.ownedMaterial = true;
-  } else {
-    const roof = new THREE.ShapeGeometry(shape);
-    roof.rotateX(-Math.PI / 2);
-    mesh(roof, model.roofColor, [0, base + model.height + 0.04, 0], parent);
-  }
-  // Facades follow the mapped edges; bays, piers and bands use physical meter dimensions.
-  const academic = ['science', 'delaCosta', 'leong', 'jgsom'].includes(model.kind);
-  const cream = '#ece8db';
-  const glass = academic ? '#365c70' : '#486873';
-  const edges = feature.points.map((a, i) => ({
-    a,
-    b: feature.points[(i + 1) % feature.points.length],
-  }));
-  const longest = edges.reduce((best, e) =>
-    Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) >
-    Math.hypot(best.b[0] - best.a[0], best.b[1] - best.a[1])
-      ? e
-      : best,
-  );
-  for (let i = 0; i < feature.points.length; i++) {
-    const [ax, az] = feature.points[i];
-    const [bx, bz] = feature.points[(i + 1) % feature.points.length];
-    const length = Math.hypot(bx - ax, bz - az);
-    const angle = -Math.atan2(bz - az, bx - ax);
-    if (length < 1.5) continue;
-    let nx = (bz - az) / length;
-    let nz = -(bx - ax) / length;
-    if (pointInPolygon((ax + bx) / 2 + nx * 0.3, (az + bz) / 2 + nz * 0.3, feature.points)) {
-      nx = -nx;
-      nz = -nz;
-    }
-    const along = (distance: number, y: number, offset = 0.06): [number, number, number] => [
-      ax + ((bx - ax) * distance) / length + nx * offset,
-      y,
-      az + ((bz - az) * distance) / length + nz * offset,
-    ];
-    const facade = (
-      size: [number, number, number],
-      color: string,
-      distance: number,
-      y: number,
-      offset = 0.06,
-    ) => {
-      const panel = box(size, color, along(distance, y, offset));
-      panel.rotation.y = angle;
-      return panel;
-    };
-    const floorHeight = model.wallHeight / model.floors;
-    if (['arete', 'library'].includes(model.kind)) {
-      for (let floor = 0; floor < model.floors; floor++)
-        facade(
-          [length - 0.8, Math.min(1.8, floorHeight * 0.48), 0.08],
-          glass,
-          length / 2,
-          base + floor * floorHeight + floorHeight * 0.58,
-        );
-      const spacing = model.kind === 'arete' ? 1.2 : 3.8;
-      for (let d = 1; d < length - 0.5; d += spacing)
-        facade(
-          [
-            model.kind === 'arete' ? 0.16 : 0.28,
-            model.wallHeight - 0.5,
-            model.kind === 'arete' ? 0.8 : 0.28,
-          ],
-          model.kind === 'arete' ? '#b6b1a6' : '#9c6852',
-          d,
-          base + model.wallHeight / 2,
-        );
+    const shape = new THREE.Shape(model.points.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const walls = new THREE.ExtrudeGeometry(shape, {
+      depth: base + model.wallHeight - lowest,
+      bevelEnabled: false,
+    });
+    walls.rotateX(-Math.PI / 2);
+    draw(walls, model.color, [0, lowest, 0]);
+    if (model.roof.length) {
+      draw(triangleMesh(model.roof), model.roofColor, [0, base, 0]);
+      if (model.solar || model.kind === 'science') roofDetails(model, base, draw);
     } else {
-      const spacing =
-        model.kind === 'jgsom' ? 5.6 : model.kind === 'residence' ? 3.2 : academic ? 4.2 : 4.8;
-      const bays = Math.max(1, Math.floor(length / spacing));
-      const step = (length - 1.1) / bays;
-      for (let bay = 0; bay < bays; bay++) {
-        const d = 0.55 + (bay + 0.5) * step;
-        const width = Math.max(0.35, step * (model.kind === 'jgsom' ? 0.7 : 0.76));
-        for (let floor = 0; floor < model.floors; floor++) {
-          const y = base + floor * floorHeight + floorHeight * 0.59;
-          const h = floorHeight * (model.kind === 'jgsom' ? 0.72 : 0.48);
-          facade([width, h, 0.08], bay % 3 === 0 ? '#284859' : glass, d, y);
-          facade([0.055, h, 0.1], cream, d, y, 0.1);
-          facade([width, 0.055, 0.1], cream, d, y - h / 2, 0.1);
-        }
-      }
-      if (model.kind === 'jgsom') {
-        for (let d = 0.55; d < length; d += step)
-          facade(
-            [Math.min(1.3, step * 0.24), model.height - 0.25, 0.38],
-            model.color,
-            d,
-            base + model.height / 2,
-            0.1,
-          );
-      }
-      if (['science', 'delaCosta', 'leong', 'residence'].includes(model.kind)) {
-        for (let floor = 1; floor < model.floors; floor++)
-          facade(
-            [length, model.kind === 'delaCosta' ? 0.9 : model.kind === 'leong' ? 0.72 : 0.36, 0.3],
-            cream,
-            length / 2,
-            base + floor * floorHeight - 0.3,
-            0.1,
-          );
-      }
+      const roof = new THREE.ShapeGeometry(shape);
+      roof.rotateX(-Math.PI / 2);
+      draw(roof, model.roofColor, [0, base + model.height + 0.025, 0]);
     }
-    if (model.kind === 'library') {
-      for (let floor = 1; floor <= model.floors; floor++) {
-        const fascia = box([length, 0.32, 0.32], '#b48c72', [
-          (ax + bx) / 2,
-          base + floor * floorHeight,
-          (az + bz) / 2,
-        ]);
-        fascia.rotation.y = angle;
-      }
-    }
-    facade(
-      [length, academic ? 0.32 : 0.18, 0.24],
-      academic ? cream : '#d5cdb7',
-      length / 2,
-      base + model.height - 0.12,
-      0.06,
-    );
-    if (academic && feature.points[i] === longest.a && length > 15) {
-      const d = model.kind === 'delaCosta' ? length * 0.22 : length * 0.18;
-      if (['delaCosta', 'leong'].includes(model.kind)) {
-        const width = model.kind === 'leong' ? 5 : 4.8;
-        facade([width, model.height - 0.45, 0.32], model.color, d, base + model.height / 2, 0.18);
-        facade(
-          [model.kind === 'leong' ? 3.8 : 1.15, model.height - 2, 0.08],
-          '#47778a',
-          d,
-          base + model.height / 2 + 0.2,
-          0.38,
-        );
-        for (let floor = 1; floor < model.floors; floor++)
-          facade([width - 0.9, 0.07, 0.09], cream, d, base + floor * floorHeight, 0.44);
-      }
-      // An entrance lintel stays close to the footprint and provides a recognizable hall name.
-      const signWidth = Math.min(model.kind === 'jgsom' ? 9 : 12, length * 0.42);
-      const signY = base + floorHeight - 0.65;
-      facade([signWidth, 0.8, 0.3], cream, length / 2, signY, 0.17);
-      if (typeof document !== 'undefined') {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1024;
-        canvas.height = 96;
-        const context = canvas.getContext('2d')!;
-        context.fillStyle = cream;
-        context.fillRect(0, 0, 1024, 96);
-        context.fillStyle = '#41443f';
-        context.font = '600 38px sans-serif';
-        context.textAlign = 'center';
-        context.textBaseline = 'middle';
-        context.fillText(
-          model.kind === 'delaCosta'
-            ? 'HORACIO DE LA COSTA HALL'
-            : model.kind === 'jgsom'
-              ? 'JOHN GOKONGWEI SCHOOL OF MANAGEMENT'
-              : model.kind === 'leong'
-                ? 'RICARDO & ROSITA LEONG HALL'
-                : 'SCIENCE EDUCATION COMPLEX',
-          512,
-          48,
-          980,
-        );
-        const sign = mesh(
-          new THREE.PlaneGeometry(signWidth, 0.8),
-          cream,
-          along(length / 2, signY, 0.34),
-          parent,
-        );
-        sign.rotation.y = Math.atan2(nx, nz);
-        sign.material = new THREE.MeshStandardMaterial({
-          map: new THREE.CanvasTexture(canvas),
-          roughness: 0.9,
-        });
-        sign.userData.ownedMaterial = sign.userData.ownedTexture = true;
-      }
-    }
+    if (model.kind !== 'cross') buildFacades(model, parts, base, detail);
   }
 }

@@ -1,25 +1,58 @@
 import * as THREE from 'three';
 
-const brickColors = new Set(['#a8543d', '#bb6244', '#ad5844', '#b3664c']);
-const tileColors = new Set(['#994d3e', '#a65343']);
+const brickColors = new Set(['#ae7258', '#bb6244', '#ad5844', '#b3664c']);
+const tileColors = new Set(['#a4434b', '#a65343', '#974748', '#773e42', '#924449', '#8d4544']);
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
 export function campusMaterial(color: string): THREE.MeshStandardMaterial {
-  const glass = ['#486873', '#365c70', '#284859', '#47778a'].includes(color);
+  const glass = ['#486873', '#365c70', '#284859', '#243e4d', '#354357'].includes(color);
   const material = new THREE.MeshStandardMaterial({
     color,
     roughness: glass ? 0.28 : 0.86,
     metalness: glass ? 0.24 : 0,
   });
+  if (glass) {
+    // Keep shaded windows legible even without an environment map.
+    material.emissive.set(color);
+    material.emissiveIntensity = color === '#354357' ? 0.15 : 0.44;
+  }
+  const paving = ['#bdafa0', '#656966', '#898981', '#c9c2b1'].includes(color);
   const foliage = foliageColors.has(color);
+  const vents = color === '#869093';
   const bark = color === '#625b46';
-  if (!brickColors.has(color) && !tileColors.has(color) && !foliage && !bark) return material;
+  if (!brickColors.has(color) && !tileColors.has(color) && !paving && !foliage && !bark && !vents)
+    return material;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
   // Neutral procedural surfaces preserve the photographed palette without external assets.
   ctx.fillStyle = '#b7b1a4';
   ctx.fillRect(0, 0, 256, 256);
-  if (foliage) {
+  if (vents) {
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.fillStyle = '#ffffff';
+    for (let j = 0; j < 10; j++) ctx.fillRect(4 + j * 23, 12, 16, 232);
+    material.alphaTest = 0.26;
+  } else if (paving) {
+    ctx.fillStyle = '#ededed';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 5000; i++) {
+      ctx.fillStyle = i % 2 ? '#ffffff' : '#c7c7c7';
+      ctx.fillRect((i * 197) % 256, Math.floor(Math.abs(Math.sin(i * 71.2) * 256)), 1, 1);
+    }
+    if (color === '#bdafa0' || color === '#c9c2b1') {
+      ctx.strokeStyle = color === '#bdafa0' ? '#ae9f91' : '#b8b8b8';
+      ctx.lineWidth = color === '#bdafa0' ? 5 : 2;
+      ctx.strokeRect(0, 0, 256, 256);
+      if (color === '#bdafa0') {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(256, 256);
+        ctx.moveTo(256, 0);
+        ctx.lineTo(0, 256);
+        ctx.stroke();
+      }
+    }
+  } else if (foliage) {
     ctx.fillStyle = '#b6b6b6';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 950; i++) {
@@ -67,6 +100,9 @@ export function campusMaterial(color: string): THREE.MeshStandardMaterial {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(0.5, 0.5);
+  if (color === '#ae7258') texture.repeat.setScalar(4.8);
+  if (vents) texture.repeat.set(0.7, 1);
+  if (paving) texture.repeat.setScalar(color === '#bdafa0' ? 2.7 : 5);
   texture.anisotropy = 4;
   // Diffuse detail keeps the leaf/bark pattern without derivative-heavy bump shading.
   if (foliage || bark) texture.repeat.set(foliage ? 3 : 2, foliage ? 2 : 1);

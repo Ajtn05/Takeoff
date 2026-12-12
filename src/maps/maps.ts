@@ -10,7 +10,19 @@ import {
   type Obstacle,
 } from '../flight/simulation';
 import { FLAT_GROUND, terrainHeight, type GroundSampler, type TerrainGrid } from './terrain';
-import { barrelHeight, buildingModel, footprintCenter, pyramidHeight } from './landmarks';
+import {
+  type BuildingPart,
+  buildingHeight,
+  buildingParts,
+  facadeFrame,
+  GESU_PLAZA,
+  GESU_ID,
+  GYM_ID,
+  footprintCenter,
+  roofHeight,
+} from './landmarks';
+import { eagleObstacle } from './blue-eagle';
+import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
 import { acaciaObstacle, campusTrees, type AcaciaTree } from './vegetation';
 import { PRACTICE_COURSES, PRACTICE_OBSTACLES } from './practice';
 import { RALLY_BOUNDS, RALLY_PAD, RALLY_CIRCUIT, rallyPose } from './rally';
@@ -24,12 +36,21 @@ import {
 
 export interface CampusFeature {
   id: number;
-  kind: 'building' | 'road' | 'pitch' | 'green';
+  kind: 'building' | 'road' | 'pitch' | 'green' | 'parking';
   name: string;
   points: MapPoint[];
   height?: number;
   heightEstimated?: boolean;
   type?: string;
+  width?: number;
+  area?: boolean;
+  covered?: boolean;
+  surface?: string;
+  footway?: string;
+  service?: string;
+  cycleLane?: boolean;
+  oneway?: boolean;
+  crossings?: number[];
 }
 export interface CampusData {
   boundary: MapPoint[];
@@ -43,6 +64,8 @@ export interface PhotoSpot {
   heading: number;
   target: [number, number, number];
   featureId?: number;
+  observerOffset?: [number, number, number];
+  initialGimbal?: number;
   courseId?: string;
   tip: string;
 }
@@ -55,6 +78,7 @@ export interface TrainingMap {
   data?: CampusData;
   terrain?: TerrainGrid;
   trees?: AcaciaTree[];
+  walks?: CoveredWalk[];
   ground: GroundSampler;
   obstaclesWithoutTrees?: Obstacle[];
   circuit?: RaceCircuit;
@@ -151,6 +175,24 @@ export async function loadCampus(): Promise<TrainingMap> {
   if (!response.ok || !elevation.ok) throw new Error('Campus map could not be loaded. Try again.');
   const data = (await response.json()) as CampusData;
   const terrain = (await elevation.json()) as TerrainGrid;
+  // The 30 m radar grid rises through the buildings and slopes across the
+  // entrances. Fit the two platforms to their mean perimeter elevation before
+  // sampling any ground, so paving, meshes and flight share the same surface.
+  for (const f of data.features) {
+    if (f.id !== GESU_ID && f.id !== GYM_ID) continue;
+    const level =
+      f.points.reduce((sum, p) => sum + terrainHeight(terrain, ...p), 0) / f.points.length;
+    for (let i = 0; i < terrain.heights.length; i++) {
+      const x = terrain.minX + (i % terrain.columns) * terrain.step;
+      const z = terrain.minZ + Math.floor(i / terrain.columns) * terrain.step;
+      const margin = terrain.step * 0.75;
+      if (
+        overlapsFootprint(x, z, f.points, margin) ||
+        (f.id === GESU_ID && overlapsFootprint(x, z, GESU_PLAZA, margin))
+      )
+        terrain.heights[i] = level;
+    }
+  }
   const ground: GroundSampler = (x, z) => terrainHeight(terrain, x, z);
   const xs = data.boundary.map(([x]) => x);
   const zs = data.boundary.map(([, z]) => z);
@@ -162,65 +204,87 @@ export async function loadCampus(): Promise<TrainingMap> {
     ceiling: FLIGHT_CEILING,
     footprint: data.boundary,
   };
-  const obstacles: Obstacle[] = data.features
-    .filter((f) => f.kind === 'building')
-    .map((f) => {
-      const center = footprintCenter(f.points);
-      const base = ground(...center);
-      const model = buildingModel(f.id, f.height!);
-      return {
-        name: f.name || 'campus building',
-        footprint: f.points,
+  const partNames: Partial<Record<BuildingPart['kind'], string>> = {
+    belfry: 'Gesù bell tower',
+    buttress: 'Gesù entrance support',
+    cross: 'Gesù cross',
+  };
+  const obstacles: Obstacle[] = [];
+  const owner = new Map<Obstacle, number>();
+  for (const feature of data.features) {
+    if (feature.kind !== 'building') continue;
+    const base = ground(...footprintCenter(feature.points));
+    if (feature.id === GYM_ID) {
+      const eagle = eagleObstacle(feature.points, base);
+      obstacles.push(eagle);
+      owner.set(eagle, feature.id);
+    }
+    for (const part of buildingParts(feature)) {
+      const footprint = part.points;
+      const obstacle: Obstacle = {
+        name: partNames[part.kind] || feature.name || 'campus building',
+        footprint,
         min: [
-          Math.min(...f.points.map(([x]) => x)),
-          Math.min(...f.points.map(([x, z]) => ground(x, z))) - 0.5,
-          Math.min(...f.points.map(([, z]) => z)),
+          Math.min(...footprint.map(([x]) => x)),
+          part.underside
+            ? base + part.underside
+            : Math.min(base, ...footprint.map(([x, z]) => ground(x, z))) - 0.5,
+          Math.min(...footprint.map(([, z]) => z)),
         ],
         max: [
-          Math.max(...f.points.map(([x]) => x)),
-          base + model.height,
-          Math.max(...f.points.map(([, z]) => z)),
+          Math.max(...footprint.map(([x]) => x)),
+          base + part.height,
+          Math.max(...footprint.map(([, z]) => z)),
         ],
-        topAt:
-          model.kind === 'gesu'
-            ? (x, z) =>
-                base + pyramidHeight(f.points, center, model.wallHeight, model.height - 7, x, z)
-            : model.kind === 'gym'
-              ? (x, z) => base + barrelHeight(f.points, model.wallHeight, model.height, x, z)
-              : undefined,
+        topAt: part.roof.length ? (x, z) => base + roofHeight(part, x, z) : undefined,
       };
-    });
-  const church = data.features.find((f) => f.id === 25766778)!;
-  const [cx, cz] = footprintCenter(church.points);
-  const cb = ground(cx, cz);
-  obstacles.push({
-    name: 'Gesù cupola and cross',
-    min: [cx - 2.5, cb + 20, cz - 2.5],
-    max: [cx + 2.5, cb + 27.2, cz + 2.5],
-  });
+      obstacles.push(obstacle);
+      owner.set(obstacle, feature.id);
+    }
+  }
+  const walks = coveredWalks(data.features);
+  for (const walk of walks) obstacles.push(...walkObstacles(walk, ground));
   const trees = campusTrees(data, ground);
   const obstaclesWithoutTrees = obstacles.slice();
   obstacles.push(...trees.map(acaciaObstacle));
-  const sites = [
+  function centeredView(id: number, end: number, distance: number, depth: number) {
+    const { points } = data.features.find((f) => f.id === id)!;
+    const frame = facadeFrame(points[0], points[end]);
+    const [x, z] = frame.point(0, -distance);
+    return { featureId: id, preferredPad: { x, z }, focus: frame.point(0, depth) };
+  }
+  const sites: (Pick<PhotoSpot, 'name' | 'tip' | 'observerOffset'> & {
+    featureId: number;
+    approach?: number;
+    preferredPad?: PhotoSpot['pad'];
+    focus?: MapPoint;
+  })[] = [
     {
-      featureId: 25766778,
+      ...centeredView(GESU_ID, 1, 69, 24.2),
+      observerOffset: [-90, 21, -44.72],
       name: 'Church of the Gesù',
+      approach: 240,
       tip: 'Climb for a view of the church footprint, then lower the camera for an architectural composition.',
     },
     {
       featureId: 568930822,
+      observerOffset: [65, 55, 90],
       name: 'Areté',
       tip: 'Try a slow sideways reveal of the arts building, keeping its facade on a thirds line.',
     },
     {
       featureId: 160456354,
+      observerOffset: [86, 37, 22],
       name: 'Rizal Library',
+      approach: 90,
       tip: 'Frame the library and surrounding paths. Compare a low facade shot with a higher establishing view.',
     },
     {
-      featureId: 24911828,
+      ...centeredView(GYM_ID, 3, 47, 0),
       name: 'Blue Eagle Gym',
-      tip: 'Use the gym and nearby open spaces to practice wide campus establishing shots.',
+      approach: 274,
+      observerOffset: [-68, 22, 20],
+      tip: 'Face the blue eagle from Katipunan, then climb to reveal the arched roof and side galleries.',
     },
     {
       featureId: 25850724,
@@ -229,8 +293,11 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25766486,
+      observerOffset: [6, 64, -141],
       name: 'Science Education Complex',
-      tip: 'Fly beneath the raised acacia branches and frame the brick science halls across the field.',
+      approach: 195,
+      preferredPad: { x: -197, z: 223 },
+      tip: 'Follow the line of the SEC roof toward the brick stair towers, then climb for a view of the curved walk.',
     },
     {
       featureId: 25766701,
@@ -244,8 +311,41 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 25766555,
+      observerOffset: [119, 46, -61],
       name: 'JG School of Management',
-      tip: 'Try a slow reveal of the brick piers and blue glass bays from the shaded campus road.',
+      approach: 205,
+      tip: 'Climb above the brick piers and follow the solar panels along the red roof toward SEC Field.',
+    },
+    {
+      featureId: 25766748,
+      observerOffset: [37, 30, -66],
+      name: 'Xavier Hall',
+      approach: 150,
+      tip: 'Look across University Road for the seal above the main entrance. Keep the horizontal bands level as you track sideways.',
+    },
+    {
+      featureId: 25766591,
+      observerOffset: [-17, 45, -95],
+      name: 'Gonzaga Hall',
+      approach: 180,
+      preferredPad: { x: -86, z: 54 },
+      tip: 'Use the trees in the Zen Garden to frame the ground floor and the brick panels of Gonzaga Hall.',
+    },
+    {
+      featureId: 25766621,
+      observerOffset: [72, 50, 31],
+      name: 'Faura Hall',
+      approach: 90,
+      preferredPad: { x: -185, z: 42 },
+      tip: 'Start at College Lane and climb for a view into the central courtyard between the two classroom wings.',
+    },
+    {
+      featureId: 25766834,
+      observerOffset: [40, 53, -100],
+      name: 'Matteo Ricci Hall',
+      approach: 180,
+      preferredPad: { x: -197, z: 223 },
+      tip: 'Frame the hall down the center of Matteo Field with the two ridged SEC roofs on either side.',
     },
     {
       featureId: 1363092068,
@@ -253,78 +353,93 @@ export async function loadCampus(): Promise<TrainingMap> {
       tip: 'Compare the residence height with the acacia canopy, then descend for a view beneath the branches.',
     },
   ];
-  const spots: PhotoSpot[] = sites.map((site) => {
+  const spots: PhotoSpot[] = sites.map(({ approach = 0, preferredPad, focus, ...site }) => {
     const feature = data.features.find((f) => f.id === site.featureId);
     if (!feature) throw new Error(`Campus landmark missing: ${site.name}`);
-    const x = feature.points.reduce((sum, p) => sum + p[0], 0) / feature.points.length;
-    const z = feature.points.reduce((sum, p) => sum + p[1], 0) / feature.points.length;
+    const center = footprintCenter(feature.points);
+    const [x, z] = focus ?? center;
     const target: [number, number, number] = [
       x,
-      ground(x, z) + buildingModel(feature.id, feature.height!).height / 2,
+      ground(...center) + buildingHeight(feature) / 2,
       z,
     ];
     const radius = Math.max(...feature.points.map((p) => Math.hypot(p[0] - x, p[1] - z))) + 24;
-    // Find an open launch area outside all mapped footprints, within the campus.
-    for (let ring = 0; ring < 8; ring++)
-      for (let i = 0; i < 24; i++) {
-        const angle = (i * Math.PI) / 12;
+    // Prefer photographed elevations, then search either side of that bearing.
+    function* candidates() {
+      if (preferredPad) yield preferredPad;
+      for (let ring = 0; ring < 8; ring++) {
         const distance = radius + ring * 12;
-        const pad = { x: x + Math.sin(angle) * distance, z: z + Math.cos(angle) * distance };
-        if (
-          !pointInPolygon(pad.x, pad.z, data.boundary) ||
-          obstacles.some((o) =>
-            o.intersects
-              ? o.intersects(pad.x, ground(pad.x, pad.z) + 1.5, pad.z, 3, 1.6)
-              : o.footprint
-                ? overlapsFootprint(pad.x, pad.z, o.footprint, 12)
-                : pad.x > o.min[0] - 12 &&
-                  pad.x < o.max[0] + 12 &&
-                  pad.z > o.min[2] - 12 &&
-                  pad.z < o.max[2] + 12,
-          )
-        )
-          continue;
-        // Keep another hall or nearby tree from hiding the selected facade at the 3 m hover.
-        const cameraY = ground(pad.x, pad.z) + 3.065;
-        const occluders = obstacles.filter(
-          (o) =>
-            o.footprint !== feature.points &&
-            o.max[0] >= Math.min(pad.x, x) &&
-            o.min[0] <= Math.max(pad.x, x) &&
-            o.max[2] >= Math.min(pad.z, z) &&
-            o.min[2] <= Math.max(pad.z, z),
-        );
-        let blocked = false;
-        for (let t = 0.05; t < 1; t += 0.05) {
-          const px = pad.x + (x - pad.x) * t;
-          const pz = pad.z + (z - pad.z) * t;
-          const py = cameraY + (target[1] - cameraY) * t;
-          if (
-            occluders.some(
-              (o) =>
-                px > o.min[0] &&
-                px < o.max[0] &&
-                pz > o.min[2] &&
-                pz < o.max[2] &&
-                py > o.min[1] &&
-                py < (o.topAt?.(px, pz) ?? o.max[1]) &&
-                (!o.footprint || pointInPolygon(px, pz, o.footprint)) &&
-                (!o.intersects || o.intersects(px, py, pz, 0, 0)),
-            )
-          ) {
-            blocked = true;
-            break;
-          }
+        for (let i = 0; i < 24; i++) {
+          const angle = ((approach + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 15) * Math.PI) / 180;
+          yield { x: x + Math.sin(angle) * distance, z: z + Math.cos(angle) * distance };
         }
-        if (blocked) continue;
-        return {
-          ...site,
-          id: String(site.featureId),
-          pad,
-          heading: (Math.atan2(x - pad.x, pad.z - z) + Math.PI * 2) % (Math.PI * 2),
-          target,
-        };
       }
+    }
+    for (const pad of candidates()) {
+      if (
+        !pointInPolygon(pad.x, pad.z, data.boundary) ||
+        obstacles.some((o) =>
+          !o.footprint && o.intersects
+            ? o.intersects(pad.x, ground(pad.x, pad.z) + 1.5, pad.z, 3, 1.6)
+            : o.footprint
+              ? overlapsFootprint(pad.x, pad.z, o.footprint, 12)
+              : pad.x > o.min[0] - 12 &&
+                pad.x < o.max[0] + 12 &&
+                pad.z > o.min[2] - 12 &&
+                pad.z < o.max[2] + 12,
+        )
+      )
+        continue;
+      // Keep another hall or nearby tree from hiding the selected facade at the 3 m hover.
+      const cameraY = ground(pad.x, pad.z) + 3.065;
+      const occluders = obstacles.filter(
+        (o) =>
+          owner.get(o) !== feature.id &&
+          o.max[0] >= Math.min(pad.x, x) &&
+          o.min[0] <= Math.max(pad.x, x) &&
+          o.max[2] >= Math.min(pad.z, z) &&
+          o.min[2] <= Math.max(pad.z, z),
+      );
+      let blocked = false;
+      // Sample closely enough to catch thin colonnades and covered walks.
+      const samples = Math.ceil(Math.hypot(pad.x - x, pad.z - z) / 0.2);
+      for (let step = 1; step < samples; step++) {
+        const t = step / samples;
+        const px = pad.x + (x - pad.x) * t;
+        const pz = pad.z + (z - pad.z) * t;
+        const py = cameraY + (target[1] - cameraY) * t;
+        if (
+          occluders.some(
+            (o) =>
+              px > o.min[0] &&
+              px < o.max[0] &&
+              pz > o.min[2] &&
+              pz < o.max[2] &&
+              py > o.min[1] &&
+              py < (o.topAt?.(px, pz) ?? o.max[1]) &&
+              (!o.footprint || pointInPolygon(px, pz, o.footprint)) &&
+              (!o.intersects || o.intersects(px, py, pz, 0, 0)),
+          )
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      return {
+        ...site,
+        id: String(site.featureId),
+        // Give the two frontal views enough headroom for the cross and arch on takeoff.
+        initialGimbal: focus
+          ? Math.round(
+              (Math.atan2(target[1] - cameraY, Math.hypot(x - pad.x, z - pad.z)) * 180) / Math.PI,
+            )
+          : undefined,
+        pad,
+        heading: (Math.atan2(x - pad.x, pad.z - z) + Math.PI * 2) % (Math.PI * 2),
+        target,
+      };
+    }
     throw new Error(`No open practice pad found near ${site.name}`);
   });
   campus = {
@@ -337,6 +452,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     data,
     terrain,
     trees,
+    walks,
     ground,
   };
   return campus;

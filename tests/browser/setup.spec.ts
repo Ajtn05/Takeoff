@@ -182,8 +182,9 @@ test('fixed observer can orbit, pan and zoom, keeps its viewpoint through other 
   const zoomed = await image();
   expect(zoomed.equals(panned)).toBe(false);
   await mode.selectOption('follow');
-  await expect(page.locator('#observer-reset')).toBeHidden();
+  await expect(page.locator('#observer-reset')).toBeVisible();
   await mode.selectOption('overview');
+  await expect(page.locator('#observer-reset')).toBeHidden();
   await mode.selectOption('fixed');
   await page.mouse.move(0, 0);
   expect((await image()).equals(zoomed)).toBe(true);
@@ -206,4 +207,55 @@ test('fixed observer can orbit, pan and zoom, keeps its viewpoint through other 
     .poll(async () => parseFloat(await page.locator('#speed').innerText()))
     .toBeGreaterThan(0);
   await page.keyboard.up('ArrowRight');
+});
+
+test('follow observer can orbit and zoom freely, stays where left, and resets to normal view', async ({
+  page,
+}) => {
+  await page.goto('/practice');
+  await expect(page.locator('#connection-status')).toContainText('Keyboard');
+  const view = page.locator('#observer-view'),
+    mode = page.locator('#observer-mode'),
+    reset = page.locator('#observer-reset');
+  const image = () =>
+    view.screenshot({
+      animations: 'disabled',
+      style:
+        '#fixed-view-hint, .view-heading { visibility: hidden; } .observer-view { outline: none !important; }',
+    });
+  await mode.selectOption('follow');
+  await expect(reset).toBeVisible();
+  await expect(reset).toHaveAttribute('aria-label', 'Reset follow view');
+  await expect(reset).toHaveAttribute('data-modified', 'false');
+  await expect(page.locator('#fixed-view-hint')).toContainText('Drag to orbit');
+  await page.mouse.move(0, 0);
+  const normal = await image(),
+    rect = (await view.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width * 0.45, rect.y + rect.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * 0.45 + 110, rect.y + rect.height * 0.4 + 30, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  await expect(reset).toHaveAttribute('data-modified', 'true');
+  const orbited = await image();
+  expect(orbited.equals(normal)).toBe(false);
+  // View stays put after letting go rather than snapping back to normal.
+  await page.waitForTimeout(300);
+  expect((await image()).equals(orbited)).toBe(true);
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height * 0.4);
+  await page.mouse.wheel(0, -240);
+  await page.mouse.move(0, 0);
+  const zoomed = await image();
+  expect(zoomed.equals(orbited)).toBe(false);
+  await mode.selectOption('overview');
+  await expect(reset).toBeHidden();
+  await mode.selectOption('follow');
+  await page.mouse.move(0, 0);
+  expect((await image()).equals(zoomed)).toBe(true);
+  await reset.click();
+  await expect(reset).toHaveAttribute('data-modified', 'false');
+  await page.mouse.move(0, 0);
+  expect((await image()).equals(normal)).toBe(true);
 });

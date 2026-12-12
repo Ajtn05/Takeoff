@@ -50,10 +50,19 @@ export class TrainingWorld {
   private observerControls: OrbitControls;
   private fixedPosition = new THREE.Vector3();
   private fixedTarget = new THREE.Vector3();
+  private followOffset = new THREE.Vector3();
+  private followCustom = false;
+  private followNeedsSnap = true;
+  private updatingControls = false;
+  private lastState?: DroneState;
+  onFollowCustomChange?: (custom: boolean) => void;
   aids = true;
   private observerMode: ObserverMode = 'fixed';
   get overview(): boolean {
     return this.observerMode === 'overview';
+  }
+  isFollowCustom(): boolean {
+    return this.followCustom;
   }
 
   constructor(
@@ -90,6 +99,12 @@ export class TrainingWorld {
       if (this.observerMode === 'fixed') {
         this.fixedPosition.copy(this.observer.position);
         this.fixedTarget.copy(this.observerControls.target);
+      } else if (this.observerMode === 'follow' && !this.updatingControls) {
+        const wasCustom = this.followCustom;
+        this.followCustom = true;
+        this.followNeedsSnap = false;
+        this.followOffset.copy(this.observer.position).sub(this.observerControls.target);
+        if (!wasCustom) this.onFollowCustomChange?.(true);
       }
     });
     // Header controls do not start camera drags.
@@ -210,15 +225,60 @@ export class TrainingWorld {
     });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.resetFixedView();
+    this.clearFollowCustom(true);
+  }
+  private updateObserverControls(): void {
+    this.updatingControls = true;
+    this.observerControls.update();
+    this.updatingControls = false;
+  }
+  private followFocus(s: DroneState, envelope = aircraftEnvelope(this.model)): THREE.Vector3 {
+    const helicopter = isHelicopter(this.model);
+    return new THREE.Vector3(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
+  }
+  private defaultFollowPosition(
+    s: DroneState,
+    envelope = aircraftEnvelope(this.model),
+  ): THREE.Vector3 {
+    const helicopter = isHelicopter(this.model);
+    const distance = helicopter ? envelope.radius * 2.55 : 4.5;
+    return new THREE.Vector3(
+      s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 1.25),
+      s.y + (helicopter ? envelope.radius : 2.5),
+      s.z + Math.cos(s.heading) * distance,
+    );
+  }
+  private updateFollowPolarLimit(focus: THREE.Vector3): void {
+    const distance = Math.max(0.5, this.observer.position.distanceTo(focus));
+    const ground = Math.max(
+      this.map.ground(focus.x, focus.z),
+      this.map.ground(this.observer.position.x, this.observer.position.z),
+    );
+    const minCos = THREE.MathUtils.clamp((ground + 0.35 - focus.y) / distance, -0.995, 0.995);
+    this.observerControls.maxPolarAngle = Math.acos(minCos);
+  }
+  private clearFollowCustom(snap: boolean): void {
+    const wasCustom = this.followCustom;
+    this.followCustom = false;
+    this.followNeedsSnap = snap;
+    if (wasCustom) this.onFollowCustomChange?.(false);
   }
   setObserverMode(mode: ObserverMode): void {
     this.observerMode = mode;
-    const orbit = mode === 'closeup';
-    this.orbitNeedsReset = orbit;
-    this.observerControls.enabled = mode === 'fixed' || orbit;
-    this.observerControls.enablePan = !orbit;
-    this.observerControls.minDistance = orbit ? aircraftEnvelope(this.model).radius * 0.55 : 2;
-    this.observer.near = orbit ? 0.006 : 0.1;
+    const closeup = mode === 'closeup';
+    const follow = mode === 'follow';
+    this.orbitNeedsReset = closeup;
+    if (follow && !this.followCustom) this.followNeedsSnap = true;
+    this.observerControls.enabled = mode === 'fixed' || follow || closeup;
+    this.observerControls.enablePan = mode === 'fixed';
+    const envelope = aircraftEnvelope(this.model);
+    this.observerControls.minDistance = closeup
+      ? envelope.radius * 0.55
+      : follow
+        ? Math.max(1.5, envelope.radius * 1.1)
+        : 2;
+    this.observerControls.maxPolarAngle = Math.PI / 2 - 0.03;
+    this.observer.near = closeup ? 0.006 : 0.1;
     this.observer.updateProjectionMatrix();
     this.observerView.style.touchAction = this.observerControls.enabled ? 'none' : 'auto';
     this.observerView.dataset.mode = mode;
@@ -226,7 +286,34 @@ export class TrainingWorld {
     if (mode === 'fixed') {
       this.observer.position.copy(this.fixedPosition);
       this.observerControls.target.copy(this.fixedTarget);
-      this.observerControls.update();
+      this.updateObserverControls();
+    } else if (follow && this.lastState) {
+      const focus = this.followFocus(this.lastState, envelope);
+      if (this.followCustom) {
+        this.observer.position.copy(focus).add(this.followOffset);
+      } else {
+        this.observer.position.copy(this.defaultFollowPosition(this.lastState, envelope));
+        this.followNeedsSnap = false;
+      }
+      this.observerControls.target.copy(focus);
+      this.updateFollowPolarLimit(focus);
+      this.updateObserverControls();
+    }
+  }
+  resetObserverView(): void {
+    if (this.observerMode === 'follow') this.resetFollowView();
+    else if (this.observerMode === 'fixed') this.resetFixedView();
+  }
+  resetFollowView(): void {
+    this.clearFollowCustom(true);
+    if (this.lastState && this.observerMode === 'follow') {
+      const envelope = aircraftEnvelope(this.model);
+      const focus = this.followFocus(this.lastState, envelope);
+      this.observer.position.copy(this.defaultFollowPosition(this.lastState, envelope));
+      this.observerControls.target.copy(focus);
+      this.updateFollowPolarLimit(focus);
+      this.updateObserverControls();
+      this.followNeedsSnap = false;
     }
   }
   resetFixedView(): void {
@@ -254,7 +341,7 @@ export class TrainingWorld {
     // Update the controls' internal spherical state even when another view is active.
     this.observer.position.copy(this.fixedPosition);
     this.observerControls.target.copy(this.fixedTarget);
-    this.observerControls.update();
+    this.updateObserverControls();
   }
   setCameraFov(fov: number): void {
     this.camera.fov = this.aidCamera.fov = fov;
@@ -298,7 +385,9 @@ export class TrainingWorld {
     materials.forEach((material) => material.dispose());
     this.drone.remove(this.aircraft.body);
     this.model = model;
-    if (this.observerMode === 'closeup') this.setObserverMode('closeup');
+    this.clearFollowCustom(true);
+    if (this.observerMode === 'closeup' || this.observerMode === 'follow')
+      this.setObserverMode(this.observerMode);
     this.attachAircraft();
     this.shadowPose = [];
     this.framingPose = [];
@@ -323,6 +412,7 @@ export class TrainingWorld {
     this.trail.geometry = new THREE.BufferGeometry();
   }
   update(s: DroneState, time: number, flightSeconds: number): void {
+    this.lastState = s;
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
     poseAircraft(this.aircraft, s, flightSeconds);
@@ -395,19 +485,24 @@ export class TrainingWorld {
         this.orbitNeedsReset = false;
       } else this.observer.position.sub(controls.target).add(focus);
       controls.target.copy(focus);
-      controls.update();
+      this.updateObserverControls();
     } else if (this.observerMode === 'follow') {
-      const helicopter = isHelicopter(this.model);
-      const distance = helicopter ? envelope.radius * 2.55 : 4.5;
-      this.observer.position.lerp(
-        new THREE.Vector3(
-          s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 1.25),
-          s.y + (helicopter ? envelope.radius : 2.5),
-          s.z + Math.cos(s.heading) * distance,
-        ),
-        0.06,
-      );
-      this.observer.lookAt(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
+      const focus = this.followFocus(s, envelope);
+      if (this.followCustom) {
+        this.observer.position.copy(focus).add(this.followOffset);
+      } else {
+        const desired = this.defaultFollowPosition(s, envelope);
+        if (this.followNeedsSnap) {
+          this.observer.position.copy(desired);
+          this.followNeedsSnap = false;
+        } else {
+          this.observer.position.lerp(desired, 0.06);
+        }
+      }
+      this.observerControls.target.copy(focus);
+      this.updateFollowPolarLimit(focus);
+      this.updateObserverControls();
+      if (this.followCustom) this.followOffset.copy(this.observer.position).sub(focus);
     } else if (this.overview) {
       const b = this.map.bounds;
       // Fit the complete map above instruments that cover the bottom of this view.
@@ -431,7 +526,7 @@ export class TrainingWorld {
       const ground = this.map.ground(0, 0);
       this.observer.position.set(x, distance + ground, z + 0.01);
       this.observer.lookAt(x, ground, z);
-    } else this.observerControls.update();
+    } else this.updateObserverControls();
     const showAids = this.aids && this.observerMode !== 'closeup';
     this.frustum.visible = this.direction.visible = this.trail.visible = showAids;
     this.droneMarker.visible = showAids && s.mode !== 'grounded';

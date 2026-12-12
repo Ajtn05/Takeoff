@@ -265,16 +265,32 @@ export async function mount(app: HTMLElement): Promise<void> {
     pause('Control source changed. Start practice to resume.');
     source = (event.target as HTMLSelectElement).value as typeof source;
   };
+  const updateObserverReset = () => {
+    const resetButton = getElement<HTMLButtonElement>('observer-reset');
+    const mode = getElement<HTMLSelectElement>('observer-mode').value as ObserverMode;
+    resetButton.hidden = mode !== 'fixed' && mode !== 'follow';
+    resetButton.dataset.modified = String(mode === 'follow' && world.isFollowCustom());
+    if (mode === 'follow')
+      setIconButton(resetButton, 'reset', 'Reset follow view', 'Restore the normal follow view');
+    else setIconButton(resetButton, 'reset', 'Reset fixed view', 'Restore the launch viewpoint');
+  };
   const setObserverMode = (value: ObserverMode) => {
     world.setObserverMode(value);
     getElement<HTMLSelectElement>('observer-mode').value = value;
     getElement('stage').classList.toggle('map-overview', value === 'overview');
-    getElement('observer-reset').hidden = getElement('fixed-view-hint').hidden = value !== 'fixed';
+    const hint = getElement('fixed-view-hint');
+    hint.hidden = value !== 'fixed' && value !== 'follow';
+    hint.textContent =
+      value === 'follow'
+        ? 'Drag to orbit · Scroll to zoom'
+        : 'Drag to orbit · Shift-drag to pan · Scroll to zoom';
+    updateObserverReset();
   };
+  world.onFollowCustomChange = () => updateObserverReset();
   setObserverMode('fixed');
   getElement<HTMLSelectElement>('observer-mode').onchange = (event) =>
     setObserverMode((event.target as HTMLSelectElement).value as ObserverMode);
-  getElement('observer-reset').onclick = () => world.resetFixedView();
+  getElement('observer-reset').onclick = () => world.resetObserverView();
   for (const [id, change] of [
     ['aids', (active: boolean) => (world.aids = active)],
     ['grid', (active: boolean) => (getElement('thirds').hidden = !active)],

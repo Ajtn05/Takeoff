@@ -122,7 +122,8 @@
   visibility: visible;
   opacity: 1;
 }
-.simulator :is(#pair, #map-tip, #workspace-reset, #flight-status)[data-tooltip]::after {
+.simulator
+  :is(#pair, #map-tip, #workspace-reset, #flight-status, #observer-reset)[data-tooltip]::after {
   left: auto;
   right: 0;
   transform: none;
@@ -194,6 +195,19 @@
   width: 32px;
   height: 32px;
   background: #0d2631;
+}
+.simulator .observer-tools .icon-control[data-modified='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.observer-view:is([data-mode='fixed'], [data-mode='follow'], [data-mode='closeup']) {
+  cursor: grab;
+}
+.observer-view:is([data-mode='fixed'], [data-mode='follow'], [data-mode='closeup']):active {
+  cursor: grabbing;
+}
+.observer-view .view-heading {
+  cursor: default;
 }
 .fixed-view-hint {
   position: absolute;

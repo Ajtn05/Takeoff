@@ -283,11 +283,13 @@ npm start</pre>
             viewpoint.
           </p>
           <p>
-            <strong>Follow drone:</strong> the observer tracks the drone.
-            <strong>Aircraft close-up:</strong> orbit and zoom around the current aircraft while
-            parked or in flight. <strong>Map overview:</strong> see the map from above with north at
-            the top. Switching back to Fixed view restores your chosen viewpoint; changing the
-            location sets a new launch viewpoint.
+            <strong>Follow drone:</strong> the observer tracks the drone. Drag to orbit and scroll
+            to zoom—the view stays where you leave it, and the reset icon beside the camera menu
+            returns to the normal follow view. <strong>Aircraft close-up:</strong> orbit and zoom
+            around the current aircraft while parked or in flight.
+            <strong>Map overview:</strong> see the map from above with north at the top. Switching
+            back to Fixed view restores your chosen viewpoint; changing the location sets a new
+            launch viewpoint.
           </p>
           <h4>Instruments and display tools</h4>
           <div class="guide-tools">

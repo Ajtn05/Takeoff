@@ -27,7 +27,7 @@ test('campus launches remain within the real boundary and clear every mapped bui
   try {
     const map = await loadCampus();
     assert.equal(map.bounds.ceiling, 300);
-    assert.equal(map.spots.length, 14);
+    assert.equal(map.spots.length, 18);
     assert.ok(map.obstacles.length > 100);
     assert.equal(flightObstacles(map, true), map.obstacles);
     const withoutTrees = flightObstacles(map, false);

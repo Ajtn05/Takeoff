@@ -10,6 +10,9 @@ import math
 
 from import_utils import DATA_DIRECTORY, parse_retrieval_date, read_json, write_json
 
+# Relations whose outer and inner ways are modeled as connected wings.
+RESIDENCE_COURTS = {3812734, 11034659, 11034660}
+
 
 def point_inside_boundary(longitude, latitude, boundary):
     inside = False
@@ -51,6 +54,7 @@ def feature_kind(tags):
         return 'pitch'
     if (
         tags.get('landuse') == 'forest'
+        or (tags.get('landuse') == 'greenfield' and tags.get('name') == 'Cervini Field')
         or tags.get('natural') == 'wood'
         or tags.get('leisure') in ['park', 'garden']
     ):
@@ -93,17 +97,29 @@ def convert_campus(area, boundary, retrieved):
     def inside(node):
         return point_inside_boundary(node['lon'], node['lat'], coordinates)
 
+    ways = {e['id']: e for e in area['elements'] if e['type'] == 'way'}
     features = []
     for element in area['elements']:
-        if element['type'] != 'way':
-            continue
         tags = element.get('tags', {})
+        court = None
+        if element['type'] == 'relation' and element['id'] in RESIDENCE_COURTS:
+            # Each of these multipolygons has exactly two closed way members.
+            # Member order differs between the towers.
+            rings = {m['role']: ways[m['ref']]['nodes'] for m in element['members']}
+            if len(element['members']) != 2 or any(r[0] != r[-1] for r in rings.values()):
+                raise ValueError(f"Unexpected residence footprint for {tags['name']}")
+            outline_nodes = rings['outer']
+            court = [project(nodes[node]) for node in rings['inner'][:-1]]
+        elif element['type'] == 'way':
+            outline_nodes = element['nodes']
+        else:
+            continue
         if tags.get('building') == 'no':
             continue
         kind = feature_kind(tags)
-        if not kind or any(node not in nodes for node in element['nodes']):
+        if not kind or any(node not in nodes for node in outline_nodes):
             continue
-        points = [nodes[node] for node in element['nodes']]
+        points = [nodes[node] for node in outline_nodes]
         if not any(inside(node) for node in points):
             continue
         geometry = [project(node) for node in points]
@@ -119,6 +135,8 @@ def convert_campus(area, boundary, retrieved):
             'points': geometry,
         }
         if kind == 'building':
+            if court:
+                feature['courtyard'] = court
             feature['height'] = building_height(tags)
             feature['heightEstimated'] = 'height' not in tags
             feature['type'] = tags['building']

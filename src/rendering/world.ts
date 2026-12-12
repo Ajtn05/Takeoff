@@ -1,24 +1,22 @@
 import { renderViewport, resizeRenderer } from './viewport';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import {
-  GENERIC_PROFILE,
-  aircraftEnvelope,
-  type AircraftType,
-  type DroneState,
-} from '../flight/simulation';
+import { GENERIC_PROFILE, type DroneState } from '../flight/simulation';
+import { aircraftEnvelope, isHelicopter, type AircraftModel } from '../flight/aircraft';
+import { poseAircraft, type Aircraft } from './airframe';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
 import { createDrone } from './drone';
 import { createHelicopter } from './helicopter';
 import { TrainingEnvironment } from './training-environment';
 
+export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
 export class TrainingWorld {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.01, 2500);
   readonly observer = new THREE.PerspectiveCamera(47, 1, 0.1, 3000);
   readonly renderer: THREE.WebGLRenderer;
   readonly drone = new THREE.Group();
-  private body = new THREE.Group();
+  private aircraft!: Aircraft;
   private aidCamera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.15, 12);
   private frustum = new THREE.CameraHelper(this.aidCamera);
   private direction = new THREE.Line(
@@ -30,8 +28,8 @@ export class TrainingWorld {
     new THREE.LineBasicMaterial({ color: 0x428980, transparent: true, opacity: 0.65 }),
   );
   private trailPoints: THREE.Vector3[] = [];
-  private propellers: THREE.Mesh[] = [];
-  private aircraftType: AircraftType = 'quadcopter';
+  private model: AircraftModel = 'generic';
+  private orbitNeedsReset = true;
   private ray = new THREE.Raycaster();
   private photoTarget = new THREE.WebGLRenderTarget(1280, 720);
   private pixelRatio = Math.min(devicePixelRatio, 2);
@@ -53,7 +51,7 @@ export class TrainingWorld {
   private fixedPosition = new THREE.Vector3();
   private fixedTarget = new THREE.Vector3();
   aids = true;
-  private observerMode: 'fixed' | 'follow' | 'overview' = 'fixed';
+  private observerMode: ObserverMode = 'fixed';
   get overview(): boolean {
     return this.observerMode === 'overview';
   }
@@ -144,7 +142,7 @@ export class TrainingWorld {
     this.scene.add(sun.target);
     this.scene.add(this.environment.group);
     this.setMap(PRACTICE_MAP, this.spot);
-    this.buildDrone();
+    this.attachAircraft();
     this.observer.layers.enable(1);
     this.observer.layers.enable(2);
     this.frustum.layers.set(2);
@@ -213,10 +211,16 @@ export class TrainingWorld {
     this.sun.shadow.camera.updateProjectionMatrix();
     this.resetFixedView();
   }
-  setObserverMode(mode: 'fixed' | 'follow' | 'overview'): void {
+  setObserverMode(mode: ObserverMode): void {
     this.observerMode = mode;
-    this.observerControls.enabled = mode === 'fixed';
-    this.observerView.style.touchAction = mode === 'fixed' ? 'none' : 'auto';
+    const orbit = mode === 'closeup';
+    this.orbitNeedsReset = orbit;
+    this.observerControls.enabled = mode === 'fixed' || orbit;
+    this.observerControls.enablePan = !orbit;
+    this.observerControls.minDistance = orbit ? aircraftEnvelope(this.model).radius * 0.55 : 2;
+    this.observer.near = orbit ? 0.006 : 0.1;
+    this.observer.updateProjectionMatrix();
+    this.observerView.style.touchAction = this.observerControls.enabled ? 'none' : 'auto';
     this.observerView.dataset.mode = mode;
     this.observerView.tabIndex = mode === 'fixed' ? 0 : -1;
     if (mode === 'fixed') {
@@ -268,20 +272,23 @@ export class TrainingWorld {
       this.aidPosition.set(NaN, NaN, NaN);
     }
   }
-  private buildDrone() {
-    const drone = this.aircraftType === 'helicopter' ? createHelicopter() : createDrone();
-    this.body = drone.body;
-    this.propellers = drone.propellers;
-    this.drone.add(this.body);
+  private attachAircraft() {
+    this.aircraft = isHelicopter(this.model)
+      ? createHelicopter(this.model)
+      : createDrone(this.model);
+    this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
     this.drone.layers.set(1);
-    this.renderer.domElement.dataset.aircraftType = this.aircraftType;
+    this.renderer.domElement.dataset.aircraftType = isHelicopter(this.model)
+      ? 'helicopter'
+      : 'quadcopter';
+    this.renderer.domElement.dataset.aircraftModel = this.model;
   }
-  setAircraftType(type: AircraftType): void {
-    if (type === this.aircraftType) return;
+  setAircraft(model: AircraftModel): void {
+    if (model === this.model) return;
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
-    this.body.traverse((object) => {
+    this.aircraft.body.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       geometries.add(object.geometry);
       for (const material of Array.isArray(object.material) ? object.material : [object.material])
@@ -289,9 +296,10 @@ export class TrainingWorld {
     });
     geometries.forEach((geometry) => geometry.dispose());
     materials.forEach((material) => material.dispose());
-    this.drone.remove(this.body);
-    this.aircraftType = type;
-    this.buildDrone();
+    this.drone.remove(this.aircraft.body);
+    this.model = model;
+    if (this.observerMode === 'closeup') this.setObserverMode('closeup');
+    this.attachAircraft();
     this.shadowPose = [];
     this.framingPose = [];
     this.aidPosition.set(NaN, NaN, NaN);
@@ -314,25 +322,17 @@ export class TrainingWorld {
     this.trail.geometry.dispose();
     this.trail.geometry = new THREE.BufferGeometry();
   }
-  update(s: DroneState, time: number): void {
+  update(s: DroneState, time: number, flightSeconds: number): void {
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
-    this.body.rotation.set(s.pitch, 0, s.bank);
-    this.propellers.forEach((p, i) => {
-      if (p.userData.spinAxis === 'x') p.rotation.x = time * 0.08;
-      else p.rotation.y = time * (i % 2 ? -0.06 : 0.06);
-    });
-    const envelope = aircraftEnvelope(this.aircraftType);
-    this.camera.position.set(
-      s.x + Math.sin(s.heading) * envelope.cameraForward,
-      s.y + envelope.cameraHeight,
-      s.z - Math.cos(s.heading) * envelope.cameraForward,
-    );
+    poseAircraft(this.aircraft, s, flightSeconds);
+    const envelope = aircraftEnvelope(this.model);
+    this.aircraft.gimbal.getWorldPosition(this.camera.position);
     this.camera.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
     this.camera.updateMatrixWorld();
     this.droneMarker.position.set(
       s.x,
-      s.y + (this.aircraftType === 'helicopter' ? envelope.halfHeight + 0.4 : 0.8),
+      s.y + (isHelicopter(this.model) ? envelope.halfHeight + 0.4 : 0.8),
       s.z,
     );
     const ground = this.map.ground(s.x, s.z);
@@ -375,18 +375,39 @@ export class TrainingWorld {
       this.trail.geometry.dispose();
       this.trail.geometry = new THREE.BufferGeometry().setFromPoints(this.trailPoints);
     }
-    if (this.observerMode === 'follow') {
-      const helicopter = this.aircraftType === 'helicopter';
-      const distance = helicopter ? 18 : 9;
+    if (this.observerMode === 'closeup') {
+      const controls = this.observerControls;
+      const helicopter = isHelicopter(this.model);
+      // Leave room for telemetry along the lower edge of the view.
+      const focus = this.drone.position.clone();
+      focus.y -= envelope.radius * (helicopter ? 0.14 : 0.11);
+      // Translate the orbit with the aircraft, preserving the user's zoom and azimuth.
+      if (this.orbitNeedsReset) {
+        const view = this.observerView.getBoundingClientRect();
+        const aspect = Math.max(0.5, view.width / Math.max(1, view.height));
+        const distance = ((helicopter ? 2.35 : 2.74) * envelope.radius) / Math.min(1.56, aspect);
+        const offset = helicopter
+          ? new THREE.Vector3(-1, 0.26, -0.54)
+          : new THREE.Vector3(-0.52, 0.43, -1);
+        this.observer.position
+          .copy(offset.applyQuaternion(this.drone.quaternion).setLength(distance))
+          .add(focus);
+        this.orbitNeedsReset = false;
+      } else this.observer.position.sub(controls.target).add(focus);
+      controls.target.copy(focus);
+      controls.update();
+    } else if (this.observerMode === 'follow') {
+      const helicopter = isHelicopter(this.model);
+      const distance = helicopter ? envelope.radius * 2.55 : 4.5;
       this.observer.position.lerp(
         new THREE.Vector3(
-          s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 3),
-          s.y + (helicopter ? 10 : 6),
+          s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 1.25),
+          s.y + (helicopter ? envelope.radius : 2.5),
           s.z + Math.cos(s.heading) * distance,
         ),
         0.06,
       );
-      this.observer.lookAt(s.x, s.y, s.z);
+      this.observer.lookAt(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
     } else if (this.overview) {
       const b = this.map.bounds;
       // Fit the complete map above instruments that cover the bottom of this view.
@@ -411,9 +432,10 @@ export class TrainingWorld {
       this.observer.position.set(x, distance + ground, z + 0.01);
       this.observer.lookAt(x, ground, z);
     } else this.observerControls.update();
-    this.frustum.visible = this.direction.visible = this.trail.visible = this.aids;
-    this.droneMarker.visible = this.aids && s.mode !== 'grounded';
-    if (this.aids) this.observer.layers.enable(2);
+    const showAids = this.aids && this.observerMode !== 'closeup';
+    this.frustum.visible = this.direction.visible = this.trail.visible = showAids;
+    this.droneMarker.visible = showAids && s.mode !== 'grounded';
+    if (showAids) this.observer.layers.enable(2);
     else this.observer.layers.disable(2);
   }
   render(): void {

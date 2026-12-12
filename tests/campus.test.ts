@@ -41,9 +41,15 @@ test('academic wings match the campus footprints and pitched roofs cover them wi
     // an inner court, and the east SOM wing adds elevated connectors.
     if (![25766778, 25766621, 795964055].includes(f.id)) {
       const total = parts
-        .filter((p) => p.kind !== 'ramp' && p.kind !== 'canopy')
+        .filter(
+          (p) =>
+            !['ramp', 'canopy', 'column', 'dormLink', 'dormStair', 'basin', 'planter'].includes(
+              p.kind,
+            ),
+        )
         .reduce((s, p) => s + area(p.points), 0);
-      assert.ok(Math.abs(total - area(f.points)) < 0.01, f.name);
+      const plan = area(f.points) - (f.courtyard ? area(f.courtyard) : 0);
+      assert.ok(Math.abs(total - plan) < 0.01, f.name + ' ' + [total, plan]);
     }
     for (const p of parts) {
       assert.ok(p.points.length >= 3 && area(p.points) > 0, f.name);
@@ -280,4 +286,102 @@ test('wing roofs, Faura courtyard, elevated links and walks support flight at th
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('URH views frame each hall and the rendered courts, roofs and porticos match flight', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => new Response(read(String(url).split('/').at(-1)!));
+  const map = await loadCampus().finally(() => {
+    globalThis.fetch = original;
+  });
+  const scene = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial();
+  const halls = [3812734, 133805064, 11034659, 11034660, 1363092068];
+  const lobby = 795991876;
+  const hit = ([x, z]: MapPoint, y: number) => {
+    const state = initialState({ x, z }, 0, map.ground);
+    state.mode = 'flying';
+    state.y = y;
+    stepFlight(
+      state,
+      neutralControls(),
+      1 / 60,
+      GENERIC_PROFILE,
+      map.obstacles,
+      map.bounds,
+      map.ground,
+    );
+    return state.collision;
+  };
+  const down = ([x, z]: MapPoint) =>
+    new THREE.Raycaster(new THREE.Vector3(x, 140, z), new THREE.Vector3(0, -1, 0)).intersectObject(
+      scene,
+    )[0];
+  for (const id of [...halls, lobby, 160456350, 160456355]) {
+    const f = feature(id);
+    buildCampusBuilding(f, map, scene, (geometry, _, position, parent) => {
+      assert.ok(geometry.getAttribute('position').array.every(Number.isFinite), f.name);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...position);
+      mesh.userData.featureId = id;
+      parent.add(mesh);
+      return mesh;
+    });
+  }
+  scene.updateMatrixWorld(true);
+  for (const id of halls) {
+    const spot = map.spots.find((s) => s.featureId === id)!;
+    const { x, z } = spot.pad;
+    const eye = new THREE.Vector3(x, map.ground(x, z) + 3.065, z);
+    const toTarget = new THREE.Vector3(...spot.target).sub(eye);
+    const ray = new THREE.Raycaster(eye, toTarget.clone().normalize(), 0, toTarget.length() + 1);
+    const first = ray.intersectObject(scene)[0];
+    assert.equal(first?.object.userData.featureId, id, spot.name);
+    assert.ok(spot.initialGimbal! > 0 && spot.initialGimbal! <= GENERIC_PROFILE.gimbalMax);
+    assert.ok(toTarget.length() < 50, spot.name);
+  }
+  for (const [id, floors] of [
+    [3812734, 3],
+    [11034659, 7],
+    [11034660, 7],
+  ]) {
+    const hall = feature(id);
+    const center = footprintCenter(hall.courtyard!);
+    assert.equal(down(center), undefined);
+    for (const h of [1, 6, 12, 20]) assert.ok(!hit(center, map.ground(...center) + h), hall.name);
+    const wings = buildingParts(hall).filter((p) => p.kind === 'residence' && p.roof.length);
+    assert.equal(wings.length, 4);
+    for (const wing of wings) {
+      assert.equal(wing.floors, floors);
+      const [a, b, c] = wing.roof[0];
+      const point: MapPoint = [(a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3];
+      const roof = down(point).point.y;
+      assert.equal(hit(point, roof - 0.12), hall.name);
+      assert.ok(!hit(point, roof + 0.22), hall.name);
+    }
+  }
+  for (const id of [3812734, 133805064, lobby]) {
+    const parts = buildingParts(feature(id));
+    const canopy = parts.find((p) => p.kind === 'canopy')!;
+    const center = footprintCenter(canopy.points);
+    const top = down(center).point.y;
+    assert.ok(!hit(center, map.ground(...center) + 2));
+    assert.ok(hit(center, top - 0.12));
+    assert.ok(!hit(center, top + 0.22));
+    const posts = parts.filter((p) => p.kind === 'column');
+    assert.equal(posts.length, 2);
+    for (const post of posts) {
+      const point = footprintCenter(post.points);
+      assert.ok(hit(point, map.ground(...point) + 1.5));
+    }
+  }
+  const irh = feature(1363092068);
+  const recess = facadeFrame(irh.points[36], irh.points[37]).point(0, -1.2);
+  assert.ok(!hit(recess, map.ground(...recess) + 2));
+  assert.equal(hit(recess, map.ground(...recess) + 5), irh.name);
+  assert.equal(Math.max(...buildingParts(irh).map((p) => p.floors)), 5);
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+  });
+  material.dispose();
 });

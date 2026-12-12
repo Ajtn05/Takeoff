@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { residenceMaterial } from './residence-materials';
 
 const brickColors = new Set(['#ae7258', '#bb6244', '#ad5844', '#b3664c']);
 const tileColors = new Set(['#a4434b', '#a65343', '#974748', '#773e42', '#924449', '#8d4544']);
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
 export function campusMaterial(color: string): THREE.MeshStandardMaterial {
+  const residence = residenceMaterial(color);
+  if (residence) return residence;
   const glass = ['#486873', '#365c70', '#284859', '#243e4d', '#354357'].includes(color);
   const material = new THREE.MeshStandardMaterial({
     color,

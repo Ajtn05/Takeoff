@@ -1,4 +1,13 @@
-import { campusRoadWidth, COLLEGE_LANE, isWalk, redBrickRoad, SEC_LINKS } from './campus-roads';
+import {
+  campusRoadWidth,
+  COLLEGE_LANE,
+  CERVINI_DRIVE,
+  DORM_PATHS,
+  NORTH_PARKING,
+  isWalk,
+  redBrickRoad,
+  SEC_LINKS,
+} from './campus-roads';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
 import type { CampusData } from './maps';
 import {
@@ -266,7 +275,7 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
     });
   const paved = data.features.filter((f) => f.kind === 'parking' || f.area).map((f) => f.points);
   const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
-  paved.push(GYM_APRON);
+  paved.push(GYM_APRON, CERVINI_DRIVE, NORTH_PARKING, ...DORM_PATHS);
   if (collegeLane) paved.push(...redBrickRoad(collegeLane));
   const lawns = [
     ...OPEN_LAWNS,
@@ -275,7 +284,7 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
       .filter(
         (f) =>
           f.kind === 'pitch' ||
-          ['Science Education Complex Field', 'Matteo Field'].includes(f.name),
+          ['Science Education Complex Field', 'Matteo Field', 'Cervini Field'].includes(f.name),
       )
       .map((f) => f.points),
   ];

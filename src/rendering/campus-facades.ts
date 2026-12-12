@@ -8,7 +8,7 @@ const cream = '#eee9dc',
   glass = '#365c70',
   shade = '#243e4d';
 
-function lettering(
+export function lettering(
   text: string,
   width: number,
   height: number,
@@ -204,7 +204,7 @@ export function buildFacades(
         'library',
         'ricci',
       ].includes(kind);
-      const spacing = quad ? 5.1 : science ? 6.1 : som ? 5.4 : kind === 'residence' ? 3.2 : 4.6;
+      const spacing = quad ? 5.1 : science ? 6.1 : som ? 5.4 : 4.6;
       const bays = Math.max(1, Math.round(length / spacing));
       const step = (length - 0.56) / bays;
       const endWall = length < 5 || (kind === 'laboratory' && length < 17);
@@ -217,7 +217,7 @@ export function buildFacades(
           const high = level * (arcade ? 0.82 : tall ? 0.72 : science ? 0.41 : 0.51);
           const center = y + (arcade ? high / 2 : level * 0.58);
           if (quad && f > 0) band(y + level * 0.22, level * 0.35, 0.065, '#b3664c');
-          if (f > 0 && (gallery || quad || science || kind === 'residence')) {
+          if (f > 0 && (gallery || quad || science)) {
             const fascia =
               kind === 'faura' || kind === 'delaCosta' ? 1.04 : kind === 'leong' ? 0.78 : 0.38;
             band(y - fascia * 0.38, fascia, gallery ? 0.4 : 0.26);

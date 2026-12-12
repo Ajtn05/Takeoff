@@ -1,5 +1,6 @@
 import { renderViewport, resizeRenderer } from './viewport';
 import * as THREE from 'three';
+import { poseAircraft } from './airframe';
 import { createDrone } from './drone';
 import { gateZ, nextRushGate, type RushGate, type RushRun } from '../game/engine';
 
@@ -9,8 +10,8 @@ export class RushWorld {
   private fpv = new THREE.PerspectiveCamera(64, 16 / 9, 0.01, 320);
   private renderer: THREE.WebGLRenderer;
   private drone = new THREE.Group();
-  private body: THREE.Group;
-  private propellers: THREE.Mesh[];
+  private aircraft = createDrone();
+  private previousTime = 0;
   private gates = new Map<number, THREE.Group>();
   private scenery: { group: THREE.Group; z: number }[] = [];
   private stripes: THREE.Mesh[] = [];
@@ -83,10 +84,7 @@ export class RushWorld {
       this.scene.add(group);
       this.scenery.push({ group, z });
     }
-    const aircraft = createDrone();
-    this.body = aircraft.body;
-    this.propellers = aircraft.propellers;
-    this.drone.add(this.body);
+    this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
     this.camera.layers.enable(1);
     const lineGeometry = new THREE.BufferGeometry();
@@ -167,10 +165,8 @@ export class RushWorld {
     const s = run.drone;
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
-    this.body.rotation.set(s.pitch, 0, s.bank);
-    this.propellers.forEach(
-      (propeller, i) => (propeller.rotation.y = time * (i % 2 ? -0.06 : 0.06)),
-    );
+    poseAircraft(this.aircraft, s, (time - this.previousTime) / 1000);
+    this.previousTime = time;
     // Chase position follows the aircraft; the forward view stays on the approaching course during yaw exercises.
     const targetPosition = new THREE.Vector3(s.x * 0.65 + 0.6, Math.max(4.5, s.y + 1.8), s.z + 3.6);
     if (!this.initializedCamera) {
@@ -178,11 +174,7 @@ export class RushWorld {
       this.initializedCamera = true;
     } else this.camera.position.lerp(targetPosition, 1 - Math.exp(-6 * dt));
     this.camera.lookAt(s.x * 0.7, s.y + 0.4, s.z - 14);
-    this.fpv.position.set(
-      s.x + Math.sin(s.heading) * 0.105,
-      s.y - 0.025,
-      s.z - Math.cos(s.heading) * 0.105,
-    );
+    this.aircraft.gimbal.getWorldPosition(this.fpv.position);
     this.fpv.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
     for (const { group, z } of this.scenery)
       group.position.z = ((((run.distance + z + 300) % 352) + 352) % 352) - 300;

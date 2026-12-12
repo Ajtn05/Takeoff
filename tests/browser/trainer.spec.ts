@@ -146,7 +146,7 @@ test('campus spots switch cleanly and preserve photos', async ({ page }) => {
   await expect(page.locator('.photo-library')).toBeVisible();
   await page.locator('#map').selectOption('ateneo');
   await expect(page.locator('#photo-spot')).toBeEnabled();
-  await expect(page.locator('#photo-spot option')).toHaveCount(14);
+  await expect(page.locator('#photo-spot option')).toHaveCount(18);
   await expect(page.locator('#gimbal')).toHaveValue(/^[1-9]\d*$/);
   await page.locator('#observer-mode').selectOption('overview');
   await expect(page.locator('.world-canvas')).toBeVisible();
@@ -182,6 +182,10 @@ test('campus spots switch cleanly and preserve photos', async ({ page }) => {
     '25850724',
     '25766486',
     '25766779',
+    '3812734',
+    '133805064',
+    '11034659',
+    '11034660',
     '1363092068',
     '25766701',
     '25766748',

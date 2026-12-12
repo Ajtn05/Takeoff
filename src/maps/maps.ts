@@ -21,6 +21,16 @@ import {
   footprintCenter,
   roofHeight,
 } from './landmarks';
+import {
+  buildingBase,
+  gradeResidences,
+  CERVINI,
+  ELIAZO,
+  INTERNATIONAL,
+  NORTH,
+  SOUTH,
+  LOBBY,
+} from './residences';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
 import { acaciaObstacle, campusTrees, type AcaciaTree } from './vegetation';
@@ -39,6 +49,7 @@ export interface CampusFeature {
   kind: 'building' | 'road' | 'pitch' | 'green' | 'parking';
   name: string;
   points: MapPoint[];
+  courtyard?: MapPoint[];
   height?: number;
   heightEstimated?: boolean;
   type?: string;
@@ -193,6 +204,7 @@ export async function loadCampus(): Promise<TrainingMap> {
         terrain.heights[i] = level;
     }
   }
+  gradeResidences(terrain);
   const ground: GroundSampler = (x, z) => terrainHeight(terrain, x, z);
   const xs = data.boundary.map(([x]) => x);
   const zs = data.boundary.map(([, z]) => z);
@@ -213,7 +225,7 @@ export async function loadCampus(): Promise<TrainingMap> {
   const owner = new Map<Obstacle, number>();
   for (const feature of data.features) {
     if (feature.kind !== 'building') continue;
-    const base = ground(...footprintCenter(feature.points));
+    const base = buildingBase(feature, ground);
     if (feature.id === GYM_ID) {
       const eagle = eagleObstacle(feature.points, base);
       obstacles.push(eagle);
@@ -222,7 +234,10 @@ export async function loadCampus(): Promise<TrainingMap> {
     for (const part of buildingParts(feature)) {
       const footprint = part.points;
       const obstacle: Obstacle = {
-        name: partNames[part.kind] || feature.name || 'campus building',
+        name:
+          partNames[part.kind] ||
+          feature.name ||
+          (feature.id === LOBBY ? 'University Dormitory lobby' : 'campus building'),
         footprint,
         min: [
           Math.min(...footprint.map(([x]) => x)),
@@ -256,7 +271,7 @@ export async function loadCampus(): Promise<TrainingMap> {
   const sites: (Pick<PhotoSpot, 'name' | 'tip' | 'observerOffset'> & {
     featureId: number;
     approach?: number;
-    preferredPad?: PhotoSpot['pad'];
+    preferredPad?: PhotoSpot['pad'] & { clearance?: number };
     focus?: MapPoint;
   })[] = [
     {
@@ -348,9 +363,49 @@ export async function loadCampus(): Promise<TrainingMap> {
       tip: 'Frame the hall down the center of Matteo Field with the two ridged SEC roofs on either side.',
     },
     {
-      featureId: 1363092068,
+      featureId: CERVINI,
+      name: 'Cervini Hall',
+      preferredPad: { x: 109, z: 79 },
+      focus: [137.75, 74.98],
+      observerOffset: [-50, 22, 17],
+      approach: 270,
+      tip: 'Face the terracotta screen and entrance canopy from Dormitory Drive. Climb above the west wing to reveal the open court.',
+    },
+    {
+      featureId: ELIAZO,
+      name: 'Eliazo Hall',
+      preferredPad: { x: 117, z: 129 },
+      focus: [145.84, 132.25],
+      observerOffset: [-48, 19, -19],
+      approach: 270,
+      tip: 'Frame the paired screens above the circular drive. Move sideways to reveal the long shaded windows.',
+    },
+    {
+      featureId: NORTH,
+      name: 'University Dormitory · North Tower',
+      preferredPad: { x: 206, z: 52, clearance: 7 },
+      focus: [240.325, 50.61],
+      observerOffset: [-55, 26, 5],
+      approach: 300,
+      tip: 'Follow the north wing toward its red stair tower, then rise above the roof to look down the lightwell.',
+    },
+    {
+      featureId: SOUTH,
+      name: 'University Dormitory · South Tower',
+      preferredPad: { x: 218, z: 21 },
+      focus: [229, 65.5],
+      observerOffset: [-39, 26, -46],
+      approach: 180,
+      tip: 'Look across the drop-off toward the common entrance and the south wing. Climb for a view of both towers.',
+    },
+    {
+      featureId: INTERNATIONAL,
       name: 'International Residence Halls',
-      tip: 'Compare the residence height with the acacia canopy, then descend for a view beneath the branches.',
+      preferredPad: { x: 46, z: 64 },
+      focus: [65.46, 95.19],
+      observerOffset: [-45, 23, -39],
+      approach: 220,
+      tip: 'Look across Cervini Field at the curved windows. Follow the colonnade to the glazed stair between the two wings.',
     },
   ];
   const spots: PhotoSpot[] = sites.map(({ approach = 0, preferredPad, focus, ...site }) => {
@@ -360,7 +415,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     const [x, z] = focus ?? center;
     const target: [number, number, number] = [
       x,
-      ground(...center) + buildingHeight(feature) / 2,
+      buildingBase(feature, ground) + buildingHeight(feature) / 2,
       z,
     ];
     const radius = Math.max(...feature.points.map((p) => Math.hypot(p[0] - x, p[1] - z))) + 24;
@@ -376,17 +431,19 @@ export async function loadCampus(): Promise<TrainingMap> {
       }
     }
     for (const pad of candidates()) {
+      // The north entrance is in a narrow gap between the two lobbies.
+      const clearance = pad === preferredPad ? (preferredPad.clearance ?? 12) : 12;
       if (
         !pointInPolygon(pad.x, pad.z, data.boundary) ||
         obstacles.some((o) =>
           !o.footprint && o.intersects
             ? o.intersects(pad.x, ground(pad.x, pad.z) + 1.5, pad.z, 3, 1.6)
             : o.footprint
-              ? overlapsFootprint(pad.x, pad.z, o.footprint, 12)
-              : pad.x > o.min[0] - 12 &&
-                pad.x < o.max[0] + 12 &&
-                pad.z > o.min[2] - 12 &&
-                pad.z < o.max[2] + 12,
+              ? overlapsFootprint(pad.x, pad.z, o.footprint, clearance)
+              : pad.x > o.min[0] - clearance &&
+                pad.x < o.max[0] + clearance &&
+                pad.z > o.min[2] - clearance &&
+                pad.z < o.max[2] + clearance,
         )
       )
         continue;
@@ -429,13 +486,13 @@ export async function loadCampus(): Promise<TrainingMap> {
       return {
         ...site,
         id: String(site.featureId),
-        // Give the two frontal views enough headroom for the cross and arch on takeoff.
+        // Aim at the selected facade from the initial 3 m hover.
         initialGimbal: focus
           ? Math.round(
               (Math.atan2(target[1] - cameraY, Math.hypot(x - pad.x, z - pad.z)) * 180) / Math.PI,
             )
           : undefined,
-        pad,
+        pad: { x: pad.x, z: pad.z },
         heading: (Math.atan2(x - pad.x, pad.z - z) + Math.PI * 2) % (Math.PI * 2),
         target,
       };

@@ -4,7 +4,8 @@ import {
   FLIGHT_PARAMETERS,
   displayParameter,
   storeParameter,
-  presetForProfile,
+  selectedAircraft,
+  tunedAircraft,
   type DroneSettings,
 } from '../flight/profiles';
 
@@ -18,15 +19,14 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
   const getElement = elementLookup(root);
   const drone = getElement<HTMLDialogElement>('drone-dialog');
   let draft = { ...options.settings().profile };
-  let draftType = options.settings().aircraftType;
+  let aircraft = selectedAircraft(options.settings());
   const presetSelect = getElement<HTMLSelectElement>('drone-preset');
   const describe = () => {
     const preset = DRONE_PRESETS.find((item) => item.id === presetSelect.value);
     getElement('preset-description').textContent =
-      preset?.description ??
-      `Your own ${draftType === 'helicopter' ? 'helicopter' : 'drone'} flight and camera response settings.`;
+      preset?.description ?? `Custom flight and camera settings for the ${aircraft.name}.`;
     presetSelect.querySelector<HTMLOptionElement>('option[value="custom"]')!.textContent =
-      draftType === 'helicopter' ? 'Custom helicopter' : 'Custom';
+      aircraft.aircraftType === 'helicopter' ? 'Custom helicopter' : 'Custom';
     const source = getElement<HTMLAnchorElement>('preset-source');
     source.hidden = !preset?.source;
     if (preset?.source) source.href = preset.source;
@@ -38,13 +38,13 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
       getElement<HTMLInputElement>(`parameter-${field.key}`).value = value;
       getElement<HTMLInputElement>(`range-${field.key}`).value = value;
     }
-    presetSelect.value = presetForProfile(draft, draftType);
+    presetSelect.value = tunedAircraft(aircraft, draft).presetId;
     describe();
   };
   getElement('drone-parameters').onclick = () => {
     options.pause('Drone parameters open. Apply or cancel, then start practice to resume.');
     draft = { ...options.settings().profile };
-    draftType = options.settings().aircraftType;
+    aircraft = selectedAircraft(options.settings());
     render();
     drone.showModal();
   };
@@ -53,7 +53,7 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
     const preset = DRONE_PRESETS.find((item) => item.id === presetSelect.value);
     if (preset) {
       draft = { ...preset.profile };
-      draftType = preset.aircraftType;
+      aircraft = preset;
       render();
     } else describe();
   };
@@ -63,7 +63,7 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
         field.key,
         getElement<HTMLInputElement>(`parameter-${field.key}`).valueAsNumber,
       );
-    presetSelect.value = presetForProfile(draft, draftType);
+    presetSelect.value = tunedAircraft(aircraft, draft).presetId;
     describe();
   };
   for (const field of FLIGHT_PARAMETERS) {
@@ -80,18 +80,14 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
   }
   getElement('drone-defaults').onclick = () => {
     draft = { ...DRONE_PRESETS[0].profile };
-    draftType = 'quadcopter';
+    aircraft = DRONE_PRESETS[0];
     render();
   };
   getElement<HTMLFormElement>('drone-form').onsubmit = (event) => {
     event.preventDefault();
     if (!getElement<HTMLFormElement>('drone-form').reportValidity()) return;
     readDraft();
-    options.apply({
-      presetId: presetForProfile(draft, draftType),
-      aircraftType: draftType,
-      profile: { ...draft },
-    });
+    options.apply(tunedAircraft(aircraft, { ...draft }));
     drone.close();
   };
 }

@@ -95,40 +95,57 @@ export interface CoveredWalk {
 }
 
 export function coveredWalks(features: CampusFeature[]): CoveredWalk[] {
-  return features
+  const paths = features
     .filter((f) => f.kind === 'road' && f.covered && isWalk(f))
-    .map((f) => {
-      const sec = f.id === 360820616;
-      const roofs = f.area ? [f.points] : roadSpans(f.points, campusRoadWidth(f));
-      if (sec) roofs.push(...SEC_LINKS);
-      const posts: MapPoint[] = [];
-      const row = (a: MapPoint, b: MapPoint) => {
-        const dx = b[0] - a[0],
-          dz = b[1] - a[1],
-          length = Math.hypot(dx, dz);
-        if (length < 3) return;
-        const bays = Math.ceil(length / 7);
-        for (let j = 0; j <= bays; j++) {
-          const x = a[0] + (dx * j) / bays,
-            z = a[1] + (dz * j) / bays;
-          if (!posts.some(([u, v]) => Math.hypot(u - x, v - z) < 2)) posts.push([x, z]);
-        }
-      };
-      if (f.area) f.points.forEach((p, i) => row(p, f.points[(i + 1) % f.points.length]));
-      else
-        for (const [a, b, c, d] of roofs) {
-          row(a, b);
-          row(d, c);
-        }
-      return {
-        name: f.name || (sec ? 'SEC Walk' : 'Covered walkway'),
-        roofs,
-        posts,
-        clearance: sec ? 3.55 : 3.1,
-        thickness: sec ? 0.58 : 0.3,
-        postWidth: sec ? 0.52 : 0.24,
-      };
-    });
+    .map((f) => ({
+      points: f.points,
+      area: f.area,
+      name: f.name,
+      width: campusRoadWidth(f),
+      sec: f.id === 360820616,
+      dorm: false,
+    }));
+  DORM_WALKS.forEach((points, i) =>
+    paths.push({
+      points,
+      name: i ? 'Eliazo walkway' : 'Cervini walkway',
+      width: 2.6,
+      sec: false,
+      dorm: true,
+      area: false,
+    }),
+  );
+  return paths.map(({ points, area, name, width, sec, dorm }) => {
+    const roofs = area ? [points] : roadSpans(points, width);
+    if (sec) roofs.push(...SEC_LINKS);
+    const posts: MapPoint[] = [];
+    const row = (a: MapPoint, b: MapPoint) => {
+      const dx = b[0] - a[0],
+        dz = b[1] - a[1],
+        length = Math.hypot(dx, dz);
+      if (length < 3) return;
+      const bays = Math.ceil(length / 7);
+      for (let j = 0; j <= bays; j++) {
+        const x = a[0] + (dx * j) / bays,
+          z = a[1] + (dz * j) / bays;
+        if (!posts.some(([u, v]) => Math.hypot(u - x, v - z) < 2)) posts.push([x, z]);
+      }
+    };
+    if (area) points.forEach((p, i) => row(p, points[(i + 1) % points.length]));
+    else
+      for (const [a, b, c, d] of roofs) {
+        row(a, b);
+        row(d, c);
+      }
+    return {
+      name: name || (sec ? 'SEC Walk' : 'Covered walkway'),
+      roofs,
+      posts,
+      clearance: sec ? 3.55 : dorm ? 2.82 : 3.1,
+      thickness: sec ? 0.58 : dorm ? 0.16 : 0.3,
+      postWidth: sec ? 0.52 : dorm ? 0.13 : 0.24,
+    };
+  });
 }
 
 export function walkObstacles(walk: CoveredWalk, ground: GroundSampler): Obstacle[] {
@@ -157,3 +174,101 @@ export function walkObstacles(walk: CoveredWalk, ground: GroundSampler): Obstacl
   }
   return obstacles;
 }
+
+// Dormitory Drive opens into a drop-off around a grass island at Cervini.
+// The other two drop-offs already have OSM centerlines. Extend their paving
+// to the entrances and reserve the approaches when scattering acacias.
+export const CERVINI_DRIVE: MapPoint[] = [
+  [104.5, 64],
+  [116, 60],
+  [128, 62],
+  [130, 68],
+  [137.7, 69],
+  [137.9, 85],
+  [132, 91],
+  [120, 94],
+  [110, 89],
+];
+export const NORTH_PARKING: MapPoint[] = [
+  [208, 16],
+  [222, 16],
+  [231, 18],
+  [244, 21],
+  [228, 38],
+  [217, 39],
+  [212, 27],
+];
+const DORM_WALKS: MapPoint[][] = [
+  [
+    [135.9, 80],
+    [136.1, 94.5],
+  ],
+  [
+    [143.35, 121.9],
+    [143.5, 127.9],
+  ],
+];
+export const DORM_PATHS = [
+  ...DORM_WALKS.flatMap((w) => roadSpans(w, 2.6)),
+  ...roadSpans(
+    [
+      [136.1, 94.5],
+      [136.2, 107.7],
+      [143.35, 121.9],
+    ],
+    2.5,
+  ),
+  ...roadSpans(
+    [
+      [137.9, 76],
+      [127, 76],
+      [107, 76],
+    ],
+    3.2,
+  ),
+  ...roadSpans(
+    [
+      [146, 132.2],
+      [141, 132.2],
+    ],
+    8.4,
+  ),
+  ...roadSpans(
+    [
+      [202, 57],
+      [207, 54.5],
+      [218, 57],
+      [226, 59],
+    ],
+    2.4,
+  ),
+  ...roadSpans(
+    [
+      [222.4, 46.95],
+      [218.2, 59.5],
+    ],
+    4.2,
+  ),
+  ...roadSpans(
+    [
+      [221.2, 63.5],
+      [230.6, 49.5],
+    ],
+    5.4,
+  ),
+  ...roadSpans(
+    [
+      [202, 79],
+      [211, 81],
+      [215, 64],
+    ],
+    2.25,
+  ),
+  ...roadSpans(
+    [
+      [101.5, 130],
+      [120, 130],
+    ],
+    2.5,
+  ),
+];

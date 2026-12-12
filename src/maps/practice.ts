@@ -1,4 +1,4 @@
-import { DRONE_HALF_HEIGHT, DRONE_RADIUS, type Obstacle } from '../flight/simulation';
+import { DRONE_ENVELOPE, type Obstacle } from '../flight/simulation';
 
 type Position = [number, number, number];
 export interface CourseGate {
@@ -319,6 +319,7 @@ export function advanceCourse(
   next: number,
   before: { x: number; y: number; z: number },
   after: { x: number; y: number; z: number },
+  envelope = DRONE_ENVELOPE,
 ): number {
   const gate = course.gates[next];
   if (!gate) return next;
@@ -326,8 +327,8 @@ export function advanceCourse(
   const b = gateCoordinates(gate, after);
   if (a[2] > 0 || b[2] <= 0 || b[2] <= a[2]) return next;
   const t = -a[2] / (b[2] - a[2]);
-  const x = Math.abs(a[0] + (b[0] - a[0]) * t) + DRONE_RADIUS;
-  const y = Math.abs(a[1] + (b[1] - a[1]) * t) + DRONE_HALF_HEIGHT;
+  const x = Math.abs(a[0] + (b[0] - a[0]) * t) + envelope.radius;
+  const y = Math.abs(a[1] + (b[1] - a[1]) * t) + envelope.halfHeight;
   const clear =
     gate.kind === 'hoop'
       ? Math.hypot(x, y) < gate.width / 2

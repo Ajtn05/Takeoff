@@ -1,3 +1,4 @@
+import type { AircraftModel } from './aircraft';
 import { GENERIC_PROFILE, type AircraftType, type FlightProfile } from './simulation';
 
 export const FLIGHT_PARAMETERS = [
@@ -76,7 +77,7 @@ export const FLIGHT_PARAMETERS = [
 ] as const;
 export type FlightParameter = (typeof FLIGHT_PARAMETERS)[number]['key'];
 
-// DJI speeds are published limits; handling rates and the helicopter are simulator estimates.
+// DJI speeds are published limits; handling rates and tracking speed are simulator estimates.
 export const DRONE_PRESETS = [
   {
     id: 'generic',
@@ -139,8 +140,7 @@ export const DRONE_PRESETS = [
     name: 'Tracking helicopter',
     aircraftType: 'helicopter',
     source: undefined,
-    description:
-      '90 m/s (324 km/h) · fast assisted flight for following the F1 car. Larger rotor clearance; simulator handling.',
+    description: 'H125 model · 90 m/s (324 km/h) assisted flight for tracking the F1 car.',
     profile: {
       ...GENERIC_PROFILE,
       speed: 90,
@@ -151,9 +151,28 @@ export const DRONE_PRESETS = [
       braking: 25,
     },
   },
+  {
+    id: 'black-hawk',
+    name: 'Sikorsky S-70 Black Hawk',
+    aircraftType: 'helicopter',
+    source:
+      'https://lockheedmartin.com/content/dam/lockheed-martin/rms/documents/black-hawk/9221_S-70_Brochure_2026_web.pdf#page=9',
+    description: 'Unarmed utility helicopter · 16.36 m main rotor · 74.5 m/s cruise preset.',
+    profile: {
+      ...GENERIC_PROFILE,
+      speed: 74.5,
+      climbRate: 8,
+      descentRate: 6,
+      yawRate: Math.PI / 3,
+      acceleration: 13,
+      braking: 16,
+    },
+  },
 ] as const;
 
+type Preset = (typeof DRONE_PRESETS)[number];
 export type DroneSettings = {
+  modelId?: AircraftModel;
   presetId: string;
   aircraftType: AircraftType;
   profile: FlightProfile;
@@ -182,6 +201,25 @@ export function presetForProfile(profile: FlightProfile, aircraftType?: Aircraft
     )?.id ?? 'custom'
   );
 }
+// Older custom saves only identify the aircraft family. Keep the selected
+// airframe when editing its performance, even if the new rates match another preset.
+export function selectedAircraft(settings: DroneSettings): Preset {
+  return (
+    DRONE_PRESETS.find(
+      (p) =>
+        p.id === (settings.modelId ?? settings.presetId) &&
+        p.aircraftType === settings.aircraftType,
+    ) ?? DRONE_PRESETS.find((p) => p.aircraftType === settings.aircraftType)!
+  );
+}
+export function tunedAircraft(preset: Preset, profile: FlightProfile): DroneSettings {
+  const { id, aircraftType } = preset;
+  if (presetForProfile(profile, aircraftType) === id)
+    return { presetId: id, aircraftType, profile };
+  const settings: DroneSettings = { presetId: 'custom', aircraftType, profile };
+  if (id !== 'generic' && id !== 'tracking-helicopter') settings.modelId = id;
+  return settings;
+}
 export function parseDroneSettings(raw: string | null): DroneSettings {
   try {
     const saved = JSON.parse(raw ?? 'null') as DroneSettings | null;
@@ -209,7 +247,12 @@ export function parseDroneSettings(raw: string | null): DroneSettings {
       saved.aircraftType ??
       DRONE_PRESETS.find((preset) => preset.id === presetForProfile(profile))?.aircraftType ??
       'quadcopter';
-    return { presetId: presetForProfile(profile, aircraftType), aircraftType, profile };
+    const presetId =
+      saved.presetId === 'custom' && saved.aircraftType
+        ? 'custom'
+        : presetForProfile(profile, aircraftType);
+    const selected = selectedAircraft({ presetId, aircraftType, profile, modelId: saved.modelId });
+    return tunedAircraft(selected, profile);
   } catch {
     return defaultDroneSettings();
   }

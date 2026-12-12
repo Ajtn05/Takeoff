@@ -139,6 +139,7 @@ export function practiceMarkup(): string {
             <select id="observer-mode" aria-label="Observer camera">
               <option value="fixed">Fixed view</option>
               <option value="follow">Follow drone</option>
+              <option value="closeup">Aircraft close-up</option>
               <option value="overview">Map overview</option></select
             >${iconControl('observer-reset', 'reset', 'Reset fixed view', '', 'Restore the launch viewpoint')}
           </div>

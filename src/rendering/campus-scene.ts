@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
+import { buildingBase, NORTH, SOUTH } from '../maps/residences';
 import { buildPaving } from './campus-paving';
 import { buildCampusBuilding } from './campus-buildings';
 import { buildCampusTrees } from './trees';
@@ -63,13 +64,13 @@ export function buildCampus(environment: TrainingEnvironment): void {
   environment.forest.visible = environment.treesVisible;
   for (const spot of environment.map.spots) {
     const feature = data.features.find((f) => f.id === spot.featureId)!;
+    const [x, z] =
+      feature.id === NORTH || feature.id === SOUTH
+        ? footprintCenter(feature.points)
+        : [spot.target[0], spot.target[2]];
     environment.label(
       spot.name,
-      [
-        spot.target[0],
-        environment.map.ground(spot.target[0], spot.target[2]) + buildingHeight(feature) + 6,
-        spot.target[2],
-      ],
+      [x, buildingBase(feature, environment.map.ground) + buildingHeight(feature) + 6, z],
       20,
     );
   }

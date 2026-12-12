@@ -86,3 +86,69 @@ test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuni
   await expect(page.locator('#altitude')).toContainText('0.0');
   expect(errors).toEqual([]);
 });
+
+test('Black Hawk flies in the orbit view and keeps its airframe through tuning and reload', async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /shader|webgl/i.test(msg.text())) errors.push(msg.text());
+  });
+  await page.goto('/practice');
+  const canvas = page.locator('.world-canvas');
+  const setup = page.getByRole('button', { name: 'Drone parameters', exact: true });
+  const apply = page.getByRole('button', { name: 'Apply settings' });
+  const preset = page.locator('#drone-preset');
+  await expect(canvas).toHaveAttribute('data-aircraft-model', 'generic');
+  await page.locator('#observer-mode').selectOption('closeup');
+  const view = page.locator('#observer-view');
+  const shot = async (name: string) =>
+    page.screenshot({
+      path: 'test-results/' + name + '.png',
+      style: '#toast {visibility:hidden;}',
+    });
+  for (const id of [
+    'mini-4-pro',
+    'air-3',
+    'mavic-3-classic',
+    'tracking-helicopter',
+    'black-hawk',
+  ]) {
+    await setup.click();
+    await preset.selectOption(id);
+    await apply.click();
+    await expect(canvas).toHaveAttribute('data-aircraft-model', id);
+    await expect(view).toHaveAttribute('data-mode', 'closeup');
+    await shot(id);
+  }
+  await expect(page.locator('#flight-speed')).toHaveValue('74.5');
+  const before = await view.screenshot();
+  await view.hover({ position: { x: 240, y: 205 } });
+  await page.mouse.down();
+  await page.mouse.move(360, 230, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.wheel(0, -120);
+  expect((await view.screenshot()).equals(before)).toBe(false);
+  await page.locator('#takeoff').click();
+  await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'flying', {
+    timeout: 10000,
+  });
+  await page.locator('#pause').click();
+  await shot('black-hawk-airborne');
+  await setup.click();
+  await page.locator('#parameter-speed').fill('65');
+  await apply.click();
+  await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'flying');
+  await page.reload();
+  await expect(canvas).toHaveAttribute('data-aircraft-model', 'black-hawk');
+  await expect(page.locator('#flight-speed')).toHaveValue('65');
+  await setup.click();
+  await expect(preset).toHaveValue('custom');
+  await expect(page.locator('#preset-description')).toContainText('Black Hawk');
+  await preset.selectOption('tracking-helicopter');
+  await apply.click();
+  await expect(canvas).toHaveAttribute('data-aircraft-model', 'tracking-helicopter');
+  expect(errors).toEqual([]);
+});

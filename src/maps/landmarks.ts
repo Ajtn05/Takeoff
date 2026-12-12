@@ -1,99 +1,27 @@
 import type { MapPoint } from '../flight/simulation';
 import type { CampusFeature } from './maps';
 
+import {
+  facadeFrame,
+  footprintCenter,
+  pitched,
+  type Facade,
+  type BuildingPart,
+  type RoofFace,
+  type Vertex,
+} from './building-geometry';
+import { residenceParts } from './residences';
+export {
+  facadeFrame,
+  footprintCenter,
+  roofHeight,
+  type BuildingPart,
+  type RoofFace,
+  type Vertex,
+} from './building-geometry';
+
 export const GESU_ID = 25766778;
 export const GYM_ID = 24911828;
-
-type Facade =
-  | 'gesu'
-  | 'cupola'
-  | 'buttress'
-  | 'cross'
-  | 'belfry'
-  | 'arete'
-  | 'library'
-  | 'oldLibrary'
-  | 'ricci'
-  | 'gym'
-  | 'ramp'
-  | 'canopy'
-  | 'observatory'
-  | 'science'
-  | 'stair'
-  | 'delaCosta'
-  | 'leong'
-  | 'som'
-  | 'residence'
-  | 'quad'
-  | 'xavier'
-  | 'faura'
-  | 'gallery'
-  | 'mvp'
-  | 'laboratory'
-  | 'pavilion'
-  | 'generic';
-
-export type Vertex = [number, number, number];
-export type RoofFace = [Vertex, Vertex, Vertex];
-export interface BuildingPart {
-  kind: Facade;
-  points: MapPoint[];
-  floors: number;
-  wallHeight: number;
-  height: number;
-  color: string;
-  roofColor: string;
-  roof: RoofFace[];
-  /** Ordered eaves for walls with a varying upper edge. */
-  edge?: Vertex[];
-  sign?: [edge: number, name: string];
-  solar?: boolean;
-  underside?: number;
-}
-
-export function footprintCenter(points: MapPoint[]): MapPoint {
-  return [
-    points.reduce((sum, p) => sum + p[0], 0) / points.length,
-    points.reduce((sum, p) => sum + p[1], 0) / points.length,
-  ];
-}
-
-// Each eave vertex joins one ridge node. A change of node across an edge
-// makes a trapezoid. This also works for the returning wings around the courts.
-function pitched(
-  part: BuildingPart,
-  rise: number,
-  ridge: MapPoint[],
-  joins: number[],
-): BuildingPart {
-  const { points, wallHeight } = part;
-  const height = wallHeight + rise;
-  const eaves: Vertex[] = points.map(([x, z]) => [x, wallHeight, z]);
-  const peaks: Vertex[] = ridge.map(([x, z]) => [x, height, z]);
-  const roof: RoofFace[] = [];
-  for (let i = 0; i < points.length; i++) {
-    const j = (i + 1) % points.length;
-    const a = peaks[joins[i]],
-      b = peaks[joins[j]];
-    roof.push([eaves[i], eaves[j], a]);
-    if (a !== b) roof.push([a, eaves[j], b]);
-  }
-  return { ...part, height, roof };
-}
-
-// The mesh and the flight surface use the same triangles, including the hip ends.
-export function roofHeight(part: BuildingPart, x: number, z: number): number {
-  if (!part.roof.length) return part.height;
-  for (const [a, b, c] of part.roof) {
-    const det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
-    if (Math.abs(det) < 1e-8) continue;
-    const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det;
-    const v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det;
-    if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6)
-      return a[1] * u + b[1] * v + c[1] * (1 - u - v);
-  }
-  return part.wallHeight;
-}
 
 // The patterned forecourt projects toward the walk along Father Masterson Drive.
 const apron = facadeFrame([117.42, -66.89], [82.99, 2.4]);
@@ -116,27 +44,6 @@ export const GYM_APRON: MapPoint[] = [
   [-425, 496],
   [-416, 495],
 ];
-// Offsets in metres to the right and into a building, looking at its entrance.
-export function facadeFrame(left: MapPoint, right: MapPoint) {
-  const [cx, cz] = footprintCenter([left, right]);
-  const span = Math.hypot(right[0] - left[0], right[1] - left[1]);
-  const ux = (right[0] - left[0]) / span,
-    uz = (right[1] - left[1]) / span;
-  const point = (u: number, depth: number): MapPoint => [
-    cx + ux * u + uz * depth,
-    cz + uz * u - ux * depth,
-  ];
-  const vertex = (u: number, y: number, depth: number): Vertex => {
-    const [x, z] = point(u, depth);
-    return [x, y, z];
-  };
-  const local = (x: number, z: number): MapPoint => [
-    (x - cx) * ux + (z - cz) * uz,
-    (x - cx) * uz - (z - cz) * ux,
-  ];
-  return { span, point, vertex, local, yaw: Math.atan2(-uz, ux) };
-}
-
 // A sequence of corresponding vertices on opposite sides of a roof. The
 // same strips define the eave line on both ends and the flight surface.
 function profile(
@@ -337,6 +244,8 @@ const ivory = '#eee9dc',
 // OSM way nodes in order. Splits separate stair towers, wings and lower links
 // without filling in courtyards. Ridge positions and heights are estimates.
 export function buildingParts(feature: CampusFeature): BuildingPart[] {
+  const dorm = residenceParts(feature);
+  if (dorm) return dorm;
   const { points, id } = feature;
   const onEdge = (index: number, t: number): MapPoint => {
     const [x, z] = points[index],
@@ -647,8 +556,6 @@ export function buildingParts(feature: CampusFeature): BuildingPart[] {
       return [block('leong', 4, 15.6, brick, red, undefined, [5, 'Ricardo & Rosita Leong Hall'])];
     case 25766737:
       return [block('leong', 4, 15.3, brick, red, undefined, [0, 'Social Sciences Building'])];
-    case 1363092068:
-      return [block('residence', 5, 17.5, '#eee4cf', '#a65343')];
     case 316747997:
     case 287460631:
     case 316749000:

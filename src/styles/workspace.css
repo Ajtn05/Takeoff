@@ -745,6 +745,7 @@
   isolation: isolate;
 }
 .simulator .observer-view {
+  user-select: none;
   grid-column: 1;
   grid-row: 1;
   min-height: 0;

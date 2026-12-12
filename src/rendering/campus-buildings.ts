@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import {
   buildingParts,
-  footprintCenter,
+  GYM_ID,
   roofHeight,
   type BuildingPart,
   type RoofFace,
   type Vertex,
 } from '../maps/landmarks';
 import type { CampusFeature, TrainingMap } from '../maps/maps';
+import { buildingBase } from '../maps/residences';
 import { buildFacades } from './campus-facades';
 import { triangleMesh } from './architectural-detail';
 import { churchDetail } from './campus-church';
+import { residenceDetail } from './campus-residences';
 import { gymDetail } from './campus-gym';
 
 export type DrawMesh = (
@@ -91,11 +93,11 @@ export function buildCampusBuilding(
   ) => THREE.Mesh,
   facades: THREE.Object3D = parent,
 ): void {
-  const center = footprintCenter(feature.points);
-  const base = map.ground(...center);
+  const base = buildingBase(feature, map.ground);
   const draw: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, parent);
   const detail: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, facades);
   const parts = buildingParts(feature);
+  if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
   for (const model of parts) {
     const lowest = model.underside
       ? base + model.underside
@@ -111,7 +113,8 @@ export function buildCampusBuilding(
         draw(soffit, model.color, [0, lowest, 0]);
       }
       if (model.kind === 'gesu' || model.kind === 'cupola') churchDetail(model, base, detail);
-      if (model.kind === 'gym' || model.kind === 'ramp') gymDetail(model, base, detail);
+      if (feature.id === GYM_ID && (model.kind === 'gym' || model.kind === 'ramp'))
+        gymDetail(model, base, detail);
       continue;
     }
     const shape = new THREE.Shape(model.points.map(([x, z]) => new THREE.Vector2(x, -z)));
@@ -129,6 +132,7 @@ export function buildCampusBuilding(
       roof.rotateX(-Math.PI / 2);
       draw(roof, model.roofColor, [0, base + model.height + 0.025, 0]);
     }
-    if (model.kind !== 'cross') buildFacades(model, parts, base, detail);
+    if (model.kind !== 'cross' && parts[0].kind !== 'residence')
+      buildFacades(model, parts, base, detail);
   }
 }

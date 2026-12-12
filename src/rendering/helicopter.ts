@@ -1,57 +1,138 @@
 import * as THREE from 'three';
+import { HELICOPTERS, type HelicopterModel } from '../flight/aircraft';
+import { Parts, completeAircraft } from './airframe';
+import { buildH125 } from './h125';
+import { buildBlackHawk } from './black-hawk';
 
-export function createHelicopter(): { body: THREE.Group; propellers: THREE.Mesh[] } {
-  const body = new THREE.Group();
-  const propellers: THREE.Mesh[] = [];
-  const materials = new Map<string, THREE.MeshStandardMaterial>();
-  const mesh = (
-    geometry: THREE.BufferGeometry,
-    color: string,
-    position: [number, number, number],
-  ) => {
-    if (!materials.has(color))
-      materials.set(
-        color,
-        new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.2 }),
-      );
-    const object = new THREE.Mesh(geometry, materials.get(color));
-    object.position.set(...position);
-    object.castShadow = object.receiveShadow = true;
-    body.add(object);
-    return object;
-  };
-  const box = (size: [number, number, number], color: string, position: [number, number, number]) =>
-    mesh(new THREE.BoxGeometry(...size), color, position);
-  const fuselage = mesh(new THREE.SphereGeometry(1, 24, 16), '#e2e7e7', [0, 0, -0.45]);
-  fuselage.scale.set(0.78, 0.73, 1.72);
-  const cockpit = mesh(new THREE.SphereGeometry(1, 24, 16), '#2c596b', [0, 0.15, -1.35]);
-  cockpit.scale.set(0.72, 0.53, 0.88);
-  box([0.08, 0.74, 0.05], '#dae2e3', [0, 0.17, -2.18]);
-  for (const side of [-1, 1]) {
-    box([0.05, 0.2, 2.15], '#e49a3c', [side * 0.75, -0.1, -0.3]);
-    box([0.12, 0.1, 3.1], '#3c484e', [side * 0.85, -1.08, -0.35]);
-    for (const z of [-1.1, 0.65]) {
-      const strut = box([0.08, 0.47, 0.08], '#67767e', [side * 0.7, -0.84, z]);
-      strut.rotation.z = side * 0.4;
-    }
+const steel = '#78828a',
+  graphite = '#282e34';
+
+// A separate spindle keeps tail-rotor cant independent of blade rotation.
+function rotor(radius: number, hawk: boolean, tail: boolean) {
+  const count = hawk ? 4 : tail ? 2 : 3;
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.049 * radius, 0.05 * radius, 0.032 * radius, 16).rotateZ(
+      tail ? -Math.PI / 2 : 0,
+    ),
+    new THREE.MeshStandardMaterial({ color: steel, metalness: 0.55, roughness: 0.48 }),
+  );
+  hub.name = tail ? 'tail-rotor' : 'main-rotor';
+  hub.userData.spinAxis = tail ? 'x' : 'y';
+  hub.userData.radiansPerSecond = tail ? (hawk ? 95 : -115) : hawk ? 27 : -40;
+  const disk = new THREE.Group();
+  disk.rotation.z = tail ? -Math.PI / 2 : 0;
+  disk.scale.setScalar(radius);
+  hub.add(disk);
+  const root = new Parts();
+  root.tube([0, 0, 0], [0, 0.022, 0], 0.034, graphite, 0.026, 'metal');
+  root.tube([0, 0.022, 0], [0, 0.024, 0], 0.021, steel, 0.021, 'metal');
+  root.build(disk);
+  const parts = new Parts();
+  const w = tail ? 0.06 : hawk ? 0.033 : 0.032;
+  parts.tube([0, -0.005, 0], [0.156, -0.005, 0], 0.02, steel, 0.012, 'metal');
+  parts.box([0.085, 0.026, 0.052], [0.099, 0, 0], graphite, 0.006);
+  parts.tube([0.03, -0.036, 0.02], [0.115, -0.006, 0.021], 0.004, steel, 0.004, 'metal');
+  for (const x of [0.067, 0.105])
+    parts.tube([x, 0.01, 0], [x, 0.017, 0], 0.009, steel, 0.009, 'metal');
+  const swept = hawk && !tail;
+  const tip = swept ? 0.057 : 0.006;
+  const outline: [number, number][] = [
+    [0.12, -w * 0.5],
+    [0.17, -w],
+    [0.89, -w],
+    [0.997, tip - w * 0.64],
+    [0.997, tip + w * 0.52],
+    [0.91, w],
+    [0.2, w],
+    [0.12, w * 0.5],
+  ];
+  parts.plate(outline, 0.008, [0, 0, 0], hawk ? '#272d32' : '#303944');
+  parts.box([0.71, 0.009, 0.004], [0.53, 0, -w + 0.002], '#717875');
+  const marks = hawk ? [0.46, 0.505] : [0.8, 0.85, 0.89];
+  for (const x of marks)
+    parts.box(
+      [hawk ? 0.009 : 0.023, 0.009, w * 2],
+      [x, 0, 0],
+      hawk ? '#747e80' : x === 0.85 ? '#ec6a30' : '#d8dedf',
+    );
+  if (!swept) parts.box([0.041, 0.009, w * 1.23], [0.976, 0, 0.004], hawk ? '#aaa799' : '#ffba43');
+  const blade = new THREE.Group();
+  parts.build(blade);
+  for (let i = 0; i < count; i++) {
+    const arm = i ? blade.clone() : blade;
+    arm.rotation.y = (i * Math.PI * 2) / count;
+    disk.add(arm);
   }
-  const tail = mesh(new THREE.CylinderGeometry(0.1, 0.28, 3.2, 12), '#e2e7e7', [0, 0.13, 2.1]);
-  tail.rotation.x = Math.PI / 2;
-  const fin = box([0.1, 1.22, 0.58], '#e49a3c', [0, 0.28, 3.92]);
-  fin.rotation.x = -0.25;
-  box([1.6, 0.07, 0.45], '#e2e7e7', [0, 0.05, 3.4]);
-  mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.45, 12), '#46545d', [0, 0.88, -0.2]);
-  const mainRotor = box([6, 0.025, 0.16], '#2f393f', [0, 1.1, -0.2]);
-  mainRotor.name = 'main-rotor';
-  propellers.push(mainRotor);
-  const tailRotor = box([0.04, 1.1, 0.1], '#2f393f', [0.28, 0.33, 3.8]);
-  tailRotor.name = 'tail-rotor';
-  tailRotor.userData.spinAxis = 'x';
-  propellers.push(tailRotor);
-  const axle = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.42, 12), '#74848b', [0.12, 0.33, 3.8]);
-  axle.rotation.z = Math.PI / 2;
-  box([0.2, 0.26, 0.2], '#67767e', [0, -0.5, -1.35]);
-  mesh(new THREE.SphereGeometry(0.2, 16, 12), '#1a343f', [0, -0.63, -1.35]);
-  body.traverse((object) => object.layers.set(1));
-  return { body, propellers };
+  hub.rotation[tail ? 'x' : 'y'] = tail ? Math.PI / 4 : hawk ? 0.11 : 0.22;
+  return hub;
+}
+
+function camera(model: HelicopterModel) {
+  const gimbal = new THREE.Group();
+  const { cameraForward, cameraHeight } = HELICOPTERS[model];
+  gimbal.position.set(0, cameraHeight, -cameraForward);
+  const parts = new Parts();
+  parts.oval([0.214, 0.214, 0.21], [0, 0, 0], model === 'black-hawk' ? '#495047' : '#a5aeb3');
+  parts.tube([0, 0, -0.13], [0, 0, -0.196], 0.164, graphite, 0.135);
+  parts.tube([0, 0, -0.195], [0, 0, -0.205], 0.119, steel);
+  parts.tube([0, 0, -0.204], [0, 0, -0.215], 0.109, '#0b2436', 0.106, 'glass');
+  parts.oval([0.082, 0.082, 0.022], [0, 0, -0.206], '#175066', 'glass');
+  parts.build(gimbal);
+  return gimbal;
+}
+
+export function createHelicopter(model: HelicopterModel = 'tracking-helicopter') {
+  const hawk = model === 'black-hawk';
+  const { mainDiameter, tailDiameter, tailZ, height, cameraForward, cameraHeight } =
+    HELICOPTERS[model];
+  const body = new THREE.Group();
+  const airframe = new THREE.Group();
+  airframe.position.y = -height / 2;
+  body.add(airframe);
+  const parts = new Parts();
+  if (hawk) buildBlackHawk(parts);
+  else buildH125(parts);
+
+  const mast = hawk ? 3.43 : 2.99,
+    boom = hawk ? 3.57 : 2.09;
+  parts.tube(
+    [0, mast - 0.87, 0],
+    [0, mast - 0.17, 0],
+    hawk ? 0.235 : 0.205,
+    graphite,
+    0.132,
+    'metal',
+  );
+  parts.tube([0, mast - 0.38, 0], [0, mast, 0], 0.105, steel, 0.105, 'metal');
+  for (const s of [-1, 1]) {
+    for (const z of [-0.12, 0.12])
+      parts.tube([s * 0.23, mast - 0.62, z], [s * 0.31, mast, z], 0.021, steel, 0.021, 'metal');
+    const y = height / 2 + cameraHeight;
+    parts.tube(
+      [0, y + 0.36, -cameraForward + 0.08],
+      [s * 0.216, y, -cameraForward],
+      0.074,
+      graphite,
+      0.055,
+    );
+    parts.tube([s * 0.16, y, -cameraForward], [s * 0.258, y, -cameraForward], 0.085, steel, 0.071);
+  }
+  const main = rotor(mainDiameter / 2, hawk, false);
+  main.position.y = mast;
+  const spindle = new THREE.Group();
+  spindle.position.set(hawk ? 0.39 : -0.34, boom, tailZ);
+  spindle.rotation.z = hawk ? THREE.MathUtils.degToRad(20) : 0;
+  parts.tube(
+    [0, boom - (hawk ? 0.14 : 0), tailZ],
+    [spindle.position.x, boom, tailZ],
+    0.13,
+    steel,
+    0.075,
+    'metal',
+  );
+  parts.build(airframe);
+  const tail = rotor(tailDiameter / 2, hawk, true);
+  spindle.add(tail);
+  airframe.add(main, spindle);
+  return completeAircraft(body, camera(model), [main, tail]);
 }

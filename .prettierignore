@@ -5,5 +5,7 @@ test-results/
 playwright-report/
 public/data/
 docs/images/
+android/**/build/
+android/.gradle/
 package-lock.json
 IMPLEMENTATION_PLAN.md

@@ -4,6 +4,9 @@ import { pointInPolygon, type MapPoint } from '../flight/simulation';
 import {
   campusRoadWidth,
   COLLEGE_LANE,
+  CERVINI_DRIVE,
+  DORM_PATHS,
+  NORTH_PARKING,
   isWalk,
   redBrickRoad,
   roadSpans,
@@ -11,12 +14,57 @@ import {
   type CoveredWalk,
 } from '../maps/campus-roads';
 import type { TrainingEnvironment } from './training-environment';
+import { DORM_CIRCLE } from '../maps/residences';
 import { GESU_PLAZA, GYM_APRON } from '../maps/landmarks';
 import { terrainSurface } from './terrain';
 
 const asphalt = '#656966',
   paint = '#e4e0cb';
 type Pave = (points: MapPoint[], color: string, lift: number) => void;
+
+function dormitoryDrives(pave: Pave) {
+  const loop = (center: MapPoint, r: number) =>
+    Array.from({ length: 48 }, (_, i): MapPoint => [
+      center[0] + r * Math.cos((i * Math.PI) / 24),
+      center[1] + r * Math.sin((i * Math.PI) / 24),
+    ]);
+  parking(NORTH_PARKING, pave);
+  pave(CERVINI_DRIVE, asphalt, 0.062);
+  for (const path of DORM_PATHS) pave(path, '#c9c2b1', 0.055);
+  for (const [center, r] of [
+    [[121, 76], 8.05],
+    [[131.25, 129.5], 8.7],
+    [[170.3, 43.95], 3.9],
+  ] as const) {
+    pave(loop([...center], r), '#d4ac50', 0.077);
+    pave(loop([...center], r - 0.21), '#789250', 0.085);
+  }
+  for (const span of roadSpans(
+    [
+      [107, 75.75],
+      [131.2, 75.15],
+    ],
+    3.1,
+  ))
+    pave(span, '#bdafa0', 0.092);
+  // Concrete turning circle, brick inset, traffic arrows and planted basin.
+  pave(loop(DORM_CIRCLE, 10.35), '#aaa89e', 0.072);
+  pave(loop(DORM_CIRCLE, 4.35), paint, 0.078);
+  pave(loop(DORM_CIRCLE, 4.21), '#ae7258', 0.085);
+  pave(loop(DORM_CIRCLE, 2.76), '#d4ac50', 0.092);
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    const at = (angle: number, r: number): MapPoint => [
+      DORM_CIRCLE[0] + r * Math.cos(a + angle),
+      DORM_CIRCLE[1] + r * Math.sin(a + angle),
+    ];
+    const arc = (r: number) => Array.from({ length: 6 }, (_, k) => at(-0.13 + k * 0.052, r));
+    for (const strip of roadSpans(arc(7.25), 0.12)) pave(strip, paint, 0.087);
+    if (i % 2) continue;
+    for (const strip of roadSpans(arc(5.42), 0.17)) pave(strip, paint, 0.087);
+    pave([at(-0.26, 5.42), at(-0.13, 5.06), at(-0.13, 5.78)], paint, 0.087);
+  }
+}
 
 function parking(points: MapPoint[], pave: Pave) {
   pave(points, '#898981', 0.036);
@@ -63,6 +111,7 @@ export function buildPaving(environment: TrainingEnvironment) {
     batch.push(terrainSurface(points, environment.map, lift));
     surfaces.set(color, batch);
   };
+  dormitoryDrives(pave);
   pave(GESU_PLAZA, '#bdafa0', 0.062);
   pave(GYM_APRON, '#898981', 0.036);
   for (const link of SEC_LINKS) pave(link, '#c9c2b1', 0.05);

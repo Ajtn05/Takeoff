@@ -23,10 +23,9 @@ export const droneSettingsDialog = () =>
         ${FLIGHT_PARAMETERS.map((field) => `<div class="parameter-field"><label for="parameter-${field.key}">${field.label}<span id="unit-${field.key}">${field.unit}</span></label><div class="parameter-inputs"><input id="range-${field.key}" type="range" aria-label="${field.label} slider" aria-describedby="unit-${field.key} hint-${field.key}" min="${field.min}" max="${field.max}" step="${field.step}"><input id="parameter-${field.key}" name="${field.key}" type="number" aria-label="${field.label}" aria-describedby="unit-${field.key} hint-${field.key}" min="${field.min}" max="${field.max}" step="${field.step}" required></div><p id="hint-${field.key}">${field.hint}</p></div>`).join('')}
       </div>
       <p class="preset-note">
-        DJI presets use published maximum flight speeds and the trainer aircraft size. The tracking
-        helicopter has its own model and rotor clearance, with simulator speeds and handling for F1
-        tracking. Turn rate, acceleration, and braking are estimates. Changing aircraft type returns
-        you to the launch pad.
+        Each aircraft has its own size and rotor clearance. Changing models returns you to a launch
+        point. Custom tuning keeps the model. Handling is simulated. Choose Aircraft close-up in the
+        observer menu to orbit the aircraft.
         <a id="preset-source" target="_blank" rel="noopener noreferrer" hidden
           >Manufacturer specifications</a
         >

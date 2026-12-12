@@ -6,8 +6,8 @@ export function buildPark(environment: TrainingEnvironment): void {
   const ground = environment.mesh(new THREE.PlaneGeometry(240, 240), '#a6b795', [0, -0.04, 0]);
   ground.rotation.x = -Math.PI / 2;
   ground.castShadow = false;
-  environment.box([13, 0.06, 47], '#d9d0b9', [0, 0, -7]);
-  environment.box([51, 0.05, 6], '#d9d0b9', [0, 0, 3]);
+  environment.box([13, 0.06, 47], '#d9d0b9', [0, -0.03, -7]);
+  environment.box([51, 0.05, 6], '#d9d0b9', [0, -0.026, 3]);
   environment.box([10, 7, 12], '#e9dfcb', [-14, 3.5, -13]);
   environment.box([10.4, 0.3, 12.4], '#777d72', [-14, 7.15, -13]);
   for (let i = 0; i < 5; i++) {
@@ -47,8 +47,8 @@ export function buildPark(environment: TrainingEnvironment): void {
     environment.subject,
   );
   sculpture.rotation.x = 0.3;
-  environment.box([7, 0.05, 195], '#d9d0b9', [35, 0, 0]);
-  environment.box([210, 0.05, 6], '#d9d0b9', [0, 0, -35]);
+  environment.box([7, 0.05, 195], '#d9d0b9', [35, -0.025, 0]);
+  environment.box([210, 0.05, 6], '#d9d0b9', [0, -0.026, -35]);
   for (const [x, z, w, h, d] of [
     [-70, -53, 26, 12, 18],
     [64, -65, 24, 9, 20],

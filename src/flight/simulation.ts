@@ -1,5 +1,16 @@
 import { neutralControls, type Controls, type Telemetry } from '../../shared/protocol';
 import { FLAT_GROUND, type GroundSampler } from '../maps/terrain';
+import { DRONE_ENVELOPE, DRONE_RADIUS, type AircraftEnvelope } from './aircraft';
+export {
+  DRONE_DIMENSIONS,
+  DRONE_RADIUS,
+  DRONE_HALF_HEIGHT,
+  DRONE_ENVELOPE,
+  HELICOPTER_ENVELOPE,
+  aircraftEnvelope,
+  type AircraftEnvelope,
+  type AircraftType,
+} from './aircraft';
 
 export interface FlightProfile {
   speed: number;
@@ -26,42 +37,6 @@ export const GENERIC_PROFILE: FlightProfile = {
   fov: 64,
 };
 export type MapPoint = [number, number];
-// Aircraft envelope references DJI Air 3's published unfolded dimensions (without propellers).
-export const DRONE_DIMENSIONS = {
-  length: 0.2588,
-  width: 0.326,
-  height: 0.1058,
-  rotorDiameter: 0.22,
-};
-export const DRONE_RADIUS =
-  Math.hypot((DRONE_DIMENSIONS.width - 0.03) / 2, (DRONE_DIMENSIONS.length - 0.03) / 2) +
-  DRONE_DIMENSIONS.rotorDiameter / 2;
-export const DRONE_HALF_HEIGHT = DRONE_DIMENSIONS.height / 2;
-export type AircraftType = 'quadcopter' | 'helicopter';
-export interface AircraftEnvelope {
-  radius: number;
-  halfHeight: number;
-  restHeight: number;
-  cameraForward: number;
-  cameraHeight: number;
-}
-export const DRONE_ENVELOPE: AircraftEnvelope = {
-  radius: DRONE_RADIUS,
-  halfHeight: DRONE_HALF_HEIGHT,
-  restHeight: 0.065,
-  cameraForward: 0.105,
-  cameraHeight: -0.025,
-};
-// The tracking helicopter is an illustrative simulator aircraft, including its rotor and tail.
-export const HELICOPTER_ENVELOPE: AircraftEnvelope = {
-  radius: 4.5,
-  halfHeight: 1.2,
-  restHeight: 1.22,
-  cameraForward: 1.35,
-  cameraHeight: -0.63,
-};
-export const aircraftEnvelope = (type: AircraftType): AircraftEnvelope =>
-  type === 'helicopter' ? HELICOPTER_ENVELOPE : DRONE_ENVELOPE;
 export interface Obstacle {
   name: string;
   min: [number, number, number];
@@ -79,6 +54,7 @@ export interface FlightBounds {
   footprint?: MapPoint[];
 }
 export const FLIGHT_CEILING = 300;
+export const TAKEOFF_HEIGHT = 3;
 export const PRACTICE_BOUNDS: FlightBounds = {
   minX: -120,
   maxX: 120,
@@ -154,7 +130,7 @@ export function headingVelocity(forward: number, right: number, heading: number)
 }
 export function takeoff(s: DroneState): boolean {
   if (s.mode !== 'grounded') return false;
-  s.takeoffY = s.y + 3;
+  s.takeoffY = s.y + TAKEOFF_HEIGHT;
   s.mode = 'taking-off';
   return true;
 }
@@ -185,6 +161,46 @@ export function overlapsFootprint(
     const t = length ? clamp(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / length, 0, 1) : 0;
     return Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < radius;
   });
+}
+// A tail extends behind the mast, so a helicopter can pass a wall to
+// its side without needing the full nose-to-tail distance in every direction.
+export function findObstacle(
+  obstacles: Obstacle[],
+  { x, y, z }: { x: number; y: number; z: number },
+  { radius, halfHeight, sections }: AircraftEnvelope,
+  heading: number,
+) {
+  const dx = sections ? -Math.sin(heading) : 0;
+  const dz = sections ? Math.cos(heading) : 0;
+  for (const o of obstacles) {
+    if (
+      x + radius <= o.min[0] ||
+      x - radius >= o.max[0] ||
+      z + radius <= o.min[2] ||
+      z - radius >= o.max[2] ||
+      y + halfHeight <= o.min[1] ||
+      y - halfHeight >= o.max[1]
+    )
+      continue;
+    const intersects = (cx: number, cz: number, r: number) =>
+      (!o.topAt || y - halfHeight < o.topAt(cx, cz)) &&
+      (!o.footprint || overlapsFootprint(cx, cz, o.footprint, r)) &&
+      (!o.intersects || o.intersects(cx, y, cz, r, halfHeight));
+    if (!sections) {
+      if (intersects(x, z, radius)) return o;
+    } else
+      for (const section of sections) {
+        const cx = x + dx * section.aft,
+          cz = z + dz * section.aft;
+        const distanceX = cx - clamp(cx, o.min[0], o.max[0]),
+          distanceZ = cz - clamp(cz, o.min[2], o.max[2]);
+        if (
+          distanceX ** 2 + distanceZ ** 2 < section.radius ** 2 &&
+          intersects(cx, cz, section.radius)
+        )
+          return o;
+      }
+  }
 }
 export function stepFlight(
   s: DroneState,
@@ -231,21 +247,12 @@ export function stepFlight(
   s.vz += dz * scale;
   let targetClimb = input.climb * (input.climb >= 0 ? profile.climbRate : profile.descentRate);
   const rest = ground(s.x, s.z) + envelope.restHeight;
-  if (s.mode === 'taking-off') targetClimb = clamp(((s.takeoffY ?? rest + 3) - s.y) * 2, 0, 1.5);
+  if (s.mode === 'taking-off')
+    targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
   if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
   s.vy = approach(s.vy, targetClimb, profile.acceleration * dt);
   const next = { x: s.x + s.vx * dt, y: s.y + s.vy * dt, z: s.z + s.vz * dt };
-  const hit = obstacles.find(
-    (o) =>
-      next.x + envelope.radius > o.min[0] &&
-      next.x - envelope.radius < o.max[0] &&
-      next.y + envelope.halfHeight > o.min[1] &&
-      next.y - envelope.halfHeight < (o.topAt?.(next.x, next.z) ?? o.max[1]) &&
-      next.z + envelope.radius > o.min[2] &&
-      next.z - envelope.radius < o.max[2] &&
-      (!o.footprint || overlapsFootprint(next.x, next.z, o.footprint, envelope.radius)) &&
-      (!o.intersects || o.intersects(next.x, next.y, next.z, envelope.radius, envelope.halfHeight)),
-  );
+  const hit = findObstacle(obstacles, next, envelope, s.heading);
   const nextGround = ground(next.x, next.z);
   const nextRest = nextGround + envelope.restHeight;
   const boundary =
@@ -265,8 +272,8 @@ export function stepFlight(
   s.x = next.x;
   s.y = Math.max(nextRest, next.y);
   s.z = next.z;
-  if (s.mode === 'taking-off' && s.y >= (s.takeoffY ?? nextRest + 3) - 0.03) {
-    s.y = s.takeoffY ?? nextRest + 3;
+  if (s.mode === 'taking-off' && s.y >= (s.takeoffY ?? nextRest + TAKEOFF_HEIGHT) - 0.03) {
+    s.y = s.takeoffY ?? nextRest + TAKEOFF_HEIGHT;
     s.vy = 0;
     s.mode = 'flying';
   }

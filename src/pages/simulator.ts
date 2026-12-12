@@ -11,7 +11,8 @@ import { elementLookup, requiredElement } from '../ui/dom';
 import { bindToast } from '../ui/toast';
 import { PhotoGallery } from '../ui/photo-gallery';
 import { readPreference, savePreference } from '../ui/storage';
-import { TrainingWorld } from '../rendering/world';
+import { launchSpot } from '../maps/launch';
+import { TrainingWorld, type ObserverMode } from '../rendering/world';
 import { bindFullscreen } from '../ui/fullscreen';
 import {
   flightObstacles,
@@ -27,6 +28,7 @@ import { advanceCourse, PRACTICE_COURSES } from '../maps/practice';
 import { bindAssistance } from '../ui/assistance';
 import {
   parseDroneSettings,
+  selectedAircraft,
   PROFILE_STORAGE_KEY,
   DRONE_PRESETS,
   type DroneSettings,
@@ -63,8 +65,17 @@ export async function mount(app: HTMLElement): Promise<void> {
   world.setTreesVisible(treesVisible);
   let obstacles = flightObstacles(activeMap, treesVisible);
   let droneSettings = parseDroneSettings(readPreference(PROFILE_STORAGE_KEY));
-  const envelope = () => aircraftEnvelope(droneSettings.aircraftType);
-  world.setAircraftType(droneSettings.aircraftType);
+  let model = selectedAircraft(droneSettings).id;
+  const envelope = () => aircraftEnvelope(model);
+  world.setAircraft(model);
+  const placeAircraft = (mapChanged = false) => {
+    const original = activeMap.spots.find((site) => site.id === spot.id)!;
+    const launch = launchSpot(activeMap, original, envelope(), obstacles);
+    if (mapChanged || launch.pad.x !== spot.pad.x || launch.pad.z !== spot.pad.z)
+      world.setMap(activeMap, launch);
+    spot = launch;
+  };
+  placeAircraft();
   const profile = { ...droneSettings.profile };
   const updateSpeedMenu = () => {
     const select = getElement<HTMLSelectElement>('flight-speed');
@@ -233,6 +244,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   const resetFlight = (message: string) => {
     const collided = state.mode === 'collided';
     pause(message);
+    placeAircraft();
     state = launchState();
     world.resetTrail();
     rally = activeMap.circuit ? initialRallySession() : undefined;
@@ -253,7 +265,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     pause('Control source changed. Start practice to resume.');
     source = (event.target as HTMLSelectElement).value as typeof source;
   };
-  const setObserverMode = (value: 'fixed' | 'follow' | 'overview') => {
+  const setObserverMode = (value: ObserverMode) => {
     world.setObserverMode(value);
     getElement<HTMLSelectElement>('observer-mode').value = value;
     getElement('stage').classList.toggle('map-overview', value === 'overview');
@@ -261,7 +273,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   };
   setObserverMode('fixed');
   getElement<HTMLSelectElement>('observer-mode').onchange = (event) =>
-    setObserverMode((event.target as HTMLSelectElement).value as 'fixed' | 'follow' | 'overview');
+    setObserverMode((event.target as HTMLSelectElement).value as ObserverMode);
   getElement('observer-reset').onclick = () => world.resetFixedView();
   for (const [id, change] of [
     ['aids', (active: boolean) => (world.aids = active)],
@@ -279,6 +291,11 @@ export async function mount(app: HTMLElement): Promise<void> {
     treesVisible = !treesVisible;
     world.setTreesVisible(treesVisible);
     obstacles = flightObstacles(activeMap, treesVisible);
+    if (state.mode === 'grounded' && droneSettings.aircraftType === 'helicopter') {
+      const pad = spot.pad;
+      placeAircraft();
+      if (pad.x !== spot.pad.x || pad.z !== spot.pad.z) state = launchState();
+    }
     getElement('trees').setAttribute('aria-pressed', String(treesVisible));
     savePreference('trainer-trees-visible', String(treesVisible));
   };
@@ -291,9 +308,9 @@ export async function mount(app: HTMLElement): Promise<void> {
   const applyMap = () => {
     course = PRACTICE_COURSES.find((route) => route.id === spot.courseId);
     getElement('stage').dataset.tracking = String(Boolean(activeMap.circuit));
-    world.setMap(activeMap, spot);
-    resetFlight('Location changed. Take off when ready.');
     obstacles = flightObstacles(activeMap, treesVisible);
+    placeAircraft(true);
+    resetFlight('Location changed. Take off when ready.');
     getElement('trees').hidden = activeMap.id !== 'ateneo';
     getElement('map-credit').hidden = activeMap.id !== 'ateneo';
     getElement('silverstone-credit').hidden = activeMap.id !== 'silverstone';
@@ -382,19 +399,21 @@ export async function mount(app: HTMLElement): Promise<void> {
     pause,
     pair: showPair,
     apply: (settings: DroneSettings) => {
-      const typeChanged = settings.aircraftType !== droneSettings.aircraftType;
+      const nextModel = selectedAircraft(settings).id;
+      const modelChanged = nextModel !== model;
+      model = nextModel;
       droneSettings = settings;
       Object.assign(profile, settings.profile);
       updateSpeedMenu();
       updateCameraSpecs();
-      world.setAircraftType(settings.aircraftType);
-      if (typeChanged) resetFlight('Aircraft changed. Take off when ready.');
+      world.setAircraft(model);
+      if (modelChanged) resetFlight('Aircraft changed. Take off when ready.');
       savePreference(PROFILE_STORAGE_KEY, JSON.stringify(settings));
       const name =
         DRONE_PRESETS.find((preset) => preset.id === settings.presetId)?.name ??
         `Custom ${settings.aircraftType === 'helicopter' ? 'helicopter' : 'drone'}`;
       toast(
-        `${name} settings applied. ${typeChanged ? 'Take off when ready.' : 'Start practice to resume.'}`,
+        `${name} settings applied. ${modelChanged ? 'Take off when ready.' : 'Start practice to resume.'}`,
       );
     },
   });
@@ -475,9 +494,11 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Start practice to resume.');
     if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
-    let trackingSeconds = 0;
+    let trackingSeconds = 0,
+      flightSeconds = 0;
     clock.advance(elapsed, paused, (seconds) => {
       const before = { x: state.x, y: state.y, z: state.z };
+      flightSeconds += seconds;
       const wasFlying = state.mode === 'flying';
       const circuit = activeMap.circuit;
       if (rally && wasFlying) advanceRally(rally, seconds, circuit!.pose);
@@ -506,7 +527,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         return false;
       }
       if (course && wasFlying && state.mode === 'flying') {
-        const advanced = advanceCourse(course, nextGate, before, state);
+        const advanced = advanceCourse(course, nextGate, before, state, envelope());
         if (advanced !== nextGate) {
           nextGate = advanced;
           updateCourse();
@@ -516,7 +537,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       return true;
     });
     if (rally) world.updateRally(rally.distance);
-    world.update(state, paused ? 0 : now);
+    world.update(state, paused ? 0 : now, flightSeconds);
     world.render();
     if (rally && trackingSeconds) recordTracking(rally, trackingSeconds, world.subjectInFrame());
     if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {

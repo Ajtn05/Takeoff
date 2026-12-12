@@ -188,8 +188,10 @@ npm start</pre>
           </div>
           <p>
             Drone parameters change speed, turn rate, acceleration, braking, and camera response.
-            Choose a preset or tune your own settings; they are saved in this browser. The speed
-            menu above the views adds a temporary horizontal speed cap.
+            Choose the trainer, a DJI preset, <strong>Tracking helicopter</strong> (H125), or
+            <strong>Sikorsky S-70 Black Hawk</strong>, or tune your own settings; they are saved in
+            this browser. Each aircraft uses its own scale model and rotor clearance. The speed menu
+            above the views adds a temporary horizontal speed cap.
           </p>
         </section>
         <section
@@ -282,9 +284,10 @@ npm start</pre>
           </p>
           <p>
             <strong>Follow drone:</strong> the observer tracks the drone.
-            <strong>Map overview:</strong> see the map from above with north at the top. Switching
-            back to Fixed view restores your chosen viewpoint; changing the location sets a new
-            launch viewpoint.
+            <strong>Aircraft close-up:</strong> orbit and zoom around the current aircraft while
+            parked or in flight. <strong>Map overview:</strong> see the map from above with north at
+            the top. Switching back to Fixed view restores your chosen viewpoint; changing the
+            location sets a new launch viewpoint.
           </p>
           <h4>Instruments and display tools</h4>
           <div class="guide-tools">

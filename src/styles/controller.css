@@ -162,6 +162,7 @@
     inset 0 1px 1px #78948c;
   border: 1px solid #698279;
   pointer-events: none;
+  will-change: transform;
   z-index: 2;
 }
 

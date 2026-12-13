@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { finishBox } from './campus-surfaces';
 import { campusMaterial } from './campus-materials';
 
 export class SceneBuilder {
@@ -15,6 +16,7 @@ export class SceneBuilder {
     position: [number, number, number],
     parent: THREE.Object3D = this.group,
   ): THREE.Mesh {
+    if (geometry instanceof THREE.BoxGeometry) finishBox(geometry,color);
     const mesh = new THREE.Mesh(geometry, this.material(color));
     mesh.position.set(...position);
     mesh.castShadow = mesh.receiveShadow = true;

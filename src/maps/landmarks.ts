@@ -35,14 +35,15 @@ export const GESU_ID = 25766778;
 export const GYM_ID = 24911828;
 
 // The patterned forecourt projects toward the walk along Father Masterson Drive.
-const apron = facadeFrame([117.42, -66.89], [82.99, 2.4]);
+export const STATUE_OFFSET = 5.1;
+export const GESU_FRONT = facadeFrame([117.42, -66.89], [82.99, 2.4]);
 export const GESU_PLAZA: MapPoint[] = [
-  apron.point(-40, -9.5),
-  apron.point(-40, 1),
-  apron.point(-24, 7.5),
-  apron.point(24, 7.5),
-  apron.point(40, 1),
-  apron.point(40, -9.5),
+  GESU_FRONT.point(-40, -9.5),
+  GESU_FRONT.point(-40, 1),
+  GESU_FRONT.point(-24, 7.5),
+  GESU_FRONT.point(24, 7.5),
+  GESU_FRONT.point(40, 1),
+  GESU_FRONT.point(40, -9.5),
 ];
 // Hardstanding between the west facade, service road and the parking strip.
 export const GYM_APRON: MapPoint[] = [

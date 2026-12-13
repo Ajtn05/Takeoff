@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { createTrainerServer } from '../server/app';
+import { rankLanAddresses } from '../server/pairing-info';
 import { SessionRelay, ABANDONED_SESSION_TTL_MS } from '../server/session';
 import {
   PROTOCOL_VERSION,
@@ -44,9 +45,30 @@ test('hosted pairing uses the configured HTTPS origin behind a proxy and exposes
     assert.equal(foreign.status, 403);
     assert.equal(app.relay.sessions.size, 1);
     assert.equal((await fetch(`${localUrl(app)}/api/health`)).status, 200);
+    assert.equal((await fetch(`${localUrl(app)}/controller/`)).status, 200);
   } finally {
     await app.close();
   }
+});
+
+test('LAN address ranking filters link-local IPs and prioritizes Wi-Fi LAN over virtual adapters', () => {
+  const entry = (address: string, internal = false) => ({
+    address,
+    netmask: '255.255.255.0',
+    family: 'IPv4' as const,
+    mac: '00:00:00:00:00:00',
+    internal,
+    cidr: `${address}/24`,
+  });
+  const ranked = rankLanAddresses({
+    lo: [entry('127.0.0.1', true)],
+    docker0: [entry('172.17.0.1')],
+    tailscale0: [entry('100.64.0.12')],
+    eth0: [entry('169.254.12.34')],
+    wlan0: [entry('192.168.1.42')],
+    en1: [entry('10.0.0.15')],
+  });
+  assert.deepEqual(ranked, ['192.168.1.42', '10.0.0.15', '172.17.0.1', '100.64.0.12']);
 });
 
 test('hosted USB requests never run forwarding on the remote server', async () => {

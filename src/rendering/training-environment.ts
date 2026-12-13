@@ -4,6 +4,8 @@ import { PRACTICE_COURSES } from '../maps/practice';
 import { rallyPose } from '../maps/rally';
 import { SceneBuilder } from './scene-builder';
 import { buildPark } from './park-scene';
+import type { groundShade } from './campus-shade';
+import type { CampusTraffic } from './traffic';
 import { buildCampus } from './campus-scene';
 import { buildRally, buildSilverstone } from './circuit-scene';
 import { buildPracticeAids } from './practice-scene';
@@ -16,6 +18,8 @@ export class TrainingEnvironment extends SceneBuilder {
   map = PRACTICE_MAP;
   spot = PRACTICE_MAP.spots[0];
   forest?: THREE.Group;
+  traffic?: CampusTraffic;
+  shade?: ReturnType<typeof groundShade>;
   readonly courseMarkers = new Map<string, (THREE.Mesh | THREE.Line)[][]>();
   rallyWheels: THREE.Group[] = [];
   rallyDust?: THREE.InstancedMesh;
@@ -95,6 +99,9 @@ export class TrainingEnvironment extends SceneBuilder {
     this.selectedLandmark = undefined;
     this.courseMarkers.clear();
     this.forest = undefined;
+    this.traffic = undefined;
+    this.shade?.texture.dispose();
+    this.shade = undefined;
     this.subject = new THREE.Group();
     this.map = map;
     this.spot = spot;
@@ -155,5 +162,6 @@ export class TrainingEnvironment extends SceneBuilder {
   setTreesVisible(visible: boolean): void {
     this.treesEnabled = visible;
     if (this.forest) this.forest.visible = visible;
+    if (this.shade) this.shade.trees.value = visible ? 1 : 0;
   }
 }

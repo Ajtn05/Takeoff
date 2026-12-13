@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { campusSurface, RIVER } from './campus-surfaces';
+import { campusSurface, RIVER, scannedMaterial } from './campus-surfaces';
 import { residenceMaterial } from './residence-materials';
 
 export const CLASSROOM = '#557079';
-const brickColors = new Set(['#ae7258', '#bb6244', '#ad5844', '#b3664c']);
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
 export function campusMaterial(
   color: string,
@@ -11,12 +10,13 @@ export function campusMaterial(
   if (color === CLASSROOM) return classroomGlass();
   const residence = residenceMaterial(color);
   if (residence) return residence;
+  const scan = scannedMaterial(color);
+  if (scan) return scan;
   const map = campusSurface(color);
   if (color === RIVER) return new THREE.MeshStandardMaterial({ color, map, roughness: 0.38 });
   if (map) return new THREE.MeshLambertMaterial({ color, map });
   const glass = ['#486873', '#365c70', '#284859', '#243e4d', '#354357'].includes(color);
-  // Matte architectural and landscape surfaces have zero metalness and no environment map;
-  // MeshLambertMaterial matches their diffuse lighting at a fraction of the PBR fragment cost.
+  // Reserve specular environment lookups for glazing, solar panels and water.
   const material = glass
     ? new THREE.MeshStandardMaterial({
         color,
@@ -25,14 +25,13 @@ export function campusMaterial(
       })
     : new THREE.MeshLambertMaterial({ color });
   if (glass) {
-    // Keep shaded windows legible even without an environment map.
+    // A little light through the pane in addition to sky reflections.
     material.emissive.set(color);
-    material.emissiveIntensity = color === '#354357' ? 0.15 : 0.44;
+    material.emissiveIntensity = color === '#354357' ? 0.09 : 0.18;
   }
   const foliage = foliageColors.has(color);
   const vents = color === '#869093';
-  const bark = color === '#625b46';
-  if (!brickColors.has(color) && !foliage && !bark && !vents) return material;
+  if (!foliage && !vents) return material;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
@@ -58,25 +57,6 @@ export function campusMaterial(
     }
     material.emissive.set(color);
     material.emissiveIntensity = 0.16;
-  } else if (bark) {
-    ctx.fillStyle = '#dddddd';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 160; i++) {
-      const x = ((((Math.sin(i * 73) * 13337) % 1) + 1) % 1) * 256;
-      ctx.strokeStyle = i % 3 ? '#b2b2b2' : '#efefef';
-      ctx.lineWidth = 1 + (i % 2);
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.bezierCurveTo(x + 6, 80, x - 5, 170, x + 2, 256);
-      ctx.stroke();
-    }
-  } else {
-    for (let row = 0; row < 16; row++)
-      for (let col = -1; col < 8; col++) {
-        const tone = 205 + Math.floor((Math.sin(row * 17 + col * 31) * 0.5 + 0.5) * 42);
-        ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
-        ctx.fillRect(col * 32 + (row % 2) * 16 + 1, row * 16 + 1, 30, 14);
-      }
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -84,8 +64,7 @@ export function campusMaterial(
   texture.repeat.set(0.5, 0.5);
   if (vents) texture.repeat.set(0.7, 1);
   texture.anisotropy = 4;
-  // Diffuse detail keeps the leaf/bark pattern without derivative-heavy bump shading.
-  if (foliage || bark) texture.repeat.set(foliage ? 3 : 2, foliage ? 2 : 1);
+  if (foliage) texture.repeat.set(3, 2);
   material.map = texture;
   return material;
 }

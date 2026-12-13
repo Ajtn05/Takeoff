@@ -1,0 +1,143 @@
+import * as THREE from 'three';
+import type { Vertex } from '../maps/building-geometry';
+import { campusTextures } from './campus-textures';
+
+export const WINDOW_GRID = 8;
+
+// One repeat covers 64 apartments. Vary the glazing, curtain occupancy,
+// blind height and cooling units independently of the structural grid.
+function apartmentWindows() {
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=WINDOW_GRID*128;
+  const ctx=canvas.getContext('2d')!;
+  let seed=43972;
+  const random=()=> (seed = (Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;
+  function rect(color:string,x:number,y:number,w:number,h:number) {
+    ctx.fillStyle=color;
+    ctx.fillRect(x,y,w,h);
+  }
+  for(let i=0;i<WINDOW_GRID**2;i++){
+    ctx.setTransform(1,0,0,1,(i%WINDOW_GRID)*128,Math.floor(i/WINDOW_GRID)*128);
+    const wall=ctx.createLinearGradient(0,0,0,128);
+    wall.addColorStop(0,'#c3c2bf');
+    wall.addColorStop(0.12,'#ebebea');
+    wall.addColorStop(0.87,'#faf9f6');
+    wall.addColorStop(1,'#e4e4e3');
+    ctx.fillStyle=wall;
+    ctx.fillRect(0,0,128,128);
+    rect('#888f90',0,125,128,2);
+    rect('#b5b5b2',14,18,99,81);
+    rect('#313736',17,19,94,77);
+    const frame=random()>0.38?'#96a2a2':'#565858';
+    const tint=0.55+random()*0.5;
+    for (const x of [20,65]){
+      const glass=ctx.createLinearGradient(x,20,x+6,94);
+      glass.addColorStop(0,'#243e50');
+      glass.addColorStop(0.35,'#4d7385');
+      glass.addColorStop(1,'#233444');
+      ctx.fillStyle=glass;
+      ctx.fillRect(x,22,43,72);
+      rect('rgba(0,6,13,'+(1-tint)+')',x,22,43,72);
+      if(random()<0.58){
+        const w=4+random()*27;
+        const edge=x===20?x:x+43-w;
+        rect('#e8decd77',edge,24,w,70);
+        for(let k=0;k<w-2;k+=4)rect('#faf5de47',edge+k,24,1.4,70);
+      }
+      if(random()<0.52){
+        const h=6+random()*54;
+        rect('#f2eddd66',x,23,43,h);
+        for(let y=24;y<22+h;y+=3)rect('#2835396b',x,y,43,1);
+      }
+      rect('#111a2090',x,22,43,7);
+      rect('#101e2688',x,29,4,65);
+      rect(frame,x,42,43,2);
+    }
+    rect(frame,63,21,2,74);
+    rect('#848684',13,97,102,4);
+    rect('#41434267',16,101,96,3);
+    if(random()<0.63){
+      const left=random()<0.76?84:19;
+      rect('#5e635d99',left-3,106,29,18);
+      rect('#cbc9be',left,104,26,16);
+      for(let y=106;y<118;y+=2)rect('#525a5a',left+2,y,19,1.1);
+      rect('#817e7b',left+22,105,2,13);
+    }
+  }
+  const map=new THREE.CanvasTexture(canvas);
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.anisotropy=4;
+  return map;
+}
+
+export function towerMaterial() {
+  const material=new THREE.MeshStandardMaterial({map:apartmentWindows(),vertexColors:true});
+  // Negative U selects solid painted relief. True metre coordinates keep
+  // the grain continuous over the edge returns without stretching windows.
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.facadePaint={value:campusTextures.plaster};
+    shader.vertexShader='varying vec2 finishUv;\n'+shader.vertexShader.replace('#include <uv_vertex>',/* glsl */`
+      #include <uv_vertex>
+      finishUv = abs(normal.y) > 0.9 ? position.xz/5. :
+        vec2(dot(position.xz, vec2(-normal.z,normal.x)),position.y) / 6.;
+    `);
+    shader.fragmentShader='uniform sampler2D facadePaint; varying vec2 finishUv;\n'+shader.fragmentShader
+      .replace('#include <map_fragment>',/* glsl */`
+        float glazing = 0.;
+        if(vMapUv.x < 0.0) {
+          vec3 plaster = texture2D(facadePaint, finishUv).rgb * vec3(3.38,4.1,4.95);
+          diffuseColor.rgb *= mix(vec3(0.96),plaster,0.32);
+        } else {
+          vec3 apartment = texture2D(map, vMapUv).rgb;
+          diffuseColor.rgb *= apartment;
+          glazing = 1.0 - smoothstep(0.05, 0.28, apartment.g);
+        }
+      `).replace('#include <roughnessmap_fragment>',/* glsl */`
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(.84, .23, glazing);
+      `).replace('#include <metalnessmap_fragment>',/* glsl */`
+        #include <metalnessmap_fragment>
+        metalnessFactor = glazing * .31;
+      `);
+  };
+  return material;
+}
+
+export interface Frontage {
+  corners: [Vertex,Vertex,Vertex,Vertex];
+  tile: number;
+  finish: 'shops'|'billboards';
+}
+
+// Shopfronts and ad campaigns are each packed in a 2 by 2 atlas. An inset
+// keeps the next print out of the filter footprint at grazing angles.
+export function addFrontages(frontages: Frontage[],parent: THREE.Group) {
+  for(const finish of ['shops','billboards'] as const) {
+    const positions:number[]=[],uv:number[]=[],indices:number[]=[];
+    for (const panel of frontages) {
+      if (panel.finish!==finish) continue;
+      const start=positions.length/3;
+      for(const p of panel.corners)positions.push(...p);
+      const u=(panel.tile%2)*0.5+0.006,v=0.506-Math.floor(panel.tile/2)*0.5;
+      uv.push(u,v,u+0.488,v,u+0.488,v+0.488,u,v+0.488);
+      indices.push(start,start+1,start+2,start,start+2,start+3);
+    }
+    if(!indices.length)continue;
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const map=campusTextures[finish];
+    const ads=finish==='billboards';
+    const material = new THREE.MeshStandardMaterial({
+      map,roughness:ads?0.62:0.19,metalness:ads?0:0.18,
+      emissiveMap:map,emissive:0xffffff,emissiveIntensity:ads?0.26:0.31,
+    });
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.name=ads?'Katipunan billboards':'Storefront glazing and interiors';
+    mesh.receiveShadow=mesh.userData.ownedMaterial=true;
+    parent.add(mesh);
+  }
+}

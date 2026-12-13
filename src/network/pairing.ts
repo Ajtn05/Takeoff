@@ -68,6 +68,7 @@ export function pairingDialog(copy: PairingCopy): string {
 export class PhonePairing {
   private host: HostSession;
   private getElement: ReturnType<typeof elementLookup>;
+  private linkVersion = 0;
 
   constructor(
     root: HTMLElement,
@@ -159,6 +160,7 @@ export class PhonePairing {
   private async updateLink(): Promise<void> {
     const session = this.host.session;
     if (!session) return;
+    const version = ++this.linkVersion;
     const value = this.getElement<HTMLSelectElement>('connection-path').value;
     const path: ConnectionPath = value === 'wireless' || value === 'usb' ? value : 'lan';
     const url =
@@ -179,6 +181,7 @@ export class PhonePairing {
       margin: 2,
       color: { dark: '#152c31', light: '#ffffff' },
     });
+    if (version !== this.linkVersion) return;
     this.getElement('qr').hidden = false;
     this.getElement<HTMLButtonElement>('copy-pair-url').disabled = false;
     this.getElement('pair-instructions').textContent = this.options.copy.instructions[path];
@@ -196,6 +199,7 @@ export class PhonePairing {
   }
 
   private async updateSession(session?: SessionInfo): Promise<void> {
+    this.linkVersion++;
     const path = this.getElement<HTMLSelectElement>('connection-path');
     path.replaceChildren();
     path.disabled = true;

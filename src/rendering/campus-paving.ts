@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { pointInPolygon, type MapPoint } from '../flight/simulation';
+import { pointInPolygon, overlapsFootprint, type MapPoint } from '../flight/simulation';
 import {
   campusRoadWidth,
   COLLEGE_LANE,
@@ -17,6 +17,9 @@ import {
 import type { TrainingEnvironment } from './training-environment';
 import { DORM_CIRCLE } from '../maps/residences';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from '../maps/landmarks';
+import type { RoadPose } from '../maps/traffic';
+import { distanceToSegmentSq } from '../maps/streets';
+import { MORO_LORENZO, pitchFrame } from '../maps/campus-fixtures';
 import { terrainSurface } from './terrain';
 
 const asphalt = '#656966',
@@ -29,7 +32,7 @@ function dormitoryDrives(pave: Pave) {
       center[0] + r * Math.cos((i * Math.PI) / 24),
       center[1] + r * Math.sin((i * Math.PI) / 24),
     ]);
-  parking(NORTH_PARKING, pave);
+
   pave(CERVINI_DRIVE, asphalt, 0.062);
   for (const path of DORM_PATHS) pave(path, '#c9c2b1', 0.055);
   for (const [center, r] of [
@@ -67,7 +70,9 @@ function dormitoryDrives(pave: Pave) {
   }
 }
 
-function parking(points: MapPoint[], pave: Pave) {
+type Bay = (x: number, z: number, dx: number, dz: number) => void;
+
+function parking(points: MapPoint[], pave: Pave, park: Bay) {
   pave(points, '#898981', 0.036);
   // Estimate bay spacing along straight edges, within the mapped lot.
   for (let i = 0; i < points.length; i++) {
@@ -78,9 +83,18 @@ function parking(points: MapPoint[], pave: Pave) {
     const dx = (u - x) / length,
       dz = (v - z) / length;
     const side = pointInPolygon((x + u) / 2 - dz, (z + v) / 2 + dx, points) ? 1 : -1;
+    let previous = false;
     for (let d = 4.5; d < length - 4; d += 2.6) {
       const at = (s: number): MapPoint => [x + d * dx - s * dz * side, z + d * dz + s * dx * side];
-      if (!pointInPolygon(...at(5), points) || !pointInPolygon(...at(2.5), points)) continue;
+      if (!pointInPolygon(...at(5), points) || !pointInPolygon(...at(2.5), points)) {
+        previous = false;
+        continue;
+      }
+      if (previous) {
+        const [px,pz] = at(2.7);
+        park(px-1.3*dx,pz-1.3*dz,-dz*side,dx*side);
+      }
+      previous = true;
       pave(roadSpans([at(0.65), at(4.9)], 0.085)[0], '#c4c1ac', 0.041);
     }
   }
@@ -108,22 +122,9 @@ function canopy(environment: TrainingEnvironment, walk: CoveredWalk) {
 // The straights follow the slight rotation of the mapped football pitch.
 function runningTrack(pitch: MapPoint[], pave: Pave) {
   const [a, b, c, d] = pitch;
-  const dx = d[0] - a[0],
-    dz = d[1] - a[1],
-    length = Math.hypot(dx, dz);
-  const cx = (a[0] + c[0]) / 2,
-    cz = (a[1] + c[1]) / 2;
-  const at = (x: number, z: number): MapPoint => [
-    cx + (dz * x + dx * z) / length,
-    cz + (-dx * x + dz * z) / length,
-  ];
-  const oval: MapPoint[] = [];
-  for (const sign of [1, -1])
-    for (let i = 0; i <= 24; i++) {
-      const angle = (i * Math.PI) / 24;
-      oval.push(at(sign * 41 * Math.cos(angle), sign * (44 + 41 * Math.sin(angle))));
-    }
-  oval.push(oval[0]);
+  const frame = pitchFrame(pitch);
+  const { at, length } = frame;
+  const oval = frame.oval(41);
   for (const span of roadSpans(oval, 7.2)) pave(span, '#44779b', 0.058);
   for (let lane = -3; lane <= 3; lane++)
     for (const span of roadSpans(oval, 0.085, lane * 1.18)) pave(span, paint, 0.072);
@@ -136,6 +137,16 @@ function runningTrack(pitch: MapPoint[], pave: Pave) {
     at(9.15 * Math.cos((i * Math.PI) / 16), 9.15 * Math.sin((i * Math.PI) / 16)),
   );
   line([...center, center[0]]);
+  for (const sign of [-1,1]) {
+    const penalty = length/2-11;
+    const a = Math.acos(5.5/9.15);
+    line(Array.from({length:21},(_,i)=>{
+      const angle = (i/10-1)*a;
+      return at(9.15*Math.sin(angle),sign*(penalty-9.15*Math.cos(angle)));
+    }));
+    for (const z of [0,sign*penalty])
+      pave(Array.from({length:12},(_,i)=>at(0.17*Math.cos(i*Math.PI/6),z+0.17*Math.sin(i*Math.PI/6))),paint,0.049);
+  }
   for (const sign of [-1, 1])
     for (const [w, l] of [
       [20.16, 16.5],
@@ -154,6 +165,33 @@ export function buildPaving(environment: TrainingEnvironment) {
     batch.push(terrainSurface(points, environment.map, lift));
     surfaces.set(color, batch);
   };
+  const {ground,spots,data} = environment.map;
+  const cars: RoadPose[] = [];
+  // Several lots overlap drive aisles or have two marked edges facing
+  // one another. Reserve space along the length of each accepted car.
+  const occupied: MapPoint[] = spots.map(({pad}) => [pad.x,pad.z]);
+  const roads = data!.features.filter(f => f.kind==='road' && !f.area).flatMap(f => {
+    const r = campusRoadWidth(f)/2 + 1;
+    return f.points.slice(1).map((b,i) => ({a:f.points[i], b, r}));
+  });
+  const sidewalks = environment.map.surroundings!.data.streets.filter(s=>s.avenue && !s.bridge).flatMap(s =>
+    s.points.slice(1).map((b,i)=>({a:s.points[i],b,r:s.width/2+3.5})));
+  roads.push(...sidewalks);
+  const park: Bay = (x,z,dx,dz) => {
+    const seed = Math.sin(19.91*x+3.77*z)*42391.09;
+    if(environment.map.fixtures!.shelters.some(s=>overlapsFootprint(x,z,s.footprint,3)))return;
+    if (Math.abs(seed%1)>0.69) return;
+    const footprint: MapPoint[] = [-1.48,0,1.48].map(t=>[x+t*dx,z+t*dz]);
+    for (const [u,v] of footprint) {
+      if (occupied.some(([ox,oz]) => (ox-u)**2+(oz-v)**2 < 2.48**2)) return;
+      if (roads.some(({a,b,r})=>distanceToSegmentSq(u,v,a,b)<r*r)) return;
+    }
+    occupied.push(...footprint);
+    const sign = seed > 0 ? -1 : 1;
+    const pitch = Math.atan((ground(x+dx*2,z+dz*2)-ground(x-dx*2,z-dz*2))/4);
+    cars.push({x,z,y:ground(x,z)+0.036,yaw:Math.atan2(-dx*sign,-dz*sign),pitch:sign*pitch});
+  };
+  parking(NORTH_PARKING,pave,park);
   dormitoryDrives(pave);
   for (const approach of COLLEGE_APPROACHES) pave(approach, '#c9c2b1', 0.059);
   pave(GESU_PLAZA, '#bdafa0', 0.062);
@@ -161,14 +199,14 @@ export function buildPaving(environment: TrainingEnvironment) {
   for (const link of SEC_LINKS) pave(link, '#c9c2b1', 0.05);
   const junctions = new Map<string, { point: MapPoint; width: number; count: number }>();
   for (const f of environment.map.data!.features) {
-    if (f.id === 25775205) runningTrack(f.points, pave);
+    if (f.id === MORO_LORENZO) runningTrack(f.points, pave);
     if (f.kind === 'building') {
       for (const part of buildingParts(f))
         if (part.underside && (part.sign || part.kind === 'canopy' || part.kind === 'gallery'))
           pave(part.points, '#bdafa0', 0.049);
     }
     if (f.kind === 'parking') {
-      parking(f.points, pave);
+      parking(f.points, pave, park);
       continue;
     }
     if (f.kind !== 'road') continue;
@@ -233,10 +271,11 @@ export function buildPaving(environment: TrainingEnvironment) {
   for (const [color, batch] of surfaces) {
     const surface = environment.mesh(mergeGeometries(batch), color, [0, 0, 0]);
     surface.castShadow = false;
-    surface.userData.noBatch = true;
+    surface.userData.ground = surface.userData.noBatch = true;
     // Paving sits 3–9 cm above terrain; terrain handles ground raycasting.
     surface.raycast = () => {};
     batch.forEach((g) => g.dispose());
   }
   for (const walk of environment.map.walks!) canopy(environment, walk);
+  return cars;
 }

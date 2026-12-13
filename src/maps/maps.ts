@@ -48,7 +48,8 @@ import {
 import { gradeCampus } from './campus-grading';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
-import { acaciaObstacle, campusTrees, neighborhoodTrees, type AcaciaTree } from './vegetation';
+import { campusFixtures, type CampusFixtures } from './campus-fixtures';
+import { acaciaObstacle, campusTrees, gardenTrees, neighborhoodTrees, type AcaciaTree } from './vegetation';
 import { PRACTICE_COURSES, PRACTICE_OBSTACLES } from './practice';
 import { RALLY_BOUNDS, RALLY_PAD, RALLY_CIRCUIT, rallyPose } from './rally';
 import type { RaceCircuit } from './circuit';
@@ -105,6 +106,7 @@ export interface TrainingMap {
   data?: CampusData;
   terrain?: TerrainGrid;
   surroundings?: Neighborhood;
+  fixtures?: CampusFixtures;
   trees?: AcaciaTree[];
   walks?: CoveredWalk[];
   ground: GroundSampler;
@@ -559,22 +561,30 @@ export async function loadCampus(): Promise<TrainingMap> {
       throw new Error(`No open practice pad found near ${site.name}`);
     },
   );
+  const garden = gardenTrees(data, ground, trees,
+    spots.map(({pad, target}) => [[pad.x,pad.z],[target[0],target[2]]]),
+  );
+  trees.push(...garden);
+  obstacles.push(...garden.map(acaciaObstacle));
   // Choose launch sites within the surveyed campus. The surrounding
   // buildings are all outside it and belong to both flight obstacle sets.
+  const fixtures = campusFixtures(data, surroundings, ground, trees, spots);
   const extra = [
+    ...fixtures.obstacles,
     ...surroundings.buildings,
     ...surroundings.decks.map((d) => d.obstacle),
     ...surroundings.piers,
     ...surroundings.railings,
   ];
+  const treeObstacles = obstacles.slice(obstaclesWithoutTrees.length);
   obstaclesWithoutTrees.push(...extra);
-  obstacles.push(...extra);
   campus = {
+    fixtures,
     surroundings,
     id: 'ateneo',
     name: 'Ateneo de Manila · Loyola Heights',
     bounds,
-    obstacles,
+    obstacles: obstaclesWithoutTrees.concat(treeObstacles),
     obstaclesWithoutTrees,
     spots,
     data,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   buildingParts,
   GYM_ID,
+  GESU_ID,
   roofHeight,
   type BuildingPart,
   type RoofFace,
@@ -12,7 +13,7 @@ import { buildingBase } from '../maps/residences';
 import { frontFrame, ivory } from '../maps/campus-architecture';
 import { buildFacades } from './campus-facades';
 import { beam, triangleMesh } from './architectural-detail';
-import { churchDetail } from './campus-church';
+import { churchDetail, churchPlaza } from './campus-church';
 import { residenceDetail } from './campus-residences';
 import { sportsDetail } from './campus-sports';
 import { COURTS, LS_POOL } from '../maps/campus-facilities';
@@ -152,6 +153,7 @@ export function buildCampusBuilding(
   const draw: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, parent);
   const detail: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, facades);
   const parts = buildingParts(feature);
+  if(feature.id===GESU_ID)churchPlaza(base,draw,parent);
   if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
   if (feature.id === LS_POOL || COURTS.has(feature.id)) sportsDetail(feature, base, draw);
   for (const model of parts) {

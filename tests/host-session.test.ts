@@ -166,3 +166,23 @@ test('leaving while session creation is pending does not open or save an abandon
   assert.equal(f.sockets.length, 0);
   assert.equal(f.stored.size, 0);
 });
+
+test('renewing while initial session creation is in flight still revokes and replaces the session', async (context) => {
+  const f = fixture(context);
+  let respondFirst!: (response: Response) => void;
+  let calls = 0;
+  f.fetch.mock.mockImplementation(() => {
+    calls++;
+    if (calls === 1) return new Promise<Response>((resolve) => (respondFirst = resolve));
+    return Promise.resolve(Response.json(f.freshSession()));
+  });
+  const host = f.createHost();
+  const initial = host.connect();
+  const renewal = host.connect(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  respondFirst(Response.json(f.freshSession()));
+  await Promise.all([initial, renewal]);
+  assert.equal(calls, 2);
+  assert.equal(host.session?.sessionId, 'station-2');
+  assert.equal(f.sockets.length, 2);
+});

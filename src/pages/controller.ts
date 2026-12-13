@@ -22,10 +22,26 @@ import {
   stickReadout,
 } from '../flight/stick-modes';
 
+const ACTIVE_INPUT_INTERVAL_MS = 16;
+const IDLE_INPUT_INTERVAL_MS = 50;
+
+const controlsEqual = (a: Controls, b: Controls): boolean =>
+  a.climb === b.climb &&
+  a.yaw === b.yaw &&
+  a.forward === b.forward &&
+  a.right === b.right &&
+  a.gimbal === b.gimbal;
+
 export function mount(app: HTMLElement): void {
   document.body.classList.add('phone-page');
   app.innerHTML = controllerMarkup();
   const getElement = elementLookup(app);
+  const textCache = new Map<string, string>();
+  const setText = (id: string, value: string) => {
+    if (textCache.get(id) === value) return;
+    textCache.set(id, value);
+    getElement(id).textContent = value;
+  };
   const controller = requiredElement(app, '.controller');
   let stickMode = parseStickMode(readPreference('trainer-stick-mode'));
   const renderStickMode = () => {
@@ -35,7 +51,7 @@ export function mount(app: HTMLElement): void {
       const horizontal = STICK_AXES[axes.horizontal];
       const vertical = STICK_AXES[axes.vertical];
       const stick = getElement(`${side}-stick`);
-      getElement(`${side}-axes`).textContent = `${vertical.label} · ${horizontal.label}`;
+      setText(`${side}-axes`, `${vertical.label} · ${horizontal.label}`);
       stick.setAttribute(
         'aria-label',
         `${side === 'left' ? 'Left' : 'Right'} control stick: ${vertical.label.toLowerCase()} up / down, ${horizontal.label.toLowerCase()} left / right`,
@@ -48,7 +64,7 @@ export function mount(app: HTMLElement): void {
         axes.horizontal === 'yaw' ? '↶' : '◀';
       stick.querySelector<HTMLElement>('.axis.right')!.textContent =
         axes.horizontal === 'yaw' ? '↷' : '▶';
-      getElement(`${side}-value`).textContent = stickReadout(stickMode, side);
+      setText(`${side}-value`, stickReadout(stickMode, side));
     }
   };
   renderStickMode();
@@ -62,7 +78,7 @@ export function mount(app: HTMLElement): void {
     renderStickMode();
   };
   bindFullscreen(getElement<HTMLButtonElement>('fullscreen'), controller, {
-    onError: (message) => (getElement('phone-message').textContent = message),
+    onError: (message) => setText('phone-message', message),
   });
   let clearForSize = () => {};
   getElement<HTMLSelectElement>('stick-size').onchange = (event) => {
@@ -73,14 +89,18 @@ export function mount(app: HTMLElement): void {
   const sessionId = params.get('session');
   const token = params.get('token');
   if (!sessionId || !token) {
-    getElement('phone-connection').textContent = 'Pairing needed';
-    getElement('phone-message').textContent = 'Scan the QR code from Pair phone on the laptop.';
+    setText('phone-connection', 'Pairing needed');
+    setText('phone-message', 'Scan the QR code from Pair phone on the laptop.');
     return;
   }
   let ready = false;
   let restoreControls = false;
   let restoring = false;
+  let clearing = false;
   let lastResumeAttempt = -Infinity;
+  let lastInputSentAt = -Infinity;
+  let lastSentControls: Controls = neutralControls();
+  let inputDirty = false;
   let generation = -1;
   let seq = 0;
   let welcomed = false;
@@ -97,20 +117,35 @@ export function mount(app: HTMLElement): void {
     { generation: number; action: Action; at: number; tries: number }
   >();
   const holds = new Map<number, number>();
-  const sendInput = () => {
+  const sendInput = (force = false, now = performance.now()) => {
     if (!ready || document.hidden) return;
-    if (!socket.send({ type: 'input', generation, seq: ++seq, controls: { ...controls } })) {
+    const changed = inputDirty || !controlsEqual(controls, lastSentControls);
+    const transition = changed && (isNeutral(controls) || isNeutral(lastSentControls));
+    const minInterval = changed ? ACTIVE_INPUT_INTERVAL_MS : IDLE_INPUT_INTERVAL_MS;
+    if (!force && !transition && now - lastInputSentAt < minInterval) {
+      inputDirty = changed;
+      return;
+    }
+    const snapshot = { ...controls };
+    if (!socket.send({ type: 'input', generation, seq: ++seq, controls: snapshot })) {
       restoreControls = restoring = false;
       deactivate('Connection unavailable. Enable controls after reconnecting.');
+      return;
     }
+    lastSentControls = snapshot;
+    lastInputSentAt = now;
+    inputDirty = false;
   };
   const left = new TouchStick(
     getElement('left-stick'),
     getElement('left-knob'),
     (x, y) => {
       Object.assign(controls, stickInput(stickMode, 'left', x, y));
-      getElement('left-value').textContent = stickReadout(stickMode, 'left', x, y);
-      sendInput();
+      setText('left-value', stickReadout(stickMode, 'left', x, y));
+      if (!clearing) {
+        inputDirty = true;
+        sendInput();
+      }
     },
     () => ready,
   );
@@ -119,20 +154,29 @@ export function mount(app: HTMLElement): void {
     getElement('right-knob'),
     (x, y) => {
       Object.assign(controls, stickInput(stickMode, 'right', x, y));
-      getElement('right-value').textContent = stickReadout(stickMode, 'right', x, y);
-      sendInput();
+      setText('right-value', stickReadout(stickMode, 'right', x, y));
+      if (!clearing) {
+        inputDirty = true;
+        sendInput();
+      }
     },
     () => ready,
   );
-  const clear = () => {
+  const clear = (emitIfReady = true) => {
+    clearing = true;
     holds.clear();
     controls = neutralControls();
     left.clear();
     right.clear();
+    clearing = false;
+    if (emitIfReady && ready) {
+      inputDirty = true;
+      sendInput(true);
+    }
   };
   const updateButtons = () => {
     getElement<HTMLButtonElement>('enable').disabled = !welcomed || document.hidden;
-    getElement('enable').textContent = ready || restoring ? 'Pause controls' : 'Enable controls';
+    setText('enable', ready || restoring ? 'Pause controls' : 'Enable controls');
     const active = ready && status && !status.paused;
     getElement<HTMLButtonElement>('phone-takeoff').disabled = !ready || status?.mode !== 'grounded';
     getElement<HTMLButtonElement>('phone-land').disabled = !active || status?.mode !== 'flying';
@@ -145,7 +189,7 @@ export function mount(app: HTMLElement): void {
     const collided = status?.mode === 'collided';
     if (!gamePaused || !ready) resumeError = undefined;
     getElement('phone-pause-prompt').hidden = !gamePaused;
-    getElement('phone-pause-title').textContent = collided ? 'Flight stopped' : 'Game paused';
+    setText('phone-pause-title', collided ? 'Flight stopped' : 'Game paused');
     const hint = collided
       ? 'Reset the flight on the laptop to continue.'
       : !welcomed
@@ -155,40 +199,43 @@ export function mount(app: HTMLElement): void {
           : restoring
             ? 'Reconnecting controls with centered sticks. Then tap Resume game.'
             : 'Center both sticks, enable controls, then tap Resume game.';
-    if (getElement('phone-resume-hint').textContent !== hint)
-      getElement('phone-resume-hint').textContent = hint;
-    getElement<HTMLButtonElement>('phone-resume').hidden = !gamePaused || collided;
-    getElement<HTMLButtonElement>('phone-resume').disabled =
-      !ready ||
-      document.hidden ||
-      !gamePaused ||
-      collided ||
-      [...pending.values()].some((request) => request.action === 'resume');
+    setText('phone-resume-hint', hint);
+    const resumeButton = getElement<HTMLButtonElement>('phone-resume');
+    resumeButton.hidden = !gamePaused || collided;
+    let resumePending = false;
+    for (const request of pending.values()) {
+      if (request.action === 'resume') {
+        resumePending = true;
+        break;
+      }
+    }
+    resumeButton.disabled = !ready || document.hidden || !gamePaused || collided || resumePending;
     controller.classList.toggle('game-paused', gamePaused);
     controller.classList.toggle('controls-disabled', !ready);
   };
   const deactivate = (message: string) => {
     ready = false;
-    clear();
+    clear(false);
     pending.clear();
-    getElement('phone-message').textContent = message;
-    getElement('phone-connection').textContent = welcomed
-      ? restoring
-        ? 'Restoring controls…'
-        : 'Controls paused'
-      : 'Disconnected';
+    setText('phone-message', message);
+    setText(
+      'phone-connection',
+      welcomed ? (restoring ? 'Restoring controls…' : 'Controls paused') : 'Disconnected',
+    );
     updateButtons();
   };
   const suspend = (message: string, recoverable = false) => {
+    const wasActive = welcomed && (ready || restoring);
     if (!recoverable) restoreControls = false;
     restoring = recoverable && restoreControls;
-    clear();
-    socket.send({ type: 'suspend', reason: message, recoverable });
-    deactivate(message);
+    clear(wasActive && ready);
+    if (wasActive) socket.send({ type: 'suspend', reason: message, recoverable });
+    if (wasActive || !welcomed) deactivate(message);
+    else updateButtons();
   };
   pauseForLayout = () =>
     suspend('Stick mode changed. Center both sticks and enable controls to resume.');
-  clearForSize = clear;
+  clearForSize = () => clear(true);
   const receive = (message: ServerMessage) => {
     if (message.type === 'welcome') {
       welcomed = true;
@@ -199,37 +246,42 @@ export function mount(app: HTMLElement): void {
       if (!message.ready && !message.recoverable) restoreControls = false;
       restoring = !message.ready && !!message.recoverable && restoreControls;
       ready = false;
-      clear();
+      clear(false);
       generation = message.generation;
       seq = 0;
       ready = message.ready;
       pending.clear();
       if (ready) {
         lastStatus = performance.now();
-        sendInput();
+        lastInputSentAt = -Infinity;
+        lastSentControls = neutralControls();
+        sendInput(true);
       }
-      getElement('phone-connection').textContent = ready
-        ? 'Controls ready'
-        : restoring
-          ? 'Restoring controls…'
-          : 'Controls paused';
-      getElement('phone-message').textContent = message.reason;
+      setText(
+        'phone-connection',
+        ready ? 'Controls ready' : restoring ? 'Restoring controls…' : 'Controls paused',
+      );
+      setText('phone-message', message.reason);
       updateButtons();
     }
     if (message.type === 'status') {
       status = message.status;
       lastStatus = performance.now();
-      getElement('phone-altitude').textContent = `${status.altitude.toFixed(1)} m`;
-      getElement('phone-speed').textContent = `${status.speed.toFixed(1)} m/s`;
-      getElement('phone-heading').textContent = `${Math.round(status.heading)}°`;
-      getElement('phone-gimbal').textContent = `${Math.round(status.gimbal)}°`;
-      getElement('phone-timing').textContent =
-        `RTT ${Math.round(rtt)} ms · receipt → frame ${Math.round(status.receiptToFrameMs)} ms`;
+      setText('phone-altitude', `${status.altitude.toFixed(1)} m`);
+      setText('phone-speed', `${status.speed.toFixed(1)} m/s`);
+      setText('phone-heading', `${Math.round(status.heading)}°`);
+      setText('phone-gimbal', `${Math.round(status.gimbal)}°`);
+      setText(
+        'phone-timing',
+        `RTT ${Math.round(rtt)} ms · receipt → frame ${Math.round(status.receiptToFrameMs)} ms`,
+      );
       if (ready)
-        getElement('phone-message').textContent =
+        setText(
+          'phone-message',
           status.paused && status.mode === 'grounded'
             ? 'Controls ready. Take off when ready.'
-            : status.reason;
+            : status.reason,
+        );
       updateButtons();
     }
     if (message.type === 'pong' && message.id === pingId) rtt = performance.now() - pingAt;
@@ -237,8 +289,8 @@ export function mount(app: HTMLElement): void {
       const request = pending.get(message.id)!;
       if (request.action === 'resume') resumeError = message.ok ? undefined : message.message;
       pending.delete(message.id);
-      if (request.action === 'capture') getElement('capture-state').textContent = message.message;
-      getElement('phone-message').textContent = message.message;
+      if (request.action === 'capture') setText('capture-state', message.message);
+      setText('phone-message', message.message);
       updateButtons();
     }
   };
@@ -251,22 +303,21 @@ export function mount(app: HTMLElement): void {
     if ('wakeLock' in navigator && isSecureContext) {
       try {
         wakeLock = await navigator.wakeLock.request('screen');
-        getElement('wake-status').textContent = 'Screen kept awake';
-        wakeLock.addEventListener(
-          'release',
-          () => (getElement('wake-status').textContent = 'Keep your screen awake'),
+        setText('wake-status', 'Screen kept awake');
+        wakeLock.addEventListener('release', () =>
+          setText('wake-status', 'Keep your screen awake'),
         );
       } catch {
-        getElement('wake-status').textContent = 'Set screen timeout manually';
+        setText('wake-status', 'Set screen timeout manually');
       }
-    } else getElement('wake-status').textContent = 'Set screen timeout manually';
+    } else setText('wake-status', 'Set screen timeout manually');
   };
   getElement('enable').onclick = () => {
     if (ready || restoring) {
       suspend('Phone controls paused. Enable controls to resume.');
       return;
     }
-    clear();
+    clear(false);
     if (!isNeutral(controls)) return;
     restoreControls = true;
     lastResumeAttempt = performance.now();
@@ -291,7 +342,7 @@ export function mount(app: HTMLElement): void {
   getElement('phone-resume').onclick = () => {
     if (!ready || !status?.paused || status.mode === 'collided') return;
     resumeError = undefined;
-    clear();
+    clear(true);
     action('resume');
   };
   for (const [id, value] of [
@@ -305,12 +356,14 @@ export function mount(app: HTMLElement): void {
       button.setPointerCapture(event.pointerId);
       holds.set(event.pointerId, value);
       controls.gimbal = value;
-      sendInput();
+      inputDirty = true;
+      sendInput(true);
     };
     const release = (event: PointerEvent) => {
-      holds.delete(event.pointerId);
+      if (!holds.delete(event.pointerId)) return;
       controls.gimbal = ready ? ([...holds.values()].at(-1) ?? 0) : 0;
-      sendInput();
+      inputDirty = true;
+      sendInput(true);
     };
     button.onpointerup = release;
     button.onpointercancel = release;
@@ -322,10 +375,6 @@ export function mount(app: HTMLElement): void {
       suspend('Phone page hidden. Enable controls to resume.');
       void wakeLock?.release();
     } else updateButtons();
-  });
-  window.addEventListener('pagehide', () => {
-    holds.clear();
-    suspend('Phone page closed.');
   });
   window.addEventListener('blur', () => {
     holds.clear();
@@ -345,12 +394,12 @@ export function mount(app: HTMLElement): void {
       lastResumeAttempt = now;
       socket.send({ type: 'resume', generation, controls: neutralControls() });
     }
-    sendInput();
+    sendInput(false, now);
     for (const [id, request] of pending) {
       if (now - request.at < 500) continue;
       if (request.tries >= 3) {
         pending.delete(id);
-        getElement('phone-message').textContent = 'Action was not confirmed. Check the laptop.';
+        setText('phone-message', 'Action was not confirmed. Check the laptop.');
         updateButtons();
         continue;
       }
@@ -363,7 +412,17 @@ export function mount(app: HTMLElement): void {
       socket.send({ type: 'ping', id: ++pingId });
     }
   }, 1000 / 60);
-  window.addEventListener('pagehide', () => clearInterval(interval), { once: true });
+  window.addEventListener(
+    'pagehide',
+    () => {
+      clearInterval(interval);
+      holds.clear();
+      suspend('Phone page closed.');
+      void wakeLock?.release();
+      socket.close();
+    },
+    { once: true },
+  );
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload();
   });

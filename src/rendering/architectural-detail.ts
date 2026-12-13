@@ -9,9 +9,12 @@ export function triangleMesh(faces: RoofFace[]): THREE.BufferGeometry {
   for (const [a, b, c] of faces) {
     // Upward winding on horizontal and sloped faces, independent of the OSM way direction.
     const reverse = (b[0] - a[0]) * (c[2] - a[2]) > (b[2] - a[2]) * (c[0] - a[0]);
+    const vertical = Math.abs((b[0]-a[0])*(c[2]-a[2])-(c[0]-a[0])*(b[2]-a[2]))<0.00001;
+    const axis = Math.abs(a[0]-b[0])+Math.abs(c[0]-a[0]) > Math.abs(a[2]-b[2])+Math.abs(c[2]-a[2]) ? 0 : 2;
     for (const v of reverse ? [a, c, b] : [a, b, c]) {
       positions.push(...v);
-      uv.push(v[0], v[2]);
+      if(vertical) uv.push(v[axis],v[1]);
+      else uv.push(v[0], v[2]);
     }
   }
   const geometry = new THREE.BufferGeometry();

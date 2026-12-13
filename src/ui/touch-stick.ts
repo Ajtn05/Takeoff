@@ -1,5 +1,6 @@
 export class TouchStick {
   private pointer: number | null = null;
+  private rect: DOMRect | null = null;
   private value = { x: 0, y: 0 };
   constructor(
     private area: HTMLElement,
@@ -11,6 +12,7 @@ export class TouchStick {
       if (!enabled() || this.pointer !== null) return;
       event.preventDefault();
       this.pointer = event.pointerId;
+      this.rect = this.area.getBoundingClientRect();
       area.setPointerCapture(event.pointerId);
       this.move(event);
     });
@@ -24,10 +26,14 @@ export class TouchStick {
     area.addEventListener('pointercancel', release);
     area.addEventListener('lostpointercapture', release);
     area.addEventListener('contextmenu', (event) => event.preventDefault());
+    window.addEventListener('resize', () => {
+      this.rect = null;
+    });
   }
   private move(event: PointerEvent): void {
-    const rect = this.area.getBoundingClientRect();
+    const rect = (this.rect ??= this.area.getBoundingClientRect());
     const radius = Math.min(rect.width, rect.height) * 0.34;
+    if (radius <= 0) return;
     let x = (event.clientX - rect.left - rect.width / 2) / radius;
     let y = (rect.top + rect.height / 2 - event.clientY) / radius;
     const distance = Math.hypot(x, y);
@@ -47,6 +53,7 @@ export class TouchStick {
   clear(): void {
     const pointer = this.pointer;
     this.pointer = null;
+    this.rect = null;
     if (pointer !== null && this.area.hasPointerCapture(pointer))
       this.area.releasePointerCapture(pointer);
     this.knob.style.transform = 'translate(0, 0)';

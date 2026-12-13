@@ -95,6 +95,22 @@ def convert_elevation(tile, retrieved):
     }
 
 
+def eastern_horizon(tile):
+    """Slopes to the highest skyline point in three bands east of Loyola Heights."""
+    profile = []
+    for i in range(1024):
+        bearing = math.pi * i / 1023
+        ux, uz = math.sin(bearing), -math.cos(bearing)
+        for near, far in [(4500, 12000), (12000, 22000), (22000, 38000)]:
+            slope = max(
+                (tile.sample(ux * d, uz * d) - 65) / d
+                for d in range(near, far, 60)
+            )
+            profile.append(min(255, max(0, round(slope * 4000))))
+        profile.append(255)
+    return bytes(profile)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Convert an HGT tile to bundled campus elevation.')
     parser.add_argument('tile')
@@ -105,6 +121,7 @@ def main():
         tile = ElevationTile(source.read(), campus)
     result = convert_elevation(tile, arguments.retrieved)
     write_json(DATA_DIRECTORY / 'ateneo-elevation.json', result)
+    (DATA_DIRECTORY / 'ateneo-horizon.bin').write_bytes(eastern_horizon(tile))
     heights = result['heights']
     print(
         f'Wrote {GRID_COUNT} x {GRID_COUNT} heights, '

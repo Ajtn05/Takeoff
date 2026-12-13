@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket, type RawData } from 'ws';
 import { createTrainerServer } from '../server/app';
+import { SOCKET_PING_INTERVAL_MS, SOCKET_TIMEOUT_MS } from '../server/session';
 import {
   PROTOCOL_VERSION,
   INPUT_TIMEOUT_MS,
@@ -279,6 +280,82 @@ test('manual suspension cancels recovery while a telemetry timeout can request i
     f.phone.send({ type: 'suspend', reason: 'Controls paused by user' });
     await f.phone.wait((m) => m.type === 'connection' && m.recoverable === false);
     assert.equal(f.s.ready, false);
+  } finally {
+    await f.close();
+  }
+});
+test('controller connecting before host gets retryable 4004 and resume while host is silent notifies controller', async () => {
+  const app = await createTrainerServer({ port: 0 });
+  const port = (app.server.address() as { port: number }).port;
+  try {
+    const s = app.relay.create();
+    const early = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise<void>((accept) => early.once('open', accept));
+    early.send(
+      JSON.stringify({
+        type: 'hello',
+        role: 'controller',
+        sessionId: s.id,
+        token: s.joinToken,
+        version: PROTOCOL_VERSION,
+      }),
+    );
+    const earlyCode = await new Promise<number>((accept) => early.once('close', accept));
+    assert.equal(earlyCode, 4004);
+
+    const host = new Peer(new WebSocket(`ws://127.0.0.1:${port}/ws`));
+    await new Promise<void>((accept) => host.socket.once('open', accept));
+    host.send({
+      type: 'hello',
+      role: 'host',
+      sessionId: s.id,
+      token: s.hostToken,
+      version: PROTOCOL_VERSION,
+    });
+    await host.wait((m) => m.type === 'welcome');
+
+    const phone = new Peer(new WebSocket(`ws://127.0.0.1:${port}/ws`));
+    await new Promise<void>((accept) => phone.socket.once('open', accept));
+    phone.send({
+      type: 'hello',
+      role: 'controller',
+      sessionId: s.id,
+      token: s.joinToken,
+      version: PROTOCOL_VERSION,
+    });
+    const welcome = (await phone.wait((m) => m.type === 'welcome')) as Extract<
+      ServerMessage,
+      { type: 'welcome' }
+    >;
+    s.lastHostAt = Date.now() - HOST_TIMEOUT_MS - 1;
+    phone.send({ type: 'resume', generation: welcome.generation, controls: neutralControls() });
+    const waiting = (await phone.wait(
+      (m) => m.type === 'connection' && !m.ready && m.recoverable === true,
+    )) as Extract<ServerMessage, { type: 'connection' }>;
+    assert.match(waiting.reason, /Waiting for the laptop/);
+    assert.equal(s.ready, false);
+  } finally {
+    await app.close();
+  }
+});
+test('unresponsive peer sockets are terminated after socket timeout so reconnection succeeds', async () => {
+  const f = await fixture();
+  try {
+    const closed = new Promise<void>((accept) => f.phone.socket.once('close', () => accept()));
+    f.s.controllerSeenAt = Date.now() - SOCKET_PING_INTERVAL_MS - 1;
+    f.s.controllerPingAt = f.s.controllerSeenAt;
+    f.app.relay.checkTimeouts();
+    // Simulate a half-open socket that misses all pings past SOCKET_TIMEOUT_MS.
+    f.s.controllerSeenAt = Date.now() - SOCKET_TIMEOUT_MS - 1;
+    f.app.relay.checkTimeouts();
+    await closed;
+    assert.equal(f.s.controller, undefined);
+    const reconnected = await f.connect('controller');
+    const welcome = (await reconnected.wait((m) => m.type === 'welcome')) as Extract<
+      ServerMessage,
+      { type: 'welcome' }
+    >;
+    assert.ok(welcome.generation > f.generation);
   } finally {
     await f.close();
   }

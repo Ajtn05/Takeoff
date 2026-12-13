@@ -14,11 +14,15 @@ export interface UsbSetupResult {
 type AdbRunner = (args: string[]) => Promise<{ stdout: string; stderr: string }>;
 
 async function runAdb(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  const binary = process.platform === 'win32' ? 'adb.exe' : 'adb';
   const candidates = [
     process.env.ADB_PATH,
-    process.env.ANDROID_HOME && join(process.env.ANDROID_HOME, 'platform-tools', 'adb'),
-    process.env.ANDROID_SDK_ROOT && join(process.env.ANDROID_SDK_ROOT, 'platform-tools', 'adb'),
-    join(homedir(), 'Library', 'Android', 'sdk', 'platform-tools', 'adb'),
+    process.env.ANDROID_HOME && join(process.env.ANDROID_HOME, 'platform-tools', binary),
+    process.env.ANDROID_SDK_ROOT && join(process.env.ANDROID_SDK_ROOT, 'platform-tools', binary),
+    join(homedir(), 'Library', 'Android', 'sdk', 'platform-tools', binary),
+    join(homedir(), 'Android', 'Sdk', 'platform-tools', binary),
+    process.env.LOCALAPPDATA &&
+      join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', binary),
     'adb',
   ].filter((candidate): candidate is string => !!candidate);
   for (const executable of candidates) {

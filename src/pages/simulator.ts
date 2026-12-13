@@ -21,6 +21,7 @@ import { PhotoGallery } from '../ui/photo-gallery';
 import { readPreference, savePreference } from '../ui/storage';
 import { launchSpot } from '../maps/launch';
 import { TrainingWorld, type ObserverMode } from '../rendering/world';
+import { loadCampusTextures } from '../rendering/campus-textures';
 import { bindFullscreen } from '../ui/fullscreen';
 import {
   flightObstacles,
@@ -395,7 +396,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     try {
       activeMap =
         select.value === 'ateneo'
-          ? await loadCampus()
+          ? (await Promise.all([loadCampus(), loadCampusTextures()]))[0]
           : select.value === 'rally'
             ? RALLY_MAP
             : select.value === 'silverstone'
@@ -623,7 +624,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       world.updateRally(displayDistance);
     }
     const rotorSeconds = activeFlight && state.mode !== 'grounded' ? frameDt : 0;
-    world.update(displayState, rotorSeconds, frameDt);
+    world.update(displayState, rotorSeconds, frameDt, activeFlight ? elapsed / 1000 : 0);
     world.render();
     if (rally && trackingSeconds) recordTracking(rally, trackingSeconds, world.subjectInFrame());
     if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {

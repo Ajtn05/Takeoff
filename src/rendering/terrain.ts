@@ -151,7 +151,7 @@ export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
         (Math.sin(x / 58) * Math.cos(z / 93) * 0.018 +
           Math.sin((x + z) / 23) * Math.cos(z / 19) * 0.014 +
           Math.sin(x * 1.73 + z * 2.47) * 0.012);
-      color.setHSL(0.25 - variation, 0.41, 0.225 + h / 1600 + variation * 1.5);
+      color.setHSL(0.234 - variation * 0.45, 0.46, 0.147 + h / 2850 + variation);
       colors.push(color.r, color.g, color.b);
       if (row < t.rows && col < t.columns) {
         const a = (row + 1) * stride + col + 1;

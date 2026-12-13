@@ -2,6 +2,45 @@ import { networkInterfaces } from 'node:os';
 import type { SessionInfo } from '../shared/protocol.js';
 import type { Session } from './session.js';
 
+const VIRTUAL_INTERFACE =
+  /^(docker|br-|veth|virbr|vboxnet|vmnet|utun|tun|tap|tailscale|wg|zt|wsl|lo)/i;
+
+function isPrivateLanIp(address: string): boolean {
+  if (address.startsWith('192.168.') || address.startsWith('10.')) return true;
+  const parts = address.split('.');
+  const second = Number(parts[1]);
+  return parts[0] === '172' && second >= 16 && second <= 31;
+}
+
+export function rankLanAddresses(
+  interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+): string[] {
+  const candidates: Array<{ address: string; score: number }> = [];
+  const seen = new Set<string>();
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (!entries) continue;
+    const isVirtual = VIRTUAL_INTERFACE.test(name);
+    for (const entry of entries) {
+      if (entry.family !== 'IPv4' || entry.internal) continue;
+      if (entry.address.startsWith('169.254.')) continue;
+      if (seen.has(entry.address)) continue;
+      seen.add(entry.address);
+      const score =
+        (isVirtual ? 0 : 4) +
+        (entry.address.startsWith('192.168.')
+          ? 3
+          : entry.address.startsWith('10.')
+            ? 2
+            : isPrivateLanIp(entry.address)
+              ? 1
+              : 0);
+      candidates.push({ address: entry.address, score });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.map((item) => item.address);
+}
+
 export function createPairingInfo(
   session: Session,
   host: string,
@@ -20,19 +59,9 @@ export function createPairingInfo(
     return info;
   }
   const link = (address: string) => `http://${address}:${port}/controller${fragment}`;
-  const ips = [
-    ...new Set(
-      Object.values(networkInterfaces()).flatMap(
-        (entries) =>
-          entries
-            ?.filter((entry) => entry.family === 'IPv4' && !entry.internal)
-            .map((entry) => entry.address) ?? [],
-      ),
-    ),
-  ];
   const lanUrls =
     host === '0.0.0.0'
-      ? ips.map(link)
+      ? rankLanAddresses().map(link)
       : host !== '127.0.0.1' && host !== 'localhost'
         ? [link(host)]
         : [];

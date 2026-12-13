@@ -238,6 +238,8 @@ export async function mount(app: HTMLElement): Promise<void> {
   void pairing.connect();
   let lastStatus = 0;
   let animationTime = 0;
+  let receiptToFrameMs = 0;
+  let renderedSequence = -1;
   const clock = new FlightClock();
   const frame = (now: number) => {
     const elapsed = now - previous;
@@ -292,6 +294,10 @@ export async function mount(app: HTMLElement): Promise<void> {
     const visualTime = active ? animationTime + alpha * (1000 / 60) : animationTime;
     world.update(displayRun, frameDt, visualTime);
     world.render();
+    if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {
+      receiptToFrameMs = Math.max(0, performance.now() - remote.receivedAt);
+      renderedSequence = remote.sequence;
+    }
     if (now - lastStatus > STATUS_INTERVAL_MS) {
       lastStatus = now;
       updateUI();
@@ -309,7 +315,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         paused,
         reason,
         captures,
-        receiptToFrameMs: remote.fresh(now) ? Math.max(0, now - remote.receivedAt) : 0,
+        receiptToFrameMs,
         lastInputSeq: remote.sequence,
       };
       pairing?.send({ type: 'status', status });

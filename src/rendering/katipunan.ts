@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { facadeFrame, type Vertex } from '../maps/building-geometry';
 import { BLUE_FRONT, type CityBlock, type Design } from '../maps/katipunan';
+import { addFrontages, towerMaterial, WINDOW_GRID, type Frontage } from './avenue-finishes';
 import { lettering } from './campus-facades';
 import type { TrainingEnvironment } from './training-environment';
 
@@ -17,7 +18,7 @@ const elevations: Record<Design, [string, string, string, number]> = {
   oracle: ['#edece3', '#5ba2bb', '#c7dce6', 3.4],
   vista: ['#b3c3d0', '#454f5e', '#e6e7df', 3.2],
   oneBurgundy: ['#ebdace', '#a58d82', '#f8ece2', 3.2],
-  prince: ['#998475', '#35584c', '#d8d6c5', 3.25],
+  prince: ['#d4ac94', '#41665e', '#d78675', 3.25],
   lorenzo: ['#7f8a90', '#383f48', '#edece8', 3.0],
   xavierville: ['#bfd6e1', '#233c54', '#76a8c6', 2.7],
   studio: ['#dbdedf', '#536978', '#e5cfaa', 3.2],
@@ -29,34 +30,6 @@ const elevations: Record<Design, [string, string, string, number]> = {
   arcade: ['#e7dbc6', '#8a5344', '#f7edd7', 3.7],
   mall: ['#eee5d2', '#886b51', '#be9b6d', 4],
 };
-
-function towerMaterial() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#90999a';
-  ctx.fillRect(21, 23, 86, 70);
-  const glass = ctx.createLinearGradient(0, 25, 0, 89);
-  glass.addColorStop(0, '#1d303d');
-  glass.addColorStop(1, '#7595a4');
-  ctx.fillStyle = glass;
-  ctx.fillRect(23, 26, 82, 64);
-  ctx.fillStyle = '#bfd0d2';
-  ctx.fillRect(63, 25, 3, 66);
-  ctx.fillRect(23, 42, 82, 2);
-  ctx.fillStyle = '#a8b0af';
-  ctx.fillRect(17, 93, 94, 4);
-  ctx.fillRect(85, 97, 22, 15);
-  ctx.fillStyle = '#636f73';
-  for (let y = 99; y < 111; y += 3) ctx.fillRect(88, y, 16, 1.5);
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map, vertexColors: true });
-}
 
 interface Sign {
   text: string;
@@ -74,8 +47,9 @@ export function avenueGeometry(blocks: CityBlock[]) {
     uv: number[] = [],
     indices: number[] = [];
   const signs: Sign[] = [];
+  const panels: Frontage[] = [];
   const shade = new THREE.Color();
-  function vertex(p: Vertex, u = 0.065, v = 0.94) {
+  function vertex(p: Vertex, u = -1, v = 0) {
     positions.push(...p);
     colors.push(shade.r, shade.g, shade.b);
     uv.push(u, v);
@@ -85,9 +59,9 @@ export function avenueGeometry(blocks: CityBlock[]) {
     const start = positions.length / 3;
     if (bays) {
       vertex(a, 0, 0);
-      vertex(b, bays, 0);
-      vertex(c, bays, floors);
-      vertex(d, 0, floors);
+      vertex(b, bays/WINDOW_GRID, 0);
+      vertex(c, bays/WINDOW_GRID, floors/WINDOW_GRID);
+      vertex(d, 0, floors/WINDOW_GRID);
     } else {
       vertex(a);
       vertex(b);
@@ -185,6 +159,20 @@ export function avenueGeometry(blocks: CityBlock[]) {
           yaw,
         });
       };
+      const display=(finish: Frontage['finish'],tile:number,x:number,y:number,w:number,h:number,d:number)=>{
+        panels.push({finish,tile,corners:[at(x,y,d),at(x+w,y,d),at(x+w,y+h,d),at(x,y+h,d)]});
+      };
+      const billboard=(tile:number,center:number,y:number,w:number,depth:number)=>{
+        const h=w/1.56;
+        const x=center-w/2;
+        relief(x-0.22,y-0.22,w+0.44,h+0.44,depth,'#313839');
+        display('billboards',tile,x,y,w,h,depth+0.025);
+        for(const offset of [0.13,0.5,0.87]){
+          const u=x+w*offset;
+          relief(u-0.04,y-0.39,0.08,0.17,depth+0.48,'#3e474a');
+          face(u-0.32,y-0.36,0.64,0.22,'#191e22',depth+0.49);
+        }
+      };
       // The blue fins sit between pairs of windows. Fit complete pairs
       // to each wing so the fins never run through a pane at the corners.
       const paired =
@@ -216,6 +204,12 @@ export function avenueGeometry(blocks: CityBlock[]) {
       if (kind === 'shops' || kind === 'podium') {
         const shops = kind === 'shops',
           dark = design === 'lorenzo' || design === 'regis';
+        const facesRoad = Math.sin(yaw) > 0.64 || (design==='blue' && i===7);
+        const shopColor=block.name==='Starbucks'?'#185946':
+          block.name==="Shakey's" || block.name==='BPI'?'#a52725':
+          block.name==='Metrobank'?'#1e5180':accent;
+        const baysPerShop = dark ? 3 : 2;
+        const n = Math.max(1,Math.round(span / (dark ? 2.1 : shops ? 3.8 : 5.1)));
         face(left, base, span, high - base, dark ? accent : wall);
         for (let j = 0; j < floors; j++) {
           const y = base + j * storey;
@@ -223,12 +217,28 @@ export function avenueGeometry(blocks: CityBlock[]) {
           const h = storey * (glass ? 0.76 : 0.43);
           const sill = y + (glass ? 0.12 : storey * 0.32);
           face(left, sill, span, h, glass ? '#375765' : '#333e45', 0.035);
+          if (j===0 && glass && span>4 && (facesRoad || Math.cos(yaw)>0.65)) {
+            for (let k=0;k<n;k+=baysPerShop) {
+              const x=left+(k*span)/n;
+              const w=(Math.min(baysPerShop,n-k)*span)/n;
+              const tile = block.name==='Starbucks'||block.name==='Beanleaf Katipunan'?0:
+                block.name==="Shakey's"?2:!shops||design==='blue'||block.name==='BPI'?3:
+                Math.abs(Math.floor(block.min[2]+k/baysPerShop))%4;
+              display('shops',tile,x+0.11,sill,w-0.14,h,0.063);
+              face(x,sill,w,0.13,'#535456',0.084);
+            }
+          } else if (glass) {
+            const m = Math.ceil(span/1.8);
+            for (let k=0;k<m;k++) face(left+(k+0.5)*span/m,sill,0.078,h,'#b9c0ba',0.082);
+            face(left,sill+0.71*h,span,0.091,'#97a196',0.09);
+            relief(left,sill-0.12,span,0.14,0.31,'#aaa490');
+          }
           if (design === 'blue' && !shops)
             for (const x of [left, right - span * 0.21])
               face(x, sill, span * 0.21, h, accent, 0.08);
           band(y + storey - 0.21, 0.21, glass ? 0.48 : 0.19, dark ? '#78858b' : trim);
         }
-        const n = dark ? Math.ceil(span / 2) : Math.ceil(span / (shops ? 3.8 : 6));
+
         for (let j = 0; j < n; j++) {
           const w = dark ? 0.34 : 0.28;
           relief(
@@ -240,13 +250,35 @@ export function avenueGeometry(blocks: CityBlock[]) {
             dark && j % 3 !== 0 ? '#9fa7aa' : wall,
           );
         }
+        // Road-facing garage screens, projecting canopies and equipment
+        // on the parapets add depth without changing the mapped masses.
+        if (facesRoad && span > 7 && (shops || low<base)) {
+          relief(left,base+storey*0.70,span,0.18,1.65,shopColor);
+          for(let k=0;k<=n;k+=baysPerShop) {
+            const u=left+0.17+k*(span-0.34)/n;
+            const y=base+storey*0.7;
+            quad(at(u-0.044,y,1.56),at(u+0.044,y,1.56),at(u+0.044,y+0.64,0.21),at(u-0.044,y+0.64,0.21),'#525758');
+          }
+        }
+        if (design==='lorenzo' && i===1) {
+          for(let k=0;k<23;k++) {
+            const x=left+span*(k+0.4)/23;
+            relief(x,base+storey,0.35,high-base-storey,0.62,k%4===0?'#e3e0dc':'#757b87');
+          }
+          billboard(0,5.6,high-14.5,19.3,0.96);
+        }
+        if(design==='regis' && i===4)billboard(3,-8,base+7.6,16,0.81);
+        if(design==='xavierville' && i===1)billboard(0,-6,base+9.3,18.5,0.8);
+        if(design==='pointe' && i===4 && low<base)billboard(2,0,base+4.8,12,0.72);
+        if(block.name==='Alcal Building' && i===1)billboard(3,1,base+3.94,12.6,0.8);
         if (design === 'blue' && !shops && i === 1) {
           band(base, 1.28, 0.34, accent);
           sign('Blue Residences', base + 0.64, 16, 1.25, 0.38);
         }
         if (shops && span > 9) {
           const h = Math.min(1.1, storey * 0.29);
-          band(base + storey - h, h, 0.55, accent);
+          band(base + storey - h, h, 0.55,shopColor);
+          band(high-0.25,0.25,0.48,'#c3c0b4');
           if (
             (design === 'blue' && i === 7) ||
             (design === 'regis' && i === 4) ||
@@ -259,6 +291,27 @@ export function avenueGeometry(blocks: CityBlock[]) {
               h,
               0.59,
             );
+        }
+        // A rooftop board on the low shops in front of Prince David.
+        // The two posts and rear bracing are visible from campus flyovers.
+        if ((block.name==='Loyola Heights building' && i===8 && block.max[2]>260 && block.max[2]<270) ||
+            (block.name==='FBR Arcade' && i===4) || (block.name==="Shakey's" && i===1)) {
+          const w=block.name==='FBR Arcade'?10.4:11.8;
+          const h=w/1.56;
+          const x=block.name==="Shakey's"?-2.1:right-8.6;
+          const y=high+1.74;
+          for(const s of [-1,1]) {
+            const u=x+s*w*0.34;
+            face(u-0.15,high,0.3,h+1.63,'#494b48',-0.19);
+            quad(at(u-0.15,high,-0.19),at(u-0.15,high,-0.46),at(u-0.15,y+h,-0.46),at(u-0.15,y+h,-0.19),'#414446');
+            quad(at(u,high,-3.5),at(u,high,-3.22),at(u,y+h*0.53,-0.33),at(u,y+h*0.53,-0.57),'#505658');
+            quad(at(u,high,-3.22),at(u,high,-3.5),at(u,y+h*0.53,-0.57),at(u,y+h*0.53,-0.33),'#505658');
+          }
+          billboard(block.name==="Shakey's"?2:block.name==='FBR Arcade'?3:1,x,y,w,0.22);
+          const l=x-w/2-0.22,r=x+w/2+0.22;
+          quad(at(r,y-0.22),at(l,y-0.22),at(l,y+h+0.22),at(r,y+h+0.22),'#757978');
+          for(let j=0;j<5;j++)
+            quad(at(r,y+h*j/4,-0.11),at(l,y+h*j/4,-0.11),at(l,y+h*j/4+0.11,-0.11),at(r,y+h*j/4+0.11,-0.11),'#343c41');
         }
         continue;
       }
@@ -302,9 +355,16 @@ export function avenueGeometry(blocks: CityBlock[]) {
           if (span < 25) pier(0, span * 0.24, accent, 0.58);
         }
       } else if (design === 'prince' && i === 2) {
-        // Three solid piers frame the two exposed stair stacks on the south.
-        face(left, base, span, high - base, '#4e5251', 0.08);
-        for (const s of [-1, 0, 1]) pier(s * span * 0.39, span * 0.21, '#817365', 0.44);
+        // Sage tiled cores and the coral open galleries on the south return.
+        face(left, base, span, high - base, '#223236', 0.08);
+        for (const s of [-1,0,1]) {
+          const w=span*0.214,x=s*span*0.393-w/2;
+          relief(x,base,w,high-base,0.73,'#90a59b');
+          face(x,base,w,storey*3.5,'#49685f',0.753);
+          for(let j=1;j<6;j++)face(x+j*w/6,base,0.076,high-base,'#687f77',0.769);
+          for(let j=1;j<floors;j++)face(x,base+j*storey,w,0.065,'#71867e',0.765);
+          relief(x,high-0.73,w,0.73,0.86,trim);
+        }
         for (const s of [-1, 1])
           for (let j = 0; j < floors; j++) {
             const x = s * span * 0.195,
@@ -317,12 +377,15 @@ export function avenueGeometry(blocks: CityBlock[]) {
               at(x + w / 2, end, 0.28),
               at(x + w / 2, end + 0.2, 0.28),
               at(x - w / 2, start + 0.2, 0.28),
-              '#c0c2be',
+              '#716e68',
             );
-            relief(x - w / 2, y, w, 0.16, 0.4, '#b6bfba');
-            face(x - w / 2, y + 0.92, w, 0.11, '#abb4b6', 0.36);
-            for (const offset of [-0.44, 0, 0.44])
-              face(x + offset * w - 0.045, y, 0.09, storey, '#858d8d', 0.37);
+            relief(x-w/2,y,w,0.52,1.12,'#b96052');
+            face(x-w/2,y+0.52,w,0.43,'#92554c',1.09);
+            relief(x-w/2,y+0.95,w,0.13,1.18,'#edac96');
+            for (const offset of [-0.47,-0.17,0.17,0.47])
+              relief(x+offset*w-0.097,y+1.08,0.194,storey-1.08,0.74,'#b88f7d');
+            for(let k=0;k<3;k++)
+              face(x-w/2,y+1.16+k*0.17,w,0.052,'#ced3ce',1.08);
           }
       } else if (design === 'oneBurgundy' && span > 35) {
         // The long return has two stacks of narrow windows either side of
@@ -377,6 +440,25 @@ export function avenueGeometry(blocks: CityBlock[]) {
           balcony ? 0.25 : 0.4,
         );
       }
+      // Project full balcony slabs, handrails and end walls on exposed
+      // elevations. Deep mullions break up the long apartment grids.
+      if (span>12 && floors>3 && (Math.sin(yaw)>0.58 || Math.cos(yaw)>0.62) && design!=='blue'
+          && !(design==='prince' && i===2)) {
+        const bay=span/bays;
+        const start=design==='prince'?1:Math.max(1,Math.floor(bays/4));
+        for(let k=start;k<bays-1;k+=5) {
+          const x=left+k*bay+0.13;
+          const w=Math.min(2,bays-k-1)*bay-0.26;
+          if(w<1.65 || design==='vista' && Math.abs(x+w/2)>span*0.24) continue;
+          for (let j=1;j<floors;j++) {
+            const y=base+storey*j;
+            relief(x,y,w,0.22,1.12,trim);
+            face(x,y+0.22,w,0.64,'#47616a',1.09);
+            relief(x,y+0.88,w,0.087,1.15,'#b7bdba');
+            for (const u of [x,x+w/2,x+w-0.086])face(u,y,0.086,0.95,accent,1.14);
+          }
+        }
+      }
       band(high - 0.28, 0.28, 0.16, trim);
     }
   }
@@ -386,7 +468,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  return { geometry, signs };
+  return { geometry, signs, panels };
 }
 
 export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
@@ -399,7 +481,8 @@ export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
     sections.set(key, section);
   }
   for (const section of sections.values()) {
-    const { geometry, signs } = avenueGeometry(section);
+    const { geometry, signs, panels } = avenueGeometry(section);
+    addFrontages(panels, env.group);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.ownedTexture = mesh.userData.ownedMaterial = true;

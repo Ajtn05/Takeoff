@@ -32,6 +32,10 @@ export function strip(
   return [between(l, u, start), between(l, u, end), between(r, v, end), between(r, v, start)];
 }
 
+export function motorWidth(street: Street) {
+  return street.width - (street.cycleLane ? 1.35 : 0);
+}
+
 export function markings(
   span: RoadSpan,
   street: Street,
@@ -49,7 +53,7 @@ export function markings(
         strip(span, (offset - w / 2) / width, (offset + w / 2) / width, from / length, to / length),
       );
   };
-  const motor = width - (cycleLane ? 1.35 : 0);
+  const motor = motorWidth(street);
   const end = length - endGap;
   line(0.26, 0.15, startGap, end);
   line(width - 0.26, 0.15, startGap, end);
@@ -67,11 +71,12 @@ export function streetSpans(streets: Street[]) {
   interface End {
     edge: [MapPoint, MapPoint];
     incoming?: RoadSpan[];
+    bridge?: string;
   }
   const ends = new Map<string, End[]>();
   const paths = streets.map((street) => {
     const spans = roadSpans(street.points, street.width);
-    if (street.avenue && !street.bridge && spans.length) {
+    if (street.avenue && spans.length) {
       // At the seven-lane flare opposite the gym the surveyed centerline
       // is off centre. Keep the inner edge west of the northbound ramp.
       if (street.lanes === 7) {
@@ -81,7 +86,7 @@ export function streetSpans(streets: Street[]) {
       const join = (point: MapPoint, edge: End['edge'], incoming?: RoadSpan[]) => {
         const key = point.join(',');
         const list = ends.get(key) ?? [];
-        list.push({ edge, incoming });
+        list.push({ edge, incoming, bridge: street.bridge });
         ends.set(key, list);
       };
       join(street.points[0], [spans[0][0], spans[0][3]]);
@@ -121,8 +126,11 @@ export function streetSpans(streets: Street[]) {
     for (const i of [0, 1]) {
       const a = list[0].edge[i],
         b = list[1].edge[i];
-      a[0] = b[0] = (a[0] + b[0]) / 2;
-      a[1] = b[1] = (a[1] + b[1]) / 2;
+      // Deck sections are subdivided separately for their elevation curve.
+      // Match the surface road to their unmodified end tangent.
+      const t = list[0].bridge ? 0 : list[1].bridge ? 1 : 0.5;
+      a[0] = b[0] = a[0] + (b[0] - a[0]) * t;
+      a[1] = b[1] = a[1] + (b[1] - a[1]) * t;
     }
   }
   return paths;

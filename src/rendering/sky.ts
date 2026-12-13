@@ -94,3 +94,81 @@ export function createSky(
   material.dispose();
   return target.texture;
 }
+
+// Morning in Loyola Heights. The map's +X axis points east and -Z north.
+// Match the azimuth and altitude of the sun in the upper hemisphere photo.
+export const CAMPUS_SUN = new THREE.Vector3(0.88, 0.94, 0.475).normalize();
+export const CAMPUS_HAZE = '#b8cddd';
+
+export function campusSky(renderer: THREE.WebGLRenderer, clouds: THREE.Texture, ridges: THREE.Texture) {
+  const scene = new THREE.Scene();
+  const geometry = new THREE.BoxGeometry();
+  const material = new THREE.ShaderMaterial({
+    name: 'Loyola Heights morning',
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      sky: { value: clouds },
+      ridges: { value: ridges },
+      horizon: { value: new THREE.Color(CAMPUS_HAZE) },
+      sun: { value: CAMPUS_SUN },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 direction;
+      void main() {
+        direction = position;
+        gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 direction;
+      uniform sampler2D sky;
+      uniform sampler2D ridges;
+      uniform vec3 horizon;
+      uniform vec3 sun;
+      void main() {
+        vec3 ray = normalize(direction);
+        float azimuth = atan(ray.z, ray.x);
+        float h = max(0.0, ray.y);
+        float u = (azimuth - atan(sun.z, sun.x)) / 6.2831853 + 0.60034;
+        vec3 color = texture2D(sky, vec2(u, asin(h) / 1.5707963)).rgb;
+        color = mix(vec3(dot(color,vec3(.24,.67,.09))),color,1.38);
+        // Retain white highlights while deepening the blue gaps between clouds.
+        color = color * vec3(.98,1.,1.07) - vec3(.067,.028,.01)*smoothstep(.015,.21,color.b-color.r);
+        color = mix(horizon, color, smoothstep(0.0, 0.113, h));
+        // RGB stores the elevation angles of successive ridgelines from
+        // the radar survey. Haze hides the bases and separates the peaks.
+        float bearing = azimuth / 3.14159265 + 0.5;
+        vec3 slopes = texture2D(ridges, vec2(clamp(bearing, 0.0, 1.0), 0.5)).rgb;
+        slopes *= (255.0 / 4000.0) * smoothstep(0.0, 0.18, ray.x);
+        vec3 mask = smoothstep(vec3(ray.y - 0.001), vec3(ray.y + 0.001), slopes);
+        mask *= smoothstep(vec3(0.),vec3(.0035),slopes);
+        float clarity = smoothstep(-0.049, 0.035, ray.y) * smoothstep(0.,.18,ray.x);
+        color = mix(color, vec3(.355,.488,.627), mask.b * clarity);
+        color = mix(color, vec3(.278,.411,.533), mask.g * clarity);
+        color = mix(color, vec3(.195,.316,.405), mask.r * clarity);
+        // A darker, green-grey lower hemisphere for glazing and metal.
+        color = mix(color, vec3(.083,.108,.096), smoothstep(.002,.24,-ray.y));
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const dome = new THREE.Mesh(geometry, material);
+  dome.frustumCulled = false;
+  scene.add(dome);
+  const background = new THREE.WebGLCubeRenderTarget(896, {
+    minFilter: THREE.LinearFilter,
+    colorSpace: THREE.SRGBColorSpace,
+  });
+  new THREE.CubeCamera(0.1, 10, background).update(renderer, scene);
+  // Convolve a smaller copy for specular highlights. Do this once per
+  // renderer, independently of camera movement and the two viewports.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const reflection = pmrem.fromScene(scene, 0, 0.1, 10, { size: 128 });
+  pmrem.dispose();
+  geometry.dispose();
+  material.dispose();
+  return { background, reflection };
+}

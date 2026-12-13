@@ -7,7 +7,9 @@ import { poseAircraft, type Aircraft } from './airframe';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
 import { createDrone } from './drone';
 import { createHelicopter } from './helicopter';
-import { createSky, HORIZON } from './sky';
+import { campusSky, CAMPUS_HAZE, CAMPUS_SUN, createSky, HORIZON } from './sky';
+import { campusTextures } from './campus-textures';
+import { CampusShadows } from './campus-shadows';
 import { TrainingEnvironment } from './training-environment';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
@@ -97,6 +99,9 @@ export class TrainingWorld {
   private spot = PRACTICE_MAP.spots[0];
   private sun = new THREE.DirectionalLight('#fff1d1', 3.2);
   private hemisphere = new THREE.HemisphereLight('#dceaff', '#647147', 1.4);
+  private readonly trainingSky: THREE.CubeTexture;
+  private daylight?: ReturnType<typeof campusSky>;
+  private districtShadows = new CampusShadows();
   private droneMarker = new THREE.Sprite(
     new THREE.SpriteMaterial({ color: '#b7f7d4', depthTest: false }),
   );
@@ -231,7 +236,7 @@ export class TrainingWorld {
     observerView.addEventListener('contextmenu', (event) => {
       if (this.observerMode === 'fixed') event.preventDefault();
     });
-    this.scene.background = createSky(
+    this.trainingSky = createSky(
       this.renderer,
       new THREE.Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z),
     );
@@ -286,10 +291,13 @@ export class TrainingWorld {
       window.dispatchEvent(new CustomEvent('trainer-context-lost'));
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.districtShadows.dirty = true;
+      this.renderer.shadowMap.needsUpdate = true;
       this.dirty = true;
     });
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
+    const changed = this.map !== map;
     this.map = map;
     this.spot = spot;
     this.environment.setMap(map, spot);
@@ -300,40 +308,67 @@ export class TrainingWorld {
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.resetTrail();
     const campus = map.id === 'ateneo';
+    if (changed) {
+      if (campus) {
+        this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
+        this.districtShadows.dirty = true;
+      } else this.districtShadows.dispose();
+    }
+    this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
+    this.scene.environment = campus ? this.daylight!.reflection.texture : null;
+    this.scene.environmentIntensity = campus ? 0.54 : 1;
+    this.sun.color.set(campus ? '#fff0d7' : '#fff1d1');
+    this.sun.intensity = campus ? 3.15 : 2.2;
+    this.hemisphere.color.set(campus ? '#c6defc' : '#dceaff');
+    this.hemisphere.groundColor.set(campus ? '#b4ab94' : '#647147');
+    this.hemisphere.intensity = campus ? 1.45 : 1.4;
+    this.sun.shadow.bias = campus ? -0.00012 : -0.001;
+    this.sun.shadow.normalBias = campus ? 0.075 : 0;
+    this.sun.shadow.radius = campus ? 1.45 : 1;
     this.renderer.domElement.setAttribute(
       'aria-label',
       `${map.name} rendered from the observer and drone cameras`,
     );
     const silverstone = map.id === 'silverstone';
     this.observerControls.maxDistance = silverstone ? 10000 : 2500;
-    this.scene.fog = new THREE.Fog(
-      HORIZON,
-      silverstone ? 2400 : campus ? 420 : 400,
-      silverstone ? 6500 : campus ? 2250 : 1500,
-    );
+    this.scene.fog = campus
+      ? new THREE.FogExp2(CAMPUS_HAZE, 0.00092)
+      : new THREE.Fog(HORIZON, silverstone ? 2400 : 400, silverstone ? 6500 : 1500);
     this.camera.far = silverstone ? 8000 : campus ? 3800 : 2500;
     this.camera.updateProjectionMatrix();
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
-    const shadowFrame = sunShadowFrame(
-      spot.pad.x,
-      map.ground(spot.pad.x, spot.pad.z),
-      spot.pad.z,
-      map.ground,
-    );
-    this.sun.position.set(...shadowFrame.position);
-    this.sun.target.position.set(...shadowFrame.target);
+    this.positionSun(spot.pad.x, map.ground(spot.pad.x, spot.pad.z), spot.pad.z);
     Object.assign(this.sun.shadow.camera, {
       left: -100,
       right: 100,
       top: 100,
       bottom: -100,
       near: 1,
-      far: shadowFrame.far,
     });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.resetFixedView();
     this.clearFollowCustom(true);
+  }
+  private positionSun(x: number, y: number, z: number): void {
+    const camera = this.sun.shadow.camera;
+    let far: number;
+    if (this.map.id === 'ateneo') {
+      // Keep the near map centred on the ray through the drone. Leave
+      // enough room above it for the towers even at a ground launch.
+      this.sun.target.position.set(x, y, z);
+      this.sun.position.copy(this.sun.target.position).addScaledVector(CAMPUS_SUN, 400);
+      far = 1100;
+    } else {
+      const frame = sunShadowFrame(x, y, z, this.map.ground);
+      this.sun.position.set(...frame.position);
+      this.sun.target.position.set(...frame.target);
+      far = frame.far;
+    }
+    if (camera.far !== far) {
+      camera.far = far;
+      camera.updateProjectionMatrix();
+    }
   }
   private updateObserverControls(): void {
     this.updatingControls = true;
@@ -521,6 +556,7 @@ export class TrainingWorld {
   }
   setTreesVisible(visible: boolean): void {
     this.environment.setTreesVisible(visible);
+    this.districtShadows.dirty = true;
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.hasFramingPose = false;
     this.aidPosition.set(NaN, NaN, NaN);
@@ -578,7 +614,7 @@ export class TrainingWorld {
     }
     return false;
   }
-  update(s: DroneState, flightSeconds: number, frameDt = 1 / 60): void {
+  update(s: DroneState, flightSeconds: number, frameDt = 1 / 60, trafficDt = flightSeconds): void {
     this.lastState = s;
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
@@ -592,13 +628,7 @@ export class TrainingWorld {
       s.y + (isHelicopter(this.model) ? envelope.halfHeight + 0.4 : 0.8),
       s.z,
     );
-    const shadowFrame = sunShadowFrame(s.x, s.y, s.z, this.map.ground);
-    this.sun.position.set(...shadowFrame.position);
-    this.sun.target.position.set(...shadowFrame.target);
-    if (this.sun.shadow.camera.far !== shadowFrame.far) {
-      this.sun.shadow.camera.far = shadowFrame.far;
-      this.sun.shadow.camera.updateProjectionMatrix();
-    }
+    this.positionSun(s.x, s.y, s.z);
     if (this.renderer.shadowMap.enabled) {
       const rallyDistance = this.environment.rallyDistance;
       const rotorsSpinning = flightSeconds > 0 && isHelicopter(this.model);
@@ -743,6 +773,13 @@ export class TrainingWorld {
     this.droneMarker.visible = showAids && s.mode !== 'grounded';
     if (showAids) this.observer.layers.enable(2);
     else this.observer.layers.disable(2);
+    const traffic = this.environment.traffic;
+    if (traffic && (trafficDt || this.dirty || !this.lastObserverPos.equals(this.observer.position) ||
+      s.x !== this.lastRenderX || s.y !== this.lastRenderY || s.z !== this.lastRenderZ)) {
+      traffic.update(trafficDt, this.camera.position, this.observer.position);
+      this.dirty = true;
+      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    }
     if (
       flightSeconds > 0 ||
       showAids !== this.lastShowAids ||
@@ -804,6 +841,7 @@ export class TrainingWorld {
     this.dirty = false;
     resizeRenderer(this.renderer, this.stage);
     this.renderer.setScissorTest(false);
+    if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();
     this.renderer.setScissorTest(true);
@@ -879,6 +917,7 @@ export class TrainingWorld {
     camera.updateProjectionMatrix();
     camera.layers.set(0);
     this.renderer.setScissorTest(false);
+    if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
     this.renderer.setRenderTarget(this.photoTarget);
     if (this.renderer.shadowMap.enabled && !this.hasShadowPose)
       this.renderer.shadowMap.needsUpdate = true;

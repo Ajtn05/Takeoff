@@ -18,6 +18,8 @@ const matches = (a: string, b: string) => {
 type Ack = Extract<ServerMessage, { type: 'ack' }>;
 // Allow brief network interruptions, then free stations abandoned by closed tabs.
 export const ABANDONED_SESSION_TTL_MS = 60_000;
+export const SOCKET_PING_INTERVAL_MS = 5_000;
+export const SOCKET_TIMEOUT_MS = 15_000;
 export interface Session {
   id: string;
   hostToken: string;
@@ -29,32 +31,50 @@ export interface Session {
   ready: boolean;
   lastInputAt: number;
   lastHostAt: number;
+  hostSeenAt: number;
+  hostPingAt: number;
+  controllerSeenAt: number;
+  controllerPingAt: number;
   lastSeq: number;
   hostDisconnectedAt?: number;
   actions: Map<string, Ack | null>;
 }
 export class SessionRelay {
   sessions = new Map<string, Session>();
-  private timer: ReturnType<typeof setInterval>;
-  constructor(private now = Date.now) {
-    this.timer = setInterval(() => this.checkTimeouts(), 40);
+  private timer?: ReturnType<typeof setInterval>;
+  constructor(private now = Date.now) {}
+  private ensureTimer(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.checkTimeouts(), 100);
     this.timer.unref();
   }
+  private stopTimerIfIdle(): void {
+    if (this.sessions.size === 0 && this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+  }
   create(): Session {
+    const now = this.now();
     const session: Session = {
       id: randomBytes(12).toString('base64url'),
       hostToken: secret(),
       joinToken: secret(),
-      expiresAt: this.now() + 12 * 60 * 60 * 1000,
+      expiresAt: now + 12 * 60 * 60 * 1000,
       generation: 0,
       ready: false,
       lastInputAt: 0,
       lastHostAt: 0,
+      hostSeenAt: 0,
+      hostPingAt: 0,
+      controllerSeenAt: 0,
+      controllerPingAt: 0,
       lastSeq: -1,
-      hostDisconnectedAt: this.now(),
+      hostDisconnectedAt: now,
       actions: new Map(),
     };
     this.sessions.set(session.id, session);
+    this.ensureTimer();
     return session;
   }
   authenticatedHost(id: string, token: string): boolean {
@@ -98,6 +118,25 @@ export class SessionRelay {
     session.actions.clear();
     this.notify(session, reason, recoverable);
   }
+  private checkPeerLiveness(session: Session, role: 'host' | 'controller', now: number): void {
+    const socket = session[role];
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    const seenAt = role === 'host' ? session.hostSeenAt : session.controllerSeenAt;
+    const pingAt = role === 'host' ? session.hostPingAt : session.controllerPingAt;
+    if (now - seenAt > SOCKET_TIMEOUT_MS) {
+      socket.terminate();
+      return;
+    }
+    if (now - seenAt >= SOCKET_PING_INTERVAL_MS && now - pingAt >= SOCKET_PING_INTERVAL_MS) {
+      if (role === 'host') session.hostPingAt = now;
+      else session.controllerPingAt = now;
+      try {
+        socket.ping();
+      } catch {
+        socket.terminate();
+      }
+    }
+  }
   checkTimeouts(): void {
     const now = this.now();
     for (const session of this.sessions.values()) {
@@ -112,6 +151,8 @@ export class SessionRelay {
         this.sessions.delete(session.id);
         continue;
       }
+      this.checkPeerLiveness(session, 'host', now);
+      this.checkPeerLiveness(session, 'controller', now);
       if (session.ready && now - session.lastHostAt > HOST_TIMEOUT_MS)
         this.suspend(
           session,
@@ -121,12 +162,19 @@ export class SessionRelay {
       else if (session.ready && now - session.lastInputAt > CONTROLLER_TIMEOUT_MS)
         this.suspend(session, 'Controller input delayed. Reconnecting controls…', true);
     }
+    this.stopTimerIfIdle();
   }
   attach(socket: WebSocket): void {
     let session: Session | undefined;
     let role: 'host' | 'controller' | undefined;
     const helloTimer = setTimeout(() => socket.close(4001, 'Handshake required'), 3000);
     socket.on('error', () => socket.close());
+    socket.on('pong', () => {
+      if (!session || !role) return;
+      const now = this.now();
+      if (role === 'host') session.hostSeenAt = now;
+      else session.controllerSeenAt = now;
+    });
     socket.on('message', (data, binary) => {
       const message = binary ? null : parseClientMessage(data.toString());
       if (!message) {
@@ -150,24 +198,38 @@ export class SessionRelay {
           socket.close(4001, 'Pairing link expired or invalid');
           return;
         }
-        if (message.role === 'controller' && !candidate.host) {
-          socket.close(4003, 'Open the simulator first');
+        if (
+          message.role === 'controller' &&
+          (!candidate.host || candidate.host.readyState !== WebSocket.OPEN)
+        ) {
+          socket.close(4004, 'Waiting for the simulator…');
           return;
         }
-        if (candidate[message.role]) {
-          socket.close(
-            4003,
-            `${message.role === 'host' ? 'Simulator' : 'Controller'} already connected`,
-          );
-          return;
+        const existing = candidate[message.role];
+        if (existing) {
+          if (existing.readyState === WebSocket.OPEN) {
+            socket.close(
+              4003,
+              `${message.role === 'host' ? 'Simulator' : 'Controller'} already connected`,
+            );
+            return;
+          }
+          candidate[message.role] = undefined;
+          existing.terminate();
         }
         clearTimeout(helloTimer);
+        const now = this.now();
         session = candidate;
         role = message.role;
         candidate[role] = socket;
         if (role === 'host') {
-          candidate.lastHostAt = this.now();
+          candidate.lastHostAt = now;
+          candidate.hostSeenAt = now;
+          candidate.hostPingAt = now;
           candidate.hostDisconnectedAt = undefined;
+        } else {
+          candidate.controllerSeenAt = now;
+          candidate.controllerPingAt = now;
         }
         candidate.generation++;
         candidate.ready = false;
@@ -183,6 +245,9 @@ export class SessionRelay {
         return;
       }
       const activeSession = session;
+      const now = this.now();
+      if (role === 'host') activeSession.hostSeenAt = now;
+      else activeSession.controllerSeenAt = now;
       if (message.type === 'ping') {
         this.send(socket, { type: 'pong', id: message.id });
         return;
@@ -225,18 +290,24 @@ export class SessionRelay {
     }
   }
   private fromController(session: Session, message: ClientMessage): void {
-    if (
-      message.type === 'resume' &&
-      message.generation === session.generation &&
-      session.host &&
-      this.now() - session.lastHostAt <= HOST_TIMEOUT_MS
-    ) {
-      session.generation++;
-      session.ready = true;
-      session.lastSeq = -1;
-      session.lastInputAt = this.now();
-      session.actions.clear();
-      this.notify(session, 'Controls ready. Take off, or tap Resume game on the phone.');
+    if (message.type === 'resume' && message.generation === session.generation) {
+      if (session.host && this.now() - session.lastHostAt <= HOST_TIMEOUT_MS) {
+        session.generation++;
+        session.ready = true;
+        session.lastSeq = -1;
+        session.lastInputAt = this.now();
+        session.actions.clear();
+        this.notify(session, 'Controls ready. Take off, or tap Resume game on the phone.');
+      } else {
+        this.send(session.controller, {
+          type: 'connection',
+          generation: session.generation,
+          connected: true,
+          ready: false,
+          reason: 'Waiting for the laptop. Controls will reconnect automatically.',
+          recoverable: true,
+        });
+      }
       return;
     }
     if (!session.ready || !('generation' in message) || message.generation !== session.generation)
@@ -269,7 +340,10 @@ export class SessionRelay {
     }
   }
   close(): void {
-    clearInterval(this.timer);
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
     for (const session of this.sessions.values()) {
       session.host?.terminate();
       session.controller?.terminate();

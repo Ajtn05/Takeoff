@@ -9,11 +9,18 @@ const pages: Record<string, () => Promise<PageModule>> = {
 };
 
 const app = requiredElement(document, '#app');
-const loadPage = pages[location.pathname] ?? (() => import('./pages/menu'));
+const pathname =
+  location.pathname.length > 1 && location.pathname.endsWith('/')
+    ? location.pathname.slice(0, -1)
+    : location.pathname;
+const loadPage = pages[pathname] ?? (() => import('./pages/menu'));
 loadPage()
   .then((page) => page.mount(app))
   .catch((error: unknown) => {
     console.error(error);
-    app.innerHTML =
-      '<main class="fatal"><h1>Takeoff could not start</h1><p>This browser needs WebGL 2. Try a current Chrome or Safari browser, then reload.</p><a href="/">Back to menu</a></main>';
+    const detail =
+      pathname === '/controller'
+        ? 'Could not load the phone controller. Check your connection and reload.'
+        : 'This browser needs WebGL 2. Try a current Chrome or Safari browser, then reload.';
+    app.innerHTML = `<main class="fatal"><h1>Takeoff could not start</h1><p>${detail}</p><a href="/">Back to menu</a></main>`;
   });

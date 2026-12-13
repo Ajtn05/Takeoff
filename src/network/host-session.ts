@@ -47,7 +47,10 @@ export class HostSession {
 
   connect(renew = false): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    this.connecting ??= this.open(renew)
+    if (this.connecting) {
+      return renew ? this.connecting.then(() => this.connect(true)) : this.connecting;
+    }
+    this.connecting = this.open(renew)
       .catch((error: unknown) => {
         if (!this.stopped) this.options.unavailable(error);
       })

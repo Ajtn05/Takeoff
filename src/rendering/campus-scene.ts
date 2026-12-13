@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
 import { buildingBase, NORTH, SOUTH } from '../maps/residences';
 import { buildSurroundings } from './surroundings';
+import { groundShade } from './campus-shade';
+import { CampusTraffic } from './traffic';
+import { buildCampusFixtures } from './campus-fixtures';
+import { buildWaitingShed } from './waiting-sheds';
 import { buildPaving } from './campus-paving';
-import { campusSurface, LAWN, PITCH } from './campus-surfaces';
+import { lawnMaterial, LAWN, PITCH } from './campus-surfaces';
 import { buildCampusBuilding } from './campus-buildings';
 import { buildCampusTrees } from './trees';
 import { createTerrainRaycaster, terrainTiles, terrainSurface } from './terrain';
@@ -13,17 +17,21 @@ export function buildCampus(environment: TrainingEnvironment): void {
   const data = environment.map.data!;
   const ground = new THREE.Group();
   ground.raycast = createTerrainRaycaster(environment.map.terrain!);
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: campusSurface(LAWN) });
+  const material = lawnMaterial(true);
   for (const surface of terrainTiles(environment.map)) {
     const tile = new THREE.Mesh(surface, material);
     tile.receiveShadow = true;
-    tile.userData.ownedMaterial = tile.userData.noBatch = true;
+    tile.renderOrder = -1;
+    tile.userData.ground = tile.userData.ownedMaterial = tile.userData.noBatch = true;
     tile.raycast = () => {};
     ground.add(tile);
   }
   environment.group.add(ground);
-  buildPaving(environment);
+  const parking = buildPaving(environment);
+  environment.traffic = new CampusTraffic(environment.map, parking, environment.group);
   buildSurroundings(environment);
+  buildCampusFixtures(environment);
+  for(const shelter of environment.map.fixtures!.shelters)buildWaitingShed(environment,shelter);
   // Keep the full skyline. Cull small window, mullion and pier geometry by
   // neighborhood, independently for the aerial observer and aircraft camera.
   const details = new Map<string, THREE.Group>();
@@ -40,7 +48,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
       lod.position.set(x, environment.map.ground(x, z), z);
       group.position.copy(lod.position).negate();
       lod.addLevel(group, 0);
-      lod.addLevel(new THREE.Group(), Math.abs(z) < 360 ? 395 : 290);
+      lod.addLevel(new THREE.Group(), Math.abs(z) < 360 ? 610 : 418);
       // Solid building shells handle raycasting; skip dense window/mullion trims.
       lod.raycast = skipRaycast;
       environment.group.add(lod);
@@ -61,6 +69,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
         [0, 0.01, 0],
       );
       mesh.castShadow = false;
+      mesh.userData.ground = true;
       continue;
     }
     if (landmarkIds.has(feature.id)) {
@@ -71,7 +80,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
       lod.position.set(cx, environment.map.ground(cx, cz), cz);
       detailGroup.position.copy(lod.position).negate();
       lod.addLevel(detailGroup, 0);
-      lod.addLevel(new THREE.Group(), Math.abs(cz) < 360 ? 395 : 290);
+      lod.addLevel(new THREE.Group(), Math.abs(cz) < 360 ? 610 : 418);
       lod.raycast = skipRaycast;
       buildCampusBuilding(
         feature,
@@ -108,6 +117,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
     environment.material(color),
   );
   environment.forest.visible = environment.treesVisible;
+  environment.shade = groundShade(environment.map,environment.group,environment.treesVisible);
   for (const spot of environment.map.spots) {
     const feature = data.features.find((f) => f.id === spot.featureId)!;
     const [x, z] =

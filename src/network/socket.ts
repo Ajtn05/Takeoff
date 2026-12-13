@@ -5,31 +5,57 @@ import {
   type ServerMessage,
 } from '../../shared/protocol';
 
+const RETRY_DELAYS_MS = [1000, 1500, 2500, 4000, 5000] as const;
+const CONNECT_TIMEOUT_MS = 10_000;
+
 export class TrainerSocket {
   private socket?: WebSocket;
   private retry?: ReturnType<typeof setTimeout>;
+  private connectTimer?: ReturnType<typeof setTimeout>;
+  private retries = 0;
   private stopped = false;
+  private onOnline?: () => void;
   connected = false;
   constructor(
     private hello: { role: 'host' | 'controller'; sessionId: string; token: string },
     private onMessage: (message: ServerMessage) => void,
     private onDisconnect: (reason: string, code: number) => void,
   ) {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this.onOnline = () => {
+        if (this.stopped || !this.retry) return;
+        clearTimeout(this.retry);
+        this.retry = undefined;
+        this.retries = 0;
+        this.connect();
+      };
+      window.addEventListener('online', this.onOnline);
+    }
     this.connect();
   }
   private connect(): void {
     if (this.stopped) return;
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    clearTimeout(this.connectTimer);
     const ws = new WebSocket(
       `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`,
     );
     this.socket = ws;
+    this.connectTimer = setTimeout(() => {
+      if (this.stopped || this.socket !== ws || ws.readyState === WebSocket.OPEN) return;
+      ws.close();
+    }, CONNECT_TIMEOUT_MS);
     ws.addEventListener('open', () => {
-      if (this.stopped) return;
+      if (this.stopped || this.socket !== ws) return;
+      clearTimeout(this.connectTimer);
+      this.connectTimer = undefined;
+      this.retries = 0;
       this.connected = true;
       this.send({ type: 'hello', ...this.hello, version: PROTOCOL_VERSION });
     });
     ws.addEventListener('message', (event) => {
-      if (this.stopped) return;
+      if (this.stopped || this.socket !== ws) return;
       try {
         this.onMessage(JSON.parse(event.data) as ServerMessage);
       } catch {
@@ -37,11 +63,23 @@ export class TrainerSocket {
       }
     });
     ws.addEventListener('close', (event) => {
-      if (this.stopped) return;
+      if (this.stopped || this.socket !== ws) return;
+      clearTimeout(this.connectTimer);
+      this.connectTimer = undefined;
       this.connected = false;
-      this.onDisconnect(event.reason || 'Connection lost. Reconnecting…', event.code);
-      if (!this.stopped && event.code !== 4001 && event.code !== 4003)
-        this.retry = setTimeout(() => this.connect(), 1000);
+      const willRetry = event.code !== 4001 && event.code !== 4003;
+      this.onDisconnect(
+        event.reason || (willRetry ? 'Connection lost. Reconnecting…' : 'Connection closed.'),
+        event.code,
+      );
+      if (!this.stopped && willRetry) {
+        const delay = RETRY_DELAYS_MS[Math.min(this.retries, RETRY_DELAYS_MS.length - 1)];
+        this.retries++;
+        this.retry = setTimeout(() => {
+          this.retry = undefined;
+          this.connect();
+        }, delay);
+      }
     });
   }
   send(message: ClientMessage): boolean {
@@ -52,13 +90,29 @@ export class TrainerSocket {
       ws.close(4008, 'Connection stalled');
       return false;
     }
-    ws.send(JSON.stringify(message));
-    return true;
+    try {
+      ws.send(JSON.stringify(message));
+      return true;
+    } catch {
+      ws.close();
+      return false;
+    }
   }
   close(): void {
     this.stopped = true;
     this.connected = false;
     clearTimeout(this.retry);
+    this.retry = undefined;
+    clearTimeout(this.connectTimer);
+    this.connectTimer = undefined;
+    if (
+      this.onOnline &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('online', this.onOnline);
+      this.onOnline = undefined;
+    }
     this.socket?.close();
   }
 }

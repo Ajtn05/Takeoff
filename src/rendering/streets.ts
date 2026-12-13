@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { MapPoint } from '../flight/simulation';
 import { roadSpans, type RoadSpan } from '../maps/campus-roads';
-import { avenueMedian, between, markings, strip } from '../maps/streets';
+import { avenueMedian, between, markings, motorWidth, strip } from '../maps/streets';
+import type { Street } from '../maps/surroundings';
+import { campusTextures } from './campus-textures';
 import type { Vertex } from '../maps/building-geometry';
 import { triangleMesh } from './architectural-detail';
 import { RIVER } from './campus-surfaces';
@@ -14,15 +16,52 @@ const asphalt = '#656966',
   concrete = '#979991',
   curb = '#c4c2ae';
 
+// Resolve tyre wear in lane coordinates on the same clipped triangles as
+// the pavement. Changes in lane count taper with the mitered road edges.
+function roadCoordinates(geometry: THREE.BufferGeometry, span: RoadSpan, street: Street) {
+  const [a,b,c,d]=span;
+  const pos=geometry.getAttribute('position');
+  const coords:number[]=[];
+  for(let i=0;i<pos.count;i++) {
+    const x=pos.getX(i),z=pos.getZ(i);
+    const t=(2*z-a[1]-d[1])/(b[1]+c[1]-a[1]-d[1]);
+    const left=a[0]+t*(b[0]-a[0]), right=d[0]+t*(c[0]-d[0]);
+    const ratio=(x-left)/(right-left);
+    coords.push(ratio * street.width * street.lanes! / motorWidth(street),ratio);
+  }
+  geometry.setAttribute('lane',new THREE.Float32BufferAttribute(coords,2));
+}
+
+function avenueMaterial(south:boolean) {
+  const color=new THREE.Color(south?'#858682':'#72767a').multiply(new THREE.Color(5.1,5.6,5.7));
+  const material=new THREE.MeshLambertMaterial({map:campusTextures.asphalt,color});
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec2 lane; varying vec2 laneUv;\n'+shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\n laneUv=lane;');
+    shader.fragmentShader='varying vec2 laneUv;\n'+shader.fragmentShader.replace('#include <map_fragment>',/* glsl */`
+      #include <map_fragment>
+      float path = abs(abs(fract(laneUv.x)-0.5)-0.245);
+      float tread = 1. - smoothstep(.015,.178,path);
+      float edge = smoothstep(.421,.5,abs(laneUv.y-.5));
+      float repair = texture2D(map, vMapUv * vec2(1.79,.39)).g;
+      float wear = (0.5 - smoothstep(.07,.17,repair)) * 0.22;
+      diffuseColor.rgb *= 1. + wear - (.17 + wear*.6)*tread - .24*edge;
+    `);
+  };
+  return material;
+}
+
 export function buildStreets(env: TrainingEnvironment) {
   const { data, paths } = env.map.surroundings!;
   const batches = new Map<string, { color: string; geometries: THREE.BufferGeometry[] }>();
-  function pave(points: MapPoint[], color: string, height: number) {
+  function pave(points: MapPoint[], color: string, height: number, thickness=0) {
     const [x, z] = points[0];
     const key = color + Math.floor(x / 480) + ',' + Math.floor(z / 480);
     const cell = batches.get(key) ?? { color, geometries: [] };
-    cell.geometries.push(terrainSurface(points, env.map, height));
+    const geometry=terrainSurface(points, env.map, height,thickness);
+    cell.geometries.push(geometry);
     batches.set(key, cell);
+    return geometry;
   }
   for (const lot of data.buildings) {
     if (lot.forecourt) pave(lot.forecourt, '#b6b1a2', 0.042);
@@ -48,16 +87,18 @@ export function buildStreets(env: TrainingEnvironment) {
     const { points, width, avenue, arterial, bridge, cycleLane } = street;
     if (bridge) continue;
     const south = points[0][1] < points.at(-1)![1];
-    const color = avenue && south && width > 10 ? concrete : asphalt;
+    const color = avenue ? south ? 'southbound' : 'northbound' : asphalt;
     let distance = 0;
     for (const [i, span] of spans.entries()) {
-      pave(span, color, arterial ? 0.088 : 0.068);
+      const surface=pave(span, color, arterial ? 0.088 : 0.068);
+      if(avenue)roadCoordinates(surface,span,street);
       if (!arterial) continue;
       if (avenue && cycleLane) {
         // Concrete forecourt between the southbound curb and the shopfronts.
-        if (south && span[0][1] > -570 && span[0][1] < 535)
-          pave(strip(span, 1, 1 + 11 / width), '#a49f93', 0.036);
-        pave(strip(span, 1, 1 + 2.4 / width), curb, 0.048);
+        if (south && span[0][1] > -595 && span[0][1] < 535)
+          pave(strip(span, 1, 1 + 22 / width), '#938e85', 0.036);
+        pave(strip(span, 1, 1 + 2.4 / width), '#c9c2b1', 0.048);
+        pave(strip(span, 1, 1 + 0.23 / width),curb,0.052,0.13);
         pave(strip(span, 1 - 1.35 / width, 1), '#697e73', 0.095);
       }
       const gap = (p: MapPoint) => {
@@ -76,6 +117,16 @@ export function buildStreets(env: TrainingEnvironment) {
       if (!length) continue;
       const u = (b[0] - a[0]) / length,
         v = (b[1] - a[1]) / length;
+      if (avenue) {
+        const at=(forward:number,side:number):MapPoint=>[x+u*forward-v*side,z+v*forward+u*side];
+        const motor=motorWidth(street);
+        pave(roadSpans([at(-2.8,-width/2+0.35),at(-2.8,motor-width/2-0.25)],0.36)[0],paint,0.125);
+        for (let k=0;k<street.lanes!;k++) {
+          const lane=(k+0.5)*motor/street.lanes!-width/2;
+          pave(roadSpans([at(-12.5,lane),at(-8.9,lane)],0.26)[0],paint,0.123);
+          pave([at(-7.5,lane),at(-9.45,lane-0.75),at(-9.15,lane),at(-9.45,lane+0.75)],paint,0.124);
+        }
+      }
       for (let d = -width / 2 + 0.52; d < width / 2 - 0.25; d += 0.85) {
         const at = (s: number): MapPoint => [x + u * s - v * d, z + v * s + u * d];
         pave(roadSpans([at(-1.6), at(1.6)], 0.43)[0], paint, 0.124);
@@ -105,14 +156,20 @@ export function buildStreets(env: TrainingEnvironment) {
     if (b.left[1] - a.left[1] > 6) continue;
     const span: RoadSpan = [a.left, b.left, b.right, a.right];
     const width = a.right[0] - a.left[0];
-    pave(span, curb, 0.046);
-    if (width > 0.8) pave(strip(span, 0.23 / width, 1 - 0.23 / width), '#69834c', 0.053);
+    pave(span, curb, 0.035,0.16);
+    if (width > 0.8) pave(strip(span, 0.23 / width, 1 - 0.23 / width), '#50633f', 0.20);
   }
   for (const span of roadSpans([...data.river, data.river[0]], 2.6)) pave(span, '#9a9873', 0.05);
   pave(data.river, RIVER, 0.035);
+  const northbound=avenueMaterial(false),southbound=avenueMaterial(true);
   for (const { color, geometries } of batches.values()) {
-    const mesh = env.mesh(mergeGeometries(geometries), color, [0, 0, 0]);
-    mesh.userData.noBatch = true;
+    const avenue = color==='southbound'||color==='northbound';
+    const mesh = env.mesh(mergeGeometries(geometries), avenue?asphalt:color, [0, 0, 0]);
+    if (avenue) {
+      mesh.material=color==='southbound'?southbound:northbound;
+      mesh.userData.ownedMaterial=true;
+    }
+    mesh.userData.ground = mesh.userData.noBatch = true;
     mesh.castShadow = false;
     mesh.raycast = () => {};
     for (const g of geometries) g.dispose();

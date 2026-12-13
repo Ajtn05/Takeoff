@@ -91,12 +91,24 @@ test('relay admits one controller and rejects foreign tokens without affecting t
   const f = await fixture();
   try {
     const second = await f.connect('controller');
-    const [code] = await new Promise<[number]>((accept) =>
+    const secondClosed = new Promise<[number]>((accept) =>
       second.socket.once('close', (code) => accept([code])),
     );
+    const secondError = (await second.wait((m) => m.type === 'error')) as Extract<
+      ServerMessage,
+      { type: 'error' }
+    >;
+    assert.equal(secondError.code, 4003);
+    const [code] = await secondClosed;
     assert.equal(code, 4003);
     const bad = await f.connect('controller', 'é'.repeat(f.s.joinToken.length));
-    const badCode = await new Promise<number>((accept) => bad.socket.once('close', accept));
+    const badClosed = new Promise<number>((accept) => bad.socket.once('close', accept));
+    const badError = (await bad.wait((m) => m.type === 'error')) as Extract<
+      ServerMessage,
+      { type: 'error' }
+    >;
+    assert.equal(badError.code, 4001);
+    const badCode = await badClosed;
     assert.equal(badCode, 4001);
     assert.ok(f.s.controller);
     assert.ok(f.s.ready);
@@ -289,18 +301,23 @@ test('controller connecting before host gets retryable 4004 and resume while hos
   const port = (app.server.address() as { port: number }).port;
   try {
     const s = app.relay.create();
-    const early = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-    await new Promise<void>((accept) => early.once('open', accept));
-    early.send(
-      JSON.stringify({
-        type: 'hello',
-        role: 'controller',
-        sessionId: s.id,
-        token: s.joinToken,
-        version: PROTOCOL_VERSION,
-      }),
-    );
-    const earlyCode = await new Promise<number>((accept) => early.once('close', accept));
+    const early = new Peer(new WebSocket(`ws://127.0.0.1:${port}/ws`));
+    await new Promise<void>((accept) => early.socket.once('open', accept));
+    const earlyClosed = new Promise<number>((accept) => early.socket.once('close', accept));
+    early.send({
+      type: 'hello',
+      role: 'controller',
+      sessionId: s.id,
+      token: s.joinToken,
+      version: PROTOCOL_VERSION,
+    });
+    const earlyError = (await early.wait((m) => m.type === 'error')) as Extract<
+      ServerMessage,
+      { type: 'error' }
+    >;
+    assert.equal(earlyError.code, 4004);
+    assert.match(earlyError.message, /Waiting for the simulator/);
+    const earlyCode = await earlyClosed;
     assert.equal(earlyCode, 4004);
 
     const host = new Peer(new WebSocket(`ws://127.0.0.1:${port}/ws`));

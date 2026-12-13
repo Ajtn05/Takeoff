@@ -64,7 +64,8 @@ export type ServerMessage =
   | { type: 'action'; generation: number; id: string; action: Action }
   | { type: 'ack'; generation: number; id: string; ok: boolean; message: string }
   | { type: 'status'; status: Telemetry }
-  | { type: 'error'; message: string }
+  // Sent just before the server closes a socket, because some proxies drop close frames.
+  | { type: 'error'; message: string; code?: number }
   | { type: 'pong'; id: number };
 export interface SessionInfo {
   sessionId: string;

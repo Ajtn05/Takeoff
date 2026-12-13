@@ -20,6 +20,8 @@ type Ack = Extract<ServerMessage, { type: 'ack' }>;
 export const ABANDONED_SESSION_TTL_MS = 60_000;
 export const SOCKET_PING_INTERVAL_MS = 5_000;
 export const SOCKET_TIMEOUT_MS = 15_000;
+// How long a rejected socket may linger before it is dropped without a closing handshake.
+export const CLOSE_GRACE_MS = 1_000;
 export interface Session {
   id: string;
   hostToken: string;
@@ -89,6 +91,17 @@ export class SessionRelay {
     }
     socket.send(JSON.stringify(message));
   }
+  // Some hosting proxies (such as Render's) do not forward close frames, which would leave
+  // the client waiting forever. Announce the close as an ordinary message first, then make
+  // sure the connection actually ends.
+  private reject(socket: WebSocket | undefined, code: number, reason: string): void {
+    if (!socket) return;
+    this.send(socket, { type: 'error', code, message: reason });
+    socket.close(code, reason);
+    setTimeout(() => {
+      if (socket.readyState !== WebSocket.CLOSED) socket.terminate();
+    }, CLOSE_GRACE_MS).unref();
+  }
   private notify(session: Session, reason: string, recoverable = false): void {
     const message: ServerMessage = {
       type: 'connection',
@@ -146,8 +159,8 @@ export class SessionRelay {
           session.hostDisconnectedAt !== undefined &&
           now - session.hostDisconnectedAt > ABANDONED_SESSION_TTL_MS)
       ) {
-        session.host?.close(4001, 'Session expired');
-        session.controller?.close(4001, 'Station closed. Scan a new pairing code.');
+        this.reject(session.host, 4001, 'Session expired');
+        this.reject(session.controller, 4001, 'Station closed. Scan a new pairing code.');
         this.sessions.delete(session.id);
         continue;
       }
@@ -167,7 +180,7 @@ export class SessionRelay {
   attach(socket: WebSocket): void {
     let session: Session | undefined;
     let role: 'host' | 'controller' | undefined;
-    const helloTimer = setTimeout(() => socket.close(4001, 'Handshake required'), 3000);
+    const helloTimer = setTimeout(() => this.reject(socket, 4001, 'Handshake required'), 3000);
     socket.on('error', () => socket.close());
     socket.on('pong', () => {
       if (!session || !role) return;
@@ -178,12 +191,12 @@ export class SessionRelay {
     socket.on('message', (data, binary) => {
       const message = binary ? null : parseClientMessage(data.toString());
       if (!message) {
-        socket.close(4002, 'Invalid message');
+        this.reject(socket, 4002, 'Invalid message');
         return;
       }
       if (!session) {
         if (message.type !== 'hello') {
-          socket.close(4001, 'Handshake required');
+          this.reject(socket, 4001, 'Handshake required');
           return;
         }
         const candidate = this.sessions.get(message.sessionId);
@@ -195,20 +208,21 @@ export class SessionRelay {
             message.role === 'host' ? candidate.hostToken : candidate.joinToken,
           )
         ) {
-          socket.close(4001, 'Pairing link expired or invalid');
+          this.reject(socket, 4001, 'Pairing link expired or invalid');
           return;
         }
         if (
           message.role === 'controller' &&
           (!candidate.host || candidate.host.readyState !== WebSocket.OPEN)
         ) {
-          socket.close(4004, 'Waiting for the simulator…');
+          this.reject(socket, 4004, 'Waiting for the simulator…');
           return;
         }
         const existing = candidate[message.role];
         if (existing) {
           if (existing.readyState === WebSocket.OPEN) {
-            socket.close(
+            this.reject(
+              socket,
               4003,
               `${message.role === 'host' ? 'Simulator' : 'Controller'} already connected`,
             );
@@ -286,7 +300,7 @@ export class SessionRelay {
       session.controller = undefined;
       session.joinToken = secret();
       this.suspend(session, 'Controller revoked. Create a new pairing link.');
-      controller?.close(4001, 'Controller revoked. Scan a new link.');
+      this.reject(controller, 4001, 'Controller revoked. Scan a new link.');
     }
   }
   private fromController(session: Session, message: ClientMessage): void {

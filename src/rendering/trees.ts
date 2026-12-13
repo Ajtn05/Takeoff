@@ -35,13 +35,20 @@ export function buildCampusTrees(
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
   const patches = new Map<string, AcaciaTree[]>();
+  const palmPatches = new Map<string, AcaciaTree[]>();
   for (const tree of trees) {
-    // Fewer branches per tree allow larger batches outside campus.
-    const size = tree.setting ? 384 : 192;
+    // Larger spatial batches cut instanced draw calls while keeping frustum culling tight.
+    const size = tree.setting ? 640 : 320;
     const key = size + ',' + Math.floor(tree.x / size) + ',' + Math.floor(tree.z / size);
     const patch = patches.get(key) ?? [];
     patch.push(tree);
     patches.set(key, patch);
+    if (tree.form === 'palm') {
+      const pKey = Math.floor(tree.x / 720) + ',' + Math.floor(tree.z / 720);
+      const pPatch = palmPatches.get(pKey) ?? [];
+      pPatch.push(tree);
+      palmPatches.set(pKey, pPatch);
+    }
   }
   const limbGeometry = new THREE.CylinderGeometry(0.5, 1, 1, 5, 1, true);
   const crownGeometry = foliageGeometry();
@@ -60,6 +67,7 @@ export function buildCampusTrees(
   });
   // Each spray is lit as part of the crown volume on either side, so
   // orbiting past its edge doesn't abruptly turn a sunlit spray dark.
+  crownMaterial.customProgramCacheKey = () => 'campus-crown';
   crownMaterial.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
       #include <map_fragment>
@@ -107,28 +115,49 @@ export function buildCampusTrees(
     trunks.userData.tree = true;
     trunks.receiveShadow = true;
     forest.add(trunks);
-    for (const palm of [false,true]) {
-      const crowns = patch.filter(t=>(t.form==='palm')===palm).flatMap(tree=>tree.crowns);
-      if (!crowns.length) continue;
-      const canopy = new THREE.InstancedMesh(palm ? fronds : crownGeometry, palm ? palmMaterial : crownMaterial, crowns.length);
+    const crowns = patch.filter((t) => t.form !== 'palm').flatMap((tree) => tree.crowns);
+    if (crowns.length) {
+      const canopy = new THREE.InstancedMesh(crownGeometry, crownMaterial, crowns.length);
       crowns.forEach((c, i) => {
         position.set(...c.center);
         scale.set(...c.radii);
-        const angle = c.center[0]*0.87+c.center[2]*1.27;
-        rotation.setFromAxisAngle(up,angle);
+        const angle = c.center[0] * 0.87 + c.center[2] * 1.27;
+        rotation.setFromAxisAngle(up, angle);
         matrix.compose(position, rotation, scale);
         canopy.setMatrixAt(i, matrix);
-        tint.copy(shades[c.shade]).multiplyScalar(0.95 + Math.sin(angle*17.1)*0.12);
+        tint.copy(shades[c.shade]).multiplyScalar(0.95 + Math.sin(angle * 17.1) * 0.12);
         canopy.setColorAt(i, tint);
       });
       canopy.computeBoundingBox();
       canopy.computeBoundingSphere();
       canopy.raycast = raycastInstancedPatch;
       canopy.userData.tree = canopy.userData.ownedMaterial = true;
-      canopy.name = palm ? 'Arching palm fronds' : patch[0].setting ? 'Narra and mast trees' : 'Raised acacia canopy';
+      canopy.name = patch[0].setting ? 'Narra and mast trees' : 'Raised acacia canopy';
       canopy.castShadow = canopy.receiveShadow = true;
       forest.add(canopy);
     }
+  }
+  for (const patch of palmPatches.values()) {
+    const crowns = patch.flatMap((tree) => tree.crowns);
+    if (!crowns.length) continue;
+    const canopy = new THREE.InstancedMesh(fronds, palmMaterial, crowns.length);
+    crowns.forEach((c, i) => {
+      position.set(...c.center);
+      scale.set(...c.radii);
+      const angle = c.center[0] * 0.87 + c.center[2] * 1.27;
+      rotation.setFromAxisAngle(up, angle);
+      matrix.compose(position, rotation, scale);
+      canopy.setMatrixAt(i, matrix);
+      tint.copy(shades[c.shade]).multiplyScalar(0.95 + Math.sin(angle * 17.1) * 0.12);
+      canopy.setColorAt(i, tint);
+    });
+    canopy.computeBoundingBox();
+    canopy.computeBoundingSphere();
+    canopy.raycast = raycastInstancedPatch;
+    canopy.userData.tree = canopy.userData.ownedMaterial = true;
+    canopy.name = 'Arching palm fronds';
+    canopy.castShadow = canopy.receiveShadow = true;
+    forest.add(canopy);
   }
   return forest;
 }
@@ -185,20 +214,21 @@ function palmGeometry() {
     const tier=i%3;
     const length=[1,0.9,0.62][tier]*(0.96+0.055*Math.sin(angle*9));
     const lift=[-0.86,0.15,0.93][tier];
-    for (let j=0;j<=4;j++) {
-      const t=j/4, r=t*length;
-      const height=t*lift+Math.sin(t*Math.PI)*(0.51-tier*0.08);
-      const start=positions.length/3;
-      for (const sign of [-1,0,1]) {
-        const width=sign*0.19*(0.61+t*0.71);
-        const y=height - Math.abs(sign)*(0.10+0.15*t) + sign*0.08*Math.sin(angle);
-        positions.push(c*r-s*width,y,s*r+c*width);
-        uv.push(t,(sign+1)/2);
-        const light = (0.36 + tier*0.19 + t*0.25)*(sign===0 ? 1.22:0.9);
-        colors.push(light*0.68,light,light*0.88);
+    for (let j = 0; j <= 3; j++) {
+      const t = j / 3,
+        r = t * length;
+      const height = t * lift + Math.sin(t * Math.PI) * (0.51 - tier * 0.08);
+      const start = positions.length / 3;
+      for (const sign of [-1, 0, 1]) {
+        const width = sign * 0.19 * (0.61 + t * 0.71);
+        const y = height - Math.abs(sign) * (0.1 + 0.15 * t) + sign * 0.08 * Math.sin(angle);
+        positions.push(c * r - s * width, y, s * r + c * width);
+        uv.push(t, (sign + 1) / 2);
+        const light = (0.36 + tier * 0.19 + t * 0.25) * (sign === 0 ? 1.22 : 0.9);
+        colors.push(light * 0.68, light, light * 0.88);
       }
-      if (j===4) continue;
-      for (const k of [start,start+1]) indices.push(k,k+1,k+3,k+1,k+4,k+3);
+      if (j === 3) continue;
+      for (const k of [start, start + 1]) indices.push(k, k + 1, k + 3, k + 1, k + 4, k + 3);
     }
   }
   const geometry = new THREE.BufferGeometry();

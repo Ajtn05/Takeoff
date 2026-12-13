@@ -197,13 +197,14 @@ export function terrainTiles(map: TrainingMap): THREE.BufferGeometry[] {
         tile.bounds.expandByPoint(corner.fromBufferAttribute(position, index[i]));
       }
     }
-  return Array.from(tiles.values(), ({ indices, bounds }) => {
+  return Array.from(tiles.entries(), ([key, { indices, bounds }]) => {
     const tile = new THREE.BufferGeometry();
-    for (const key of ['position', 'normal', 'color', 'uv'])
-      tile.setAttribute(key, surface.getAttribute(key));
+    for (const attr of ['position', 'normal', 'color', 'uv'])
+      tile.setAttribute(attr, surface.getAttribute(attr));
     tile.setIndex(indices);
     tile.boundingBox = bounds;
     tile.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    if (key === -1) tile.userData.horizon = true;
     return tile;
   });
 }

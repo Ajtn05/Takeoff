@@ -14,13 +14,19 @@ const paint = '#ffffff', glass = '#223846', chrome = '#b4c1c6', rubber = '#171a1
 // Each model points down -Z, with the tyre contact patches on Y=0.
 // A single instanced draw includes paint, glazing, trim, lamps and wheels.
 // The horizontal UV masks the panels that take the vehicle's paint colour.
-export function vehicleMaterial() {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    metalness: 0.26,
-    roughness: 0.32,
-  });
+export function vehicleMaterial(detail = true) {
+  const material = detail
+    ? new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        side: THREE.DoubleSide,
+        metalness: 0.26,
+        roughness: 0.32,
+      })
+    : new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        side: THREE.DoubleSide,
+      });
+  material.customProgramCacheKey = () => (detail ? 'campus-vehicle-close' : 'campus-vehicle-distant');
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', /* glsl */ `
       #include <color_vertex>
@@ -111,8 +117,8 @@ export function vehicleGeometry(kind: Vehicle, detail: boolean) {
       if (!sedan) side(sign*(roofWidth-0.08), roofFront+0.18, height, roofRear-roofFront-0.36, 0.065, rubber);
       const r = jeep ? 0.395 : sedan ? 0.314 : 0.36;
       for (const z of [-l+0.87, l-0.92]) {
-        const wheel = (x: number, radius: number): Vertex[] => Array.from({length:12}, (_,i) => {
-          const angle = i*Math.PI/6;
+        const wheel = (x: number, radius: number): Vertex[] => Array.from({length:8}, (_,i) => {
+          const angle = i*Math.PI/4;
           return [x, r + radius*Math.sin(angle), z + radius*Math.cos(angle)];
         });
         const tyre = wheel(sign*(w+0.025),r);

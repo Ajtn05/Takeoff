@@ -20,6 +20,27 @@ const SUN_OFFSET_Y = 100;
 const SUN_OFFSET_Z = 45;
 const SUN_RAY_LENGTH = Math.hypot(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z);
 
+function isIdentityMatrix(m: ArrayLike<number>): boolean {
+  return (
+    m[0] === 1 &&
+    m[1] === 0 &&
+    m[2] === 0 &&
+    m[3] === 0 &&
+    m[4] === 0 &&
+    m[5] === 1 &&
+    m[6] === 0 &&
+    m[7] === 0 &&
+    m[8] === 0 &&
+    m[9] === 0 &&
+    m[10] === 1 &&
+    m[11] === 0 &&
+    m[12] === 0 &&
+    m[13] === 0 &&
+    m[14] === 0 &&
+    m[15] === 1
+  );
+}
+
 export function sunShadowFrame(
   x: number,
   y: number,
@@ -136,6 +157,13 @@ export class TrainingWorld {
   private lastShowAids = true;
   private lastObserverPos = new THREE.Vector3(NaN, NaN, NaN);
   private lastObserverQuat = new THREE.Quaternion(NaN, NaN, NaN, NaN);
+  private layoutDirty = true;
+  private cachedStageW = 0;
+  private cachedStageH = 0;
+  private cachedStageRect!: DOMRect;
+  private cachedObsRect!: DOMRect;
+  private cachedCamRect!: DOMRect;
+  private cachedPanelRect?: DOMRect;
   private lastStageW = 0;
   private lastStageH = 0;
   private lastObsL = 0;
@@ -146,6 +174,8 @@ export class TrainingWorld {
   private lastCamT = 0;
   private lastCamW = 0;
   private lastCamH = 0;
+  private lastTrafficCam = new THREE.Vector3(NaN, NaN, NaN);
+  private lastTrafficObs = new THREE.Vector3(NaN, NaN, NaN);
   get aids(): boolean {
     return this._aids;
   }
@@ -295,6 +325,75 @@ export class TrainingWorld {
       this.renderer.shadowMap.needsUpdate = true;
       this.dirty = true;
     });
+    const invalidateLayout = () => {
+      this.layoutDirty = true;
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const resizeObserver = new ResizeObserver(invalidateLayout);
+      resizeObserver.observe(stage);
+      resizeObserver.observe(observerView);
+      resizeObserver.observe(cameraView);
+      if (this.flightPanel) resizeObserver.observe(this.flightPanel);
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      const mutationObserver = new MutationObserver(invalidateLayout);
+      mutationObserver.observe(stage, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-layout', 'data-tracking'],
+      });
+    }
+    window.addEventListener('resize', invalidateLayout, { passive: true });
+    window.addEventListener('scroll', invalidateLayout, { passive: true });
+  }
+  private syncLayout(): void {
+    if (!this.layoutDirty) return;
+    this.layoutDirty = false;
+    this.cachedStageW = this.stage.clientWidth;
+    this.cachedStageH = this.stage.clientHeight;
+    this.cachedStageRect = this.stage.getBoundingClientRect();
+    this.cachedObsRect = this.observerView.getBoundingClientRect();
+    this.cachedCamRect = this.cameraView.getBoundingClientRect();
+    const panel = this.flightPanel ?? this.stage.querySelector<HTMLElement>('#flight-panel');
+    this.flightPanel = panel;
+    this.cachedPanelRect = panel ? panel.getBoundingClientRect() : undefined;
+    if (
+      this.cachedStageW !== this.lastStageW ||
+      this.cachedStageH !== this.lastStageH ||
+      this.cachedObsRect.left !== this.lastObsL ||
+      this.cachedObsRect.top !== this.lastObsT ||
+      this.cachedObsRect.width !== this.lastObsW ||
+      this.cachedObsRect.height !== this.lastObsH ||
+      this.cachedCamRect.left !== this.lastCamL ||
+      this.cachedCamRect.top !== this.lastCamT ||
+      this.cachedCamRect.width !== this.lastCamW ||
+      this.cachedCamRect.height !== this.lastCamH
+    ) {
+      this.dirty = true;
+      this.lastStageW = this.cachedStageW;
+      this.lastStageH = this.cachedStageH;
+      this.lastObsL = this.cachedObsRect.left;
+      this.lastObsT = this.cachedObsRect.top;
+      this.lastObsW = this.cachedObsRect.width;
+      this.lastObsH = this.cachedObsRect.height;
+      this.lastCamL = this.cachedCamRect.left;
+      this.lastCamT = this.cachedCamRect.top;
+      this.lastCamW = this.cachedCamRect.width;
+      this.lastCamH = this.cachedCamRect.height;
+    }
+  }
+  private cacheStaticBounds(): void {
+    this.environment.group.updateMatrixWorld(true);
+    for (const { group } of this.environment.landmarks.values()) {
+      group.userData.worldBox = new THREE.Box3().setFromObject(group);
+    }
+  }
+  private warmUpShaders(): void {
+    const traffic = this.environment.traffic;
+    const compile = () => {
+      this.renderer.compile(this.scene, this.observer);
+    };
+    if (traffic) traffic.withMaterialsVisible(compile);
+    else compile();
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
     const changed = this.map !== map;
@@ -348,7 +447,18 @@ export class TrainingWorld {
     });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.resetFixedView();
+    this.lastState = undefined;
     this.clearFollowCustom(true);
+    this.lastTrafficCam.set(NaN, NaN, NaN);
+    this.lastTrafficObs.set(NaN, NaN, NaN);
+    this.layoutDirty = true;
+    if (changed) {
+      this.cacheStaticBounds();
+      if (campus) {
+        this.districtShadows.bake(this.renderer, this.environment.group);
+        this.warmUpShaders();
+      }
+    }
   }
   private positionSun(x: number, y: number, z: number): void {
     const camera = this.sun.shadow.camera;
@@ -413,6 +523,7 @@ export class TrainingWorld {
   }
   setObserverMode(mode: ObserverMode): void {
     this.observerMode = mode;
+    this.layoutDirty = true;
     this.dirty = true;
     const closeup = mode === 'closeup';
     const follow = mode === 'follow';
@@ -574,6 +685,16 @@ export class TrainingWorld {
     stopOnFirst: boolean,
   ): boolean {
     if (!object.visible || object === skipObject) return false;
+    const groupBox = object.userData.worldBox as THREE.Box3 | undefined;
+    if (groupBox) {
+      if (
+        !groupBox.containsPoint(this.ray.ray.origin) &&
+        (this.ray.ray.intersectBox(groupBox, this.rayBoxHit) === null ||
+          this.ray.ray.origin.distanceToSquared(this.rayBoxHit) > this.ray.far * this.ray.far)
+      ) {
+        return false;
+      }
+    }
     if (object.layers.test(this.ray.layers)) {
       if (
         object instanceof THREE.Mesh &&
@@ -582,10 +703,12 @@ export class TrainingWorld {
       ) {
         const geometry = object.geometry;
         if (geometry.boundingBox === null) geometry.computeBoundingBox();
-        this.rayBox.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld);
+        const box = isIdentityMatrix(object.matrixWorld.elements)
+          ? geometry.boundingBox!
+          : this.rayBox.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld);
         if (
-          this.rayBox.containsPoint(this.ray.ray.origin) ||
-          (this.ray.ray.intersectBox(this.rayBox, this.rayBoxHit) !== null &&
+          box.containsPoint(this.ray.ray.origin) ||
+          (this.ray.ray.intersectBox(box, this.rayBoxHit) !== null &&
             this.ray.ray.origin.distanceToSquared(this.rayBoxHit) <= this.ray.far * this.ray.far)
         ) {
           object.raycast(this.ray, this.rayHits);
@@ -654,11 +777,12 @@ export class TrainingWorld {
         this.lastShadowRally = rallyDistance;
       }
     }
+    this.syncLayout();
     const showAids = this.aids && this.observerMode !== 'closeup';
     if (
       showAids &&
-      this.observerView.offsetWidth > 0 &&
-      this.observerView.offsetHeight > 0 &&
+      this.cachedObsRect.width > 0 &&
+      this.cachedObsRect.height > 0 &&
       (!this.aidPosition.equals(this.camera.position) ||
         !this.aidRotation.equals(this.camera.quaternion))
     ) {
@@ -713,7 +837,7 @@ export class TrainingWorld {
       focus.y -= envelope.radius * (helicopter ? 0.14 : 0.11);
       // Translate the orbit with the aircraft, preserving the user's zoom and azimuth.
       if (this.orbitNeedsReset) {
-        const view = this.observerView.getBoundingClientRect();
+        const view = this.cachedObsRect;
         const aspect = Math.max(0.5, view.width / Math.max(1, view.height));
         const distance = ((helicopter ? 2.35 : 2.74) * envelope.radius) / Math.min(1.56, aspect);
         const offset = helicopter
@@ -728,32 +852,44 @@ export class TrainingWorld {
       this.updateObserverControls();
     } else if (this.observerMode === 'follow') {
       const focus = this.followFocus(s, envelope);
+      const focusMoved = this.observerControls.target.distanceToSquared(focus) > 1e-10;
+      let posMoved = false;
       if (this.followCustom) {
-        this.observer.position.copy(focus).add(this.followOffset);
+        if (focusMoved) {
+          this.observer.position.copy(focus).add(this.followOffset);
+          posMoved = true;
+        }
       } else {
         const desired = this.defaultFollowPosition(s, envelope);
         if (this.followNeedsSnap) {
           this.observer.position.copy(desired);
           this.followNeedsSnap = false;
+          posMoved = true;
         } else {
-          this.observer.position.lerp(desired, 1 - Math.exp(-3.71 * Math.min(frameDt, 0.05)));
+          const distSq = this.observer.position.distanceToSquared(desired);
+          if (distSq > 1e-8) {
+            this.observer.position.lerp(desired, 1 - Math.exp(-3.71 * Math.min(frameDt, 0.05)));
+            posMoved = true;
+          } else if (distSq > 0) {
+            this.observer.position.copy(desired);
+          }
         }
       }
-      this.observerControls.target.copy(focus);
-      this.updateFollowPolarLimit(focus);
-      this.updateObserverControls();
-      if (this.followCustom) this.followOffset.copy(this.observer.position).sub(focus);
+      if (focusMoved || posMoved) {
+        this.observerControls.target.copy(focus);
+        this.updateFollowPolarLimit(focus);
+        this.updateObserverControls();
+        if (this.followCustom) this.followOffset.copy(this.observer.position).sub(focus);
+      }
     } else if (this.overview) {
       const b = this.map.bounds;
       // Fit the complete map above instruments that cover the bottom of this view.
-      const view = this.observerView.getBoundingClientRect();
-      const panel = (
-        this.flightPanel ?? this.stage.querySelector<HTMLElement>('#flight-panel')!
-      ).getBoundingClientRect();
+      const view = this.cachedObsRect;
+      const panel = this.cachedPanelRect ?? view;
       const height = Math.max(1, view.height);
       const width = Math.max(1, view.width);
       const covered =
-        panel.right > view.left && panel.left < view.right
+        this.cachedPanelRect && panel.right > view.left && panel.left < view.right
           ? THREE.MathUtils.clamp(view.bottom - Math.max(view.top, panel.top), 0, height * 0.75)
           : 0;
       const available = height - covered;
@@ -768,17 +904,34 @@ export class TrainingWorld {
       const ground = this.map.ground(0, 0);
       this.observer.position.set(x, distance + ground, z + 0.01);
       this.observer.lookAt(x, ground, z);
-    } else this.updateObserverControls();
+    }
     this.frustum.visible = this.direction.visible = this.trail.visible = showAids;
     this.droneMarker.visible = showAids && s.mode !== 'grounded';
     if (showAids) this.observer.layers.enable(2);
     else this.observer.layers.disable(2);
+    const observerMoved =
+      !Number.isFinite(this.lastObserverPos.x) ||
+      this.observer.position.distanceToSquared(this.lastObserverPos) > 1e-10 ||
+      1 - Math.abs(this.observer.quaternion.dot(this.lastObserverQuat)) > 1e-10;
     const traffic = this.environment.traffic;
-    if (traffic && (trafficDt || this.dirty || !this.lastObserverPos.equals(this.observer.position) ||
-      s.x !== this.lastRenderX || s.y !== this.lastRenderY || s.z !== this.lastRenderZ)) {
-      traffic.update(trafficDt, this.camera.position, this.observer.position);
-      this.dirty = true;
-      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    if (traffic) {
+      const trafficCamMoved =
+        !Number.isFinite(this.lastTrafficCam.x) ||
+        this.camera.position.distanceToSquared(this.lastTrafficCam) > 4 ||
+        this.observer.position.distanceToSquared(this.lastTrafficObs) > 4;
+      if (trafficDt > 0 || trafficCamMoved) {
+        const shadowsChanged = traffic.update(
+          trafficDt,
+          this.camera.position,
+          this.observer.position,
+          this.drone.position,
+        );
+        this.lastTrafficCam.copy(this.camera.position);
+        this.lastTrafficObs.copy(this.observer.position);
+        this.dirty = true;
+        if (shadowsChanged && this.renderer.shadowMap.enabled)
+          this.renderer.shadowMap.needsUpdate = true;
+      }
     }
     if (
       flightSeconds > 0 ||
@@ -791,8 +944,7 @@ export class TrainingWorld {
       s.bank !== this.lastRenderBank ||
       s.gimbal !== this.lastRenderGimbal ||
       s.mode !== this.lastRenderMode ||
-      !this.observer.position.equals(this.lastObserverPos) ||
-      !this.observer.quaternion.equals(this.lastObserverQuat)
+      observerMoved
     ) {
       this.dirty = true;
       this.lastShowAids = showAids;
@@ -809,43 +961,18 @@ export class TrainingWorld {
     }
   }
   render(): void {
-    const sw = this.stage.clientWidth;
-    const sh = this.stage.clientHeight;
-    const obsRect = this.observerView.getBoundingClientRect();
-    const camRect = this.cameraView.getBoundingClientRect();
-    if (
-      sw !== this.lastStageW ||
-      sh !== this.lastStageH ||
-      obsRect.left !== this.lastObsL ||
-      obsRect.top !== this.lastObsT ||
-      obsRect.width !== this.lastObsW ||
-      obsRect.height !== this.lastObsH ||
-      camRect.left !== this.lastCamL ||
-      camRect.top !== this.lastCamT ||
-      camRect.width !== this.lastCamW ||
-      camRect.height !== this.lastCamH
-    ) {
-      this.dirty = true;
-      this.lastStageW = sw;
-      this.lastStageH = sh;
-      this.lastObsL = obsRect.left;
-      this.lastObsT = obsRect.top;
-      this.lastObsW = obsRect.width;
-      this.lastObsH = obsRect.height;
-      this.lastCamL = camRect.left;
-      this.lastCamT = camRect.top;
-      this.lastCamW = camRect.width;
-      this.lastCamH = camRect.height;
-    }
+    this.syncLayout();
     if (!this.dirty) return;
     this.dirty = false;
-    resizeRenderer(this.renderer, this.stage);
+    resizeRenderer(this.renderer, this.stage, this.cachedStageW, this.cachedStageH);
     this.renderer.setScissorTest(false);
     if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();
     this.renderer.setScissorTest(true);
-    const stageBounds = this.stage.getBoundingClientRect();
+    const stageBounds = this.cachedStageRect;
+    const obsRect = this.cachedObsRect;
+    const camRect = this.cachedCamRect;
     const fog = this.scene.fog;
     if (this.overview) this.scene.fog = null;
     renderViewport(

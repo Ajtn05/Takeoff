@@ -35,6 +35,7 @@ function roadCoordinates(geometry: THREE.BufferGeometry, span: RoadSpan, street:
 function avenueMaterial(south:boolean) {
   const color=new THREE.Color(south?'#858682':'#72767a').multiply(new THREE.Color(5.1,5.6,5.7));
   const material=new THREE.MeshLambertMaterial({map:campusTextures.asphalt,color});
+  material.customProgramCacheKey=()=>'campus-avenue';
   material.onBeforeCompile=shader=>{
     shader.vertexShader='attribute vec2 lane; varying vec2 laneUv;\n'+shader.vertexShader.replace('#include <uv_vertex>',
       '#include <uv_vertex>\n laneUv=lane;');
@@ -56,7 +57,7 @@ export function buildStreets(env: TrainingEnvironment) {
   const batches = new Map<string, { color: string; geometries: THREE.BufferGeometry[] }>();
   function pave(points: MapPoint[], color: string, height: number, thickness=0) {
     const [x, z] = points[0];
-    const key = color + Math.floor(x / 480) + ',' + Math.floor(z / 480);
+    const key = color + Math.floor(x / 360) + ',' + Math.floor(z / 360);
     const cell = batches.get(key) ?? { color, geometries: [] };
     const geometry=terrainSurface(points, env.map, height,thickness);
     cell.geometries.push(geometry);
@@ -168,8 +169,9 @@ export function buildStreets(env: TrainingEnvironment) {
     if (avenue) {
       mesh.material=color==='southbound'?southbound:northbound;
       mesh.userData.ownedMaterial=true;
+      mesh.userData.noBatch=true;
     }
-    mesh.userData.ground = mesh.userData.noBatch = true;
+    mesh.userData.ground = true;
     mesh.castShadow = false;
     mesh.raycast = () => {};
     for (const g of geometries) g.dispose();

@@ -73,6 +73,7 @@ function apartmentWindows() {
 
 export function towerMaterial() {
   const material=new THREE.MeshStandardMaterial({map:apartmentWindows(),vertexColors:true});
+  material.customProgramCacheKey=()=>'campus-tower';
   // Negative U selects solid painted relief. True metre coordinates keep
   // the grain continuous over the edge returns without stretching windows.
   material.onBeforeCompile=shader=>{

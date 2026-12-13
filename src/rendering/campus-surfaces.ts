@@ -105,23 +105,28 @@ export function campusSurface(color: string) {
 
 // Sample the lawn at two scales. The broad patches don't repeat at the
 // same spacing as the fine grass. UVs in the terrain mesh are in metres.
-export function lawnMaterial(terrain = false, pitch = false) {
+export function lawnMaterial(terrain = false, pitch = false, fadeHorizon = terrain) {
   const material = new THREE.MeshLambertMaterial({
     vertexColors: terrain,
     // Fade the outer terrain extension into the sky, rather than cutting
     // a straight horizon across the foot of the distant mountains.
-    transparent:terrain,
+    transparent: fadeHorizon,
     color: terrain ? '#ffffff' : pitch ? '#547d37' : '#517433',
     map: campusTextures.grass,
   });
-  material.customProgramCacheKey = () => pitch ? 'mown' : terrain?'terrain':'lawn';
+  material.customProgramCacheKey = () =>
+    pitch ? 'mown' : terrain ? (fadeHorizon ? 'terrain-fade' : 'terrain') : 'lawn';
   material.onBeforeCompile = (shader) => {
-    if(terrain) shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
+    if (fadeHorizon)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
       #ifdef USE_FOG
         diffuseColor.a *= 1. - smoothstep(1280., 2150., vFogDepth);
       #endif
       #include <opaque_fragment>
-    `);
+    `,
+      );
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
       vec3 turf = texture2D(map, vMapUv).rgb;
       vec3 patchColor = texture2D(map, vMapUv.yx * vec2(0.137, -0.137)).rgb;
@@ -150,11 +155,15 @@ export function scannedMaterial(color: string) {
   if (plaster.has(color)) return finish(campusTextures.plaster, 3.38, 4.1, 4.95);
   if (concrete.has(color)) {
     const material = finish(campusTextures.concrete, 4.0, 5.0, 6.85);
-    material.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', /* glsl */`
+    material.customProgramCacheKey = () => 'campus-concrete';
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        /* glsl */ `
         vec3 stone = texture2D(map, vMapUv).rgb;
         diffuseColor.rgb *= mix(vec3(.214, .172, .119),stone,.52);
-      `);
+      `,
+      );
     };
     return material;
   }

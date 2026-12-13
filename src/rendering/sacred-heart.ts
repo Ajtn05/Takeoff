@@ -22,13 +22,13 @@ export function sacredHeart() {
     pieces.push(g);
   }
   function form(at:Vertex,scale:Vertex,color=stone,tilt=0,roll=0) {
-    const g=new THREE.SphereGeometry(1,12,9);
+    const g=new THREE.SphereGeometry(1,8,6);
     g.scale(...scale).rotateX(tilt).rotateZ(roll).translate(...at);
     piece(g,color);
   }
   function line(points:Vertex[],r:number,color=stone) {
     const spline = new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
-    piece(new THREE.TubeGeometry(spline,points.length*3,r,6), color);
+    piece(new THREE.TubeGeometry(spline,points.length*2,r,5), color);
   }
   // Profiles are [height, half-width, half-depth, forward offset].
   function drapery(profile:number[][],color:string,folds:number,depth:number) {
@@ -41,7 +41,7 @@ export function sacredHeart() {
       const fold=depth*(0.7*Math.cos(folds*turn)+0.34*Math.sin((folds+3)*turn));
       const offset=0.038*Math.sin(y*2.71);
       p.set(offset+(sample(1)+fold)*Math.sin(a),y,sample(3)+(sample(2)+fold)*Math.cos(a));
-    },72,profile.length*3);
+    },36,profile.length*2);
     piece(cloth,color);
   }
   form([0,0.03,0],[0.49,0.09,0.39]);
@@ -57,7 +57,7 @@ export function sacredHeart() {
     const hem=Math.sin(7*u+2.1*v);
     const z=.092+.174*Math.sin(Math.PI*u)+.031*hem+.018*Math.sin(29*u-4*v);
     p.set(x-.025*Math.sin(2.3*y),y,z);
-  },36,23),raised);
+  },22,14),raised);
   for (const d of [0,.06,.16])line([[-.34,1.36-d,.064],[-.195,1.54-d,.231],[.094,1.74-d,.271],[.29,1.97-d,.162],[.32,2.034-d,.095]],.018+d*.049,stone);
   for(const side of [-1,1]) {
     const x=(v:number)=>v*side;
@@ -72,7 +72,7 @@ export function sacredHeart() {
       const rim=drop*v*(1-Math.cos(a));
       p.set(x(.345+.26*v+r*Math.sin(a)),1.833-.048*Math.sin(v*Math.PI)+r*Math.cos(a)-rim*.76,
         .004+.46*v-rim*.28);
-    },32,16),stone);
+    },18,10),stone);
     const cuff:Vertex[]=[];
     for(let j=0;j<=25;j++) {
       const a=j*tau/25, r=.196+.023*Math.sin(7*a+2);
@@ -102,7 +102,7 @@ export function sacredHeart() {
     const relief=.016*bump(.064,.023,.051,.018)-.019*bump(.059,-.01,.039,.021)+
       .012*bump(.08,-.049,.046,.035)+.029*bump(0,-.033,.017,.058)+.026*bump(.005,-.065,.022,.018);
     p.set(x,2.281+y,.038+.14*Math.cos(t)*Math.cos(a)+relief*Math.max(0,Math.cos(a))-.11*y);
-  },56,38),stone);
+  },24,16),stone);
   form([0,2.136,.124],[.105,.109,.065],hair,.24);
   for (const sign of [-1,1]) {
     const x=(v:number)=>sign*v;

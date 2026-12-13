@@ -2,10 +2,15 @@ import * as THREE from 'three';
 
 const rendererSize = new THREE.Vector2();
 
-export function resizeRenderer(renderer: THREE.WebGLRenderer, stage: HTMLElement): void {
+export function resizeRenderer(
+  renderer: THREE.WebGLRenderer,
+  stage: HTMLElement,
+  width = stage.clientWidth,
+  height = stage.clientHeight,
+): void {
   const size = renderer.getSize(rendererSize);
-  if (size.x !== stage.clientWidth || size.y !== stage.clientHeight) {
-    renderer.setSize(stage.clientWidth, stage.clientHeight, false);
+  if (size.x !== width || size.y !== height) {
+    renderer.setSize(width, height, false);
   }
 }
 

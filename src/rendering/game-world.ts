@@ -32,6 +32,11 @@ export class RushWorld {
   });
   private accent = new THREE.MeshBasicMaterial({ color: '#5aafa0' });
   private initializedCamera = false;
+  private layoutDirty = true;
+  private cachedStageW = 0;
+  private cachedStageH = 0;
+  private cachedStageRect?: DOMRect;
+  private cachedInsetRect?: DOMRect;
 
   constructor(
     private stage: HTMLElement,
@@ -49,6 +54,15 @@ export class RushWorld {
       'Flight Rush endless course · third-person follow drone view',
     );
     stage.prepend(this.renderer.domElement);
+    const invalidateLayout = () => {
+      this.layoutDirty = true;
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const resizeObserver = new ResizeObserver(invalidateLayout);
+      resizeObserver.observe(stage);
+      resizeObserver.observe(inset);
+    }
+    window.addEventListener('resize', invalidateLayout, { passive: true });
     this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       window.dispatchEvent(new CustomEvent('rush-context-lost'));
@@ -258,13 +272,37 @@ export class RushWorld {
     }
   }
   render(): void {
-    resizeRenderer(this.renderer, this.stage);
-    const stageBounds = this.stage.getBoundingClientRect();
+    if (this.layoutDirty || !this.cachedStageRect) {
+      this.layoutDirty = false;
+      this.cachedStageW = this.stage.clientWidth;
+      this.cachedStageH = this.stage.clientHeight;
+      this.cachedStageRect = this.stage.getBoundingClientRect();
+      this.cachedInsetRect = this.inset.hidden ? undefined : this.inset.getBoundingClientRect();
+    }
+    resizeRenderer(this.renderer, this.stage, this.cachedStageW, this.cachedStageH);
+    const stageBounds = this.cachedStageRect;
     this.renderer.setScissorTest(false);
-    renderViewport(this.renderer, this.scene, this.camera, this.stage, this.stage, stageBounds);
+    renderViewport(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.stage,
+      this.stage,
+      stageBounds,
+      stageBounds,
+    );
     if (!this.inset.hidden) {
+      const insetBounds = this.cachedInsetRect ?? (this.cachedInsetRect = this.inset.getBoundingClientRect());
       this.renderer.setScissorTest(true);
-      renderViewport(this.renderer, this.scene, this.fpv, this.inset, this.stage, stageBounds);
+      renderViewport(
+        this.renderer,
+        this.scene,
+        this.fpv,
+        this.inset,
+        this.stage,
+        stageBounds,
+        insetBounds,
+      );
     }
   }
 }

@@ -59,15 +59,20 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   const up=new THREE.Vector3(0,1,0);
   const direction = new THREE.Vector3();
   const box=new THREE.BoxGeometry();
-  const pole=new THREE.CylinderGeometry(0.52,1,1,8,1,false);
-  const pipe=new THREE.CylinderGeometry(1,1,1,7,1,true);
-  const batches=new Map<THREE.BufferGeometry,{color:string;matrix:THREE.Matrix4}[]>();
+  const pole=new THREE.CylinderGeometry(0.52,1,1,6,1,false);
+  const pipe=new THREE.CylinderGeometry(1,1,1,5,1,true);
+  const batches=new Map<string,{geometry:THREE.BufferGeometry;instances:{color:string;matrix:THREE.Matrix4}[]}>();
   const fence=netting(env.group,true), net=netting(env.group,false);
+  const geoIds=new Map<THREE.BufferGeometry,number>([[box,0],[pole,1],[pipe,2]]);
   function add(geometry:THREE.BufferGeometry,color:string) {
     transform.updateMatrix();
-    const instances=batches.get(geometry)??[];
-    instances.push({matrix:transform.matrix.clone(),color});
-    batches.set(geometry,instances);
+    const cellKey=`${geoIds.get(geometry)}|${Math.floor(transform.position.x/480)},${Math.floor(transform.position.z/480)}`;
+    let batch=batches.get(cellKey);
+    if(!batch) {
+      batch={geometry,instances:[]};
+      batches.set(cellKey,batch);
+    }
+    batch.instances.push({matrix:transform.matrix.clone(),color});
   }
   function panel(point:Vertex,size:Vertex,color:string,yaw=0,tilt=0,roll=0) {
     transform.position.set(...point);
@@ -164,13 +169,15 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   net.build();
   const material=new THREE.MeshLambertMaterial();
   const tint=new THREE.Color();
-  for(const [geometry,instances] of batches) {
+  for(const {geometry,instances} of batches.values()) {
     const mesh=new THREE.InstancedMesh(geometry,material,instances.length);
     mesh.name='Campus railings, goals and lighting';
     instances.forEach(({color,matrix},i)=>{
       mesh.setMatrixAt(i,matrix);
       mesh.setColorAt(i,tint.set(color));
     });
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
     mesh.castShadow=mesh.receiveShadow=mesh.userData.ownedMaterial=true;
     mesh.raycast=()=>{};
     env.group.add(mesh);

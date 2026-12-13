@@ -6,9 +6,54 @@ import { campusMaterial } from './campus-materials';
 export class SceneBuilder {
   readonly group = new THREE.Group();
   private materials = new Map<string, THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>();
+  private vertexColorMaterials = new Map<string, THREE.MeshLambertMaterial>();
+  private textureIds = new Map<THREE.Texture, number>();
   material(color: string) {
     if (!this.materials.has(color)) this.materials.set(color, campusMaterial(color));
     return this.materials.get(color)!;
+  }
+  private textureId(texture: THREE.Texture | null): number {
+    if (!texture) return 0;
+    let id = this.textureIds.get(texture);
+    if (id === undefined) {
+      id = this.textureIds.size + 1;
+      this.textureIds.set(texture, id);
+    }
+    return id;
+  }
+  private lambertFamilyKey(material: THREE.Material): string | null {
+    if (!(material instanceof THREE.MeshLambertMaterial)) return null;
+    if (
+      material.transparent ||
+      material.opacity !== 1 ||
+      material.vertexColors ||
+      material.emissive.getHex() !== 0 ||
+      material.emissiveMap ||
+      material.alphaMap ||
+      material.lightMap ||
+      material.aoMap ||
+      material.envMap ||
+      material.specularMap
+    )
+      return null;
+    const texId = this.textureId(material.map);
+    const shaderKey = material.customProgramCacheKey();
+    return `L|${texId}|${material.alphaTest}|${material.side}|${shaderKey}`;
+  }
+  private vertexColorMaterial(
+    familyKey: string,
+    template: THREE.MeshLambertMaterial,
+  ): THREE.MeshLambertMaterial {
+    let mat = this.vertexColorMaterials.get(familyKey);
+    if (!mat) {
+      mat = template.clone();
+      mat.color.setRGB(1, 1, 1);
+      mat.vertexColors = true;
+      mat.onBeforeCompile = template.onBeforeCompile;
+      mat.customProgramCacheKey = template.customProgramCacheKey;
+      this.vertexColorMaterials.set(familyKey, mat);
+    }
+    return mat;
   }
   mesh(
     geometry: THREE.BufferGeometry,
@@ -61,11 +106,20 @@ export class SceneBuilder {
     parent.add(sprite);
   }
   batchStaticMeshes(group: THREE.Group, cellSize = 0) {
-    interface Batch {
+    interface Entry {
+      geometry: THREE.BufferGeometry;
       material: THREE.Material;
+    }
+    interface Batch {
+      familyKey: string | null;
+      material: THREE.Material;
+      multipleColors: boolean;
+      hasMap: boolean;
       castShadow: boolean;
       receiveShadow: boolean;
-      geometries: THREE.BufferGeometry[];
+      ground: boolean;
+      noRay: boolean;
+      entries: Entry[];
       allIndexed: boolean;
       anyIndexed: boolean;
     }
@@ -101,10 +155,19 @@ export class SceneBuilder {
       const shared = (geometryRefs.get(object.geometry) ?? 0) > 1;
       const geometry = shared ? object.geometry.clone() : object.geometry;
       geometry.applyMatrix4(object.matrix);
-      let matId = materialIds.get(object.material);
-      if (matId === undefined) {
-        matId = materialIds.size;
-        materialIds.set(object.material, matId);
+      const hasColorAttr = geometry.getAttribute('color') !== undefined;
+      const familyKey = hasColorAttr ? null : this.lambertFamilyKey(object.material);
+      const hasMap = Boolean((object.material as THREE.MeshLambertMaterial).map);
+      let matKey: string;
+      if (familyKey !== null && (!hasMap || geometry.getAttribute('uv') !== undefined)) {
+        matKey = familyKey;
+      } else {
+        let matId = materialIds.get(object.material);
+        if (matId === undefined) {
+          matId = materialIds.size;
+          materialIds.set(object.material, matId);
+        }
+        matKey = `M${matId}`;
       }
       let cellKey = '';
       if (cellSize > 0) {
@@ -113,44 +176,75 @@ export class SceneBuilder {
         const cz = pos.count > 0 ? pos.getZ(0) : object.position.z;
         cellKey = `|${Math.floor(cx / cellSize)},${Math.floor(cz / cellSize)}`;
       }
-      const key = `${matId}|${object.castShadow ? 1 : 0}|${object.receiveShadow ? 1 : 0}${cellKey}`;
+      const ground = Boolean(object.userData.ground);
+      const noRay = object.raycast !== THREE.Mesh.prototype.raycast;
+      const key = `${matKey}|${object.castShadow ? 1 : 0}|${object.receiveShadow ? 1 : 0}|${ground ? 1 : 0}|${noRay ? 1 : 0}${cellKey}`;
       let batch = batches.get(key);
       if (!batch) {
         batch = {
+          familyKey: matKey === familyKey ? familyKey : null,
           material: object.material,
+          multipleColors: false,
+          hasMap,
           castShadow: object.castShadow,
           receiveShadow: object.receiveShadow,
-          geometries: [],
+          ground,
+          noRay,
+          entries: [],
           allIndexed: true,
           anyIndexed: false,
         };
         batches.set(key, batch);
+      } else if (batch.material !== object.material) {
+        batch.multipleColors = true;
       }
       const indexed = geometry.index !== null;
       batch.allIndexed &&= indexed;
       batch.anyIndexed ||= indexed;
-      batch.geometries.push(geometry);
+      batch.entries.push({ geometry, material: object.material });
       object.parent = null;
     }
     group.children = kept;
     for (const [geometry, count] of geometryRefs) if (count > 1) geometry.dispose();
+    const skipRay = () => {};
     for (const batch of batches.values()) {
-      const source =
-        batch.anyIndexed && !batch.allIndexed
-          ? batch.geometries.map((g) => {
-              if (!g.index) return g;
-              const nonIndexed = g.toNonIndexed();
-              g.dispose();
-              return nonIndexed;
-            })
-          : batch.geometries;
+      const useVertexColors = batch.familyKey !== null;
+      const source: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < batch.entries.length; i++) {
+        let g = batch.entries[i].geometry;
+        if (batch.anyIndexed && !batch.allIndexed && g.index) {
+          const nonIndexed = g.toNonIndexed();
+          g.dispose();
+          g = nonIndexed;
+        }
+        if (!g.getAttribute('normal')) g.computeVertexNormals();
+        if (!batch.hasMap && g.getAttribute('uv')) g.deleteAttribute('uv');
+        if (useVertexColors) {
+          const count = g.getAttribute('position').count;
+          const colors = new Float32Array(count * 3);
+          const c = (batch.entries[i].material as THREE.MeshLambertMaterial).color;
+          for (let j = 0; j < count; j++) {
+            const k = j * 3;
+            colors[k] = c.r;
+            colors[k + 1] = c.g;
+            colors[k + 2] = c.b;
+          }
+          g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        }
+        source.push(g);
+      }
       const geometry = mergeGeometries(source);
       for (let i = 0; i < source.length; i++) source[i].dispose();
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geometry, batch.material);
+      const material = useVertexColors
+        ? this.vertexColorMaterial(batch.familyKey!, batch.material as THREE.MeshLambertMaterial)
+        : batch.material;
+      const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = batch.castShadow;
       mesh.receiveShadow = batch.receiveShadow;
+      if (batch.ground) mesh.userData.ground = true;
+      if (batch.noRay) mesh.raycast = skipRay;
       group.add(mesh);
     }
   }

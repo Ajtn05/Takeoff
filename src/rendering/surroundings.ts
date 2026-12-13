@@ -100,7 +100,7 @@ export function buildSurroundings(env: TrainingEnvironment) {
   const cells = new Map<string, Obstacle[]>();
   for (const building of buildings) {
     if (building.detail) continue;
-    const key = Math.floor(building.min[0] / 240) + ',' + Math.floor(building.min[2] / 240);
+    const key = Math.floor(building.min[0] / 360) + ',' + Math.floor(building.min[2] / 360);
     const cell = cells.get(key) ?? [];
     cell.push(building);
     cells.set(key, cell);

@@ -10,6 +10,92 @@ const cream = '#eee9dc',
   brick = '#ad5844',
   shade = '#243e4d';
 
+const ATLAS_SIZE = 2048;
+const SLOT_WIDTH = 512;
+const SLOT_HEIGHT = 64;
+const ATLAS_COLS = ATLAS_SIZE / SLOT_WIDTH;
+const ATLAS_ROWS = ATLAS_SIZE / SLOT_HEIGHT;
+const ATLAS_CAPACITY = ATLAS_COLS * ATLAS_ROWS;
+
+interface SignAtlasPage {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  texture: THREE.CanvasTexture;
+  material: THREE.MeshLambertMaterial;
+  count: number;
+}
+interface SignSlot {
+  material: THREE.MeshLambertMaterial;
+  u0: number;
+  v0: number;
+  u1: number;
+  v1: number;
+}
+
+const signPages = { opaque: [] as SignAtlasPage[], cutout: [] as SignAtlasPage[] };
+const signSlots = new Map<string, SignSlot>();
+
+function allocateSignSlot(text: string, width: number, height: number, onBrick: boolean): SignSlot {
+  const upper = text.toUpperCase();
+  const aspectBucket = Math.round((height / Math.max(0.01, width)) * 200);
+  const key = `${onBrick ? 1 : 0}|${aspectBucket}|${upper}`;
+  const existing = signSlots.get(key);
+  if (existing) return existing;
+
+  const list = onBrick ? signPages.cutout : signPages.opaque;
+  let page = list.at(-1);
+  if (!page || page.count >= ATLAS_CAPACITY) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = ATLAS_SIZE;
+    const ctx = canvas.getContext('2d')!;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const material = new THREE.MeshLambertMaterial({
+      map: texture,
+      alphaTest: onBrick ? 0.25 : 0,
+    });
+    page = { canvas, ctx, texture, material, count: 0 };
+    list.push(page);
+  }
+
+  const index = page.count++;
+  const col = index % ATLAS_COLS;
+  const row = Math.floor(index / ATLAS_COLS);
+  const x0 = col * SLOT_WIDTH;
+  const y0 = row * SLOT_HEIGHT;
+  const pad = 2;
+  const innerW = SLOT_WIDTH - pad * 2;
+  const innerH = SLOT_HEIGHT - pad * 2;
+  const drawH = Math.min(innerH, Math.max(16, Math.round((innerW * height) / width)));
+  const drawW = Math.min(innerW, Math.max(16, Math.round((drawH * width) / height)));
+  const dx = x0 + Math.floor((SLOT_WIDTH - drawW) / 2);
+  const dy = y0 + Math.floor((SLOT_HEIGHT - drawH) / 2);
+
+  const ctx = page.ctx;
+  if (!onBrick) {
+    ctx.fillStyle = cream;
+    ctx.fillRect(x0, y0, SLOT_WIDTH, SLOT_HEIGHT);
+  }
+  ctx.fillStyle = onBrick ? cream : '#373b3b';
+  ctx.font = '600 ' + Math.floor(drawH * 0.56) + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(upper, dx + drawW / 2, dy + drawH / 2, Math.max(1, drawW - 12));
+  page.texture.needsUpdate = true;
+
+  // CanvasTexture uses flipY=true, so canvas top (dy) maps to v1 and bottom (dy+drawH) to v0.
+  const slot: SignSlot = {
+    material: page.material,
+    u0: dx / ATLAS_SIZE,
+    u1: (dx + drawW) / ATLAS_SIZE,
+    v0: 1 - (dy + drawH) / ATLAS_SIZE,
+    v1: 1 - dy / ATLAS_SIZE,
+  };
+  signSlots.set(key, slot);
+  return slot;
+}
+
 export function lettering(
   text: string,
   width: number,
@@ -20,30 +106,17 @@ export function lettering(
   onBrick = false,
 ) {
   if (typeof document === 'undefined') return;
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = Math.round((1024 * height) / width);
-  const ctx = canvas.getContext('2d')!;
-  if (!onBrick) {
-    ctx.fillStyle = cream;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-  ctx.fillStyle = onBrick ? cream : '#373b3b';
-  ctx.font = '600 ' + Math.floor(canvas.height * 0.56) + 'px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text.toUpperCase(), 512, canvas.height / 2, 960);
-  const sign = draw(new THREE.PlaneGeometry(width, height), cream, position);
+  const slot = allocateSignSlot(text, width, height, onBrick);
+  const geometry = new THREE.PlaneGeometry(width, height);
+  const uv = geometry.getAttribute('uv');
+  uv.setXY(0, slot.u0, slot.v1);
+  uv.setXY(1, slot.u1, slot.v1);
+  uv.setXY(2, slot.u0, slot.v0);
+  uv.setXY(3, slot.u1, slot.v0);
+  const sign = draw(geometry, cream, position);
   sign.castShadow = false;
   sign.rotation.y = yaw;
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  sign.material = new THREE.MeshLambertMaterial({
-    map,
-    alphaTest: onBrick ? 0.25 : 0,
-  });
-  sign.userData.ownedTexture = sign.userData.ownedMaterial = true;
+  sign.material = slot.material;
 }
 
 // Work in metres along each exposed wall. Glass is a single outward-facing

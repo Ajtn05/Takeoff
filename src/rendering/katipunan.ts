@@ -480,9 +480,10 @@ export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
     section.push(b);
     sections.set(key, section);
   }
+  const allPanels: Frontage[] = [];
   for (const section of sections.values()) {
     const { geometry, signs, panels } = avenueGeometry(section);
-    addFrontages(panels, env.group);
+    allPanels.push(...panels);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.ownedTexture = mesh.userData.ownedMaterial = true;
@@ -490,4 +491,5 @@ export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
     for (const s of signs)
       lettering(s.text, s.width, s.height, s.position, s.yaw, (g, c, p) => env.mesh(g, c, p), true);
   }
+  addFrontages(allPanels, env.group);
 }

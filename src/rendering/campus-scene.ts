@@ -17,11 +17,13 @@ export function buildCampus(environment: TrainingEnvironment): void {
   const data = environment.map.data!;
   const ground = new THREE.Group();
   ground.raycast = createTerrainRaycaster(environment.map.terrain!);
-  const material = lawnMaterial(true);
+  const interiorMaterial = lawnMaterial(true, false, false);
+  const horizonMaterial = lawnMaterial(true, false, true);
   for (const surface of terrainTiles(environment.map)) {
-    const tile = new THREE.Mesh(surface, material);
-    tile.receiveShadow = true;
-    tile.renderOrder = -1;
+    const isHorizon = Boolean(surface.userData.horizon);
+    const tile = new THREE.Mesh(surface, isHorizon ? horizonMaterial : interiorMaterial);
+    tile.receiveShadow = !isHorizon;
+    if (isHorizon) tile.renderOrder = -1;
     tile.userData.ground = tile.userData.ownedMaterial = tile.userData.noBatch = true;
     tile.raycast = () => {};
     ground.add(tile);
@@ -38,8 +40,8 @@ export function buildCampus(environment: TrainingEnvironment): void {
   const skipRaycast = () => false as unknown as void;
   function facadeGroup(points: [number, number][]) {
     const [cx, cz] = footprintCenter(points);
-    const x = Math.round(cx / 160) * 160,
-      z = Math.round(cz / 160) * 160;
+    const x = Math.round(cx / 220) * 220,
+      z = Math.round(cz / 220) * 220;
     const key = x + ',' + z;
     let group = details.get(key);
     if (!group) {
@@ -117,7 +119,6 @@ export function buildCampus(environment: TrainingEnvironment): void {
     environment.material(color),
   );
   environment.forest.visible = environment.treesVisible;
-  environment.shade = groundShade(environment.map,environment.group,environment.treesVisible);
   for (const spot of environment.map.spots) {
     const feature = data.features.find((f) => f.id === spot.featureId)!;
     const [x, z] =
@@ -132,5 +133,6 @@ export function buildCampus(environment: TrainingEnvironment): void {
   }
   for (const group of details.values()) environment.batchStaticMeshes(group);
   // Spatial batching lets frustum culling, shadow passes and rays skip distant campus blocks.
-  environment.batchStaticMeshes(environment.group, 400);
+  environment.batchStaticMeshes(environment.group, 360);
+  environment.shade = groundShade(environment.map, environment.group, environment.treesVisible);
 }

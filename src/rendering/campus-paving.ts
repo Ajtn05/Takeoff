@@ -159,11 +159,16 @@ function runningTrack(pitch: MapPoint[], pave: Pave) {
 }
 
 export function buildPaving(environment: TrainingEnvironment) {
-  const surfaces = new Map<string, THREE.BufferGeometry[]>();
+  const surfaces = new Map<string, { color: string; geometries: THREE.BufferGeometry[] }>();
   const pave: Pave = (points, color, lift) => {
-    const batch = surfaces.get(color) ?? [];
-    batch.push(terrainSurface(points, environment.map, lift));
-    surfaces.set(color, batch);
+    const [x, z] = points[0];
+    const key = `${color}|${Math.floor(x / 360)},${Math.floor(z / 360)}`;
+    let batch = surfaces.get(key);
+    if (!batch) {
+      batch = { color, geometries: [] };
+      surfaces.set(key, batch);
+    }
+    batch.geometries.push(terrainSurface(points, environment.map, lift));
   };
   const {ground,spots,data} = environment.map;
   const cars: RoadPose[] = [];
@@ -268,10 +273,10 @@ export function buildPaving(environment: TrainingEnvironment) {
       0.065,
     );
   }
-  for (const [color, batch] of surfaces) {
+  for (const { color, geometries: batch } of surfaces.values()) {
     const surface = environment.mesh(mergeGeometries(batch), color, [0, 0, 0]);
     surface.castShadow = false;
-    surface.userData.ground = surface.userData.noBatch = true;
+    surface.userData.ground = true;
     // Paving sits 3–9 cm above terrain; terrain handles ground raycasting.
     surface.raycast = () => {};
     batch.forEach((g) => g.dispose());

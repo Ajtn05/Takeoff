@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openFlightDialog } from './helpers';
 import {
   neutralControls,
   parseClientMessage,
@@ -18,7 +19,8 @@ for (const mode of ['practice', 'game']) {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`/${mode}`);
-    await page.locator('#pair').click();
+    if (mode === 'practice') await openFlightDialog(page, 'Pair phone');
+    else await page.locator('#pair').click();
     await expect(page.locator('#pair-url')).not.toHaveValue('');
     const url = await page.locator('#pair-url').inputValue();
     await page.locator('#close-pair').click();

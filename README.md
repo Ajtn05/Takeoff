@@ -6,17 +6,21 @@ Takeoff is a browser-based drone simulator that turns your laptop into a flight 
 
 [Play Takeoff](https://takeoff-0qrz.onrender.com/) · [Start flying locally](#get-started) · [Explore the maps](#choose-your-next-flight) · [Pair a phone](#pair-an-android-phone) · [Host your own](docs/HOSTING.md)
 
-![Takeoff flight station with adjustable observer and drone camera views and bottom flight instruments](docs/images/workspace.png)
+![Takeoff in the full-window follow view with compass, speed and altitude gauges](docs/images/workspace.png)
 
 ## Choose how to fly
 
-Takeoff opens to a menu with two modes. **Game → Flight Rush** is an endless scored course with a third-person follow view and a live drone-camera inset. **Practice tool** opens the existing flight station, maps, photo gallery, and adjustable views. Select the Takeoff logo to return to the menu.
+Takeoff opens directly into **Practice**. The observer follows your drone across the full browser window. Press **T** to take off, **V** to look through the drone camera and **H** to hide or restore the instruments and controls. Press **?** for the keyboard and phone controls.
+
+For the endless scored course, open the **Flight menu** (☰) at the top left and select **Flight Rush**. The Takeoff logo in that menu or in Flight Rush opens the mode chooser at `/menu`. Choose **Practice tool** there to return to the simulator.
 
 In Flight Rush, take off to begin. The course scrolls automatically while you fly with the same keyboard or phone controls as Practice. Hold forward to go faster; the course follows continued travel at the front of the view. Pull backward to slow down safely. The PACE reading includes your forward/backward movement. Each cycle asks for forward and backward movement, left and right strafing, climb and descent, yaw in both directions, a hover, camera tilt in both directions, and a beacon capture. Complete the requested maneuver and pass through the opening to earn points. The camera gates check tilt and the capture gate lights up when its beacon is in frame.
 
 Earn **2 points per meter**, **100 per gate**, and **50 extra for a centered pass**. Every four consecutive gates raises the multiplier, up to **×5**. You have **three shields**; a missed opening or incomplete maneuver costs one shield and breaks the streak. Ground contact or crossing the corridor’s sides or ceiling ends the run. Every eight gates increases course speed and tightens the openings. Best scores are saved in this browser. **Space** pauses/resumes, **L** (or the phone’s Land button) banks the score and ends the run, and **Restart run** resets the course. Flight Rush uses fixed trainer handling so scores do not depend on your Practice aircraft settings.
 
 ## Choose your next flight
+
+Select the **location pin** at the top left. Choose a map, then a route or launch location. You can also set a temporary speed limit here.
 
 | Map                           | What you'll do                                                                                                                                                                  |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -38,11 +42,11 @@ Earn **2 points per meter**, **100 per gate**, and **50 extra for a centered pas
 
 ## Your flight station
 
-- **See the flight and the frame.** Watch the drone from an adjustable observer view alongside its stabilized camera. Resize the split, stack the views, or go camera-only and fullscreen for a closer look at your composition.
+- **See the flight and the frame.** Open **View settings** (the eye) for a live **Camera inset**, a split view or the stabilized camera alone.
 - **Put the sticks in your hands.** Pair a phone for two-stick control with DJI Modes **1, 2, and 3**, or use the keyboard. Centered sticks brake into a hover; takeoff and landing are automatic.
 - **Make the shot.** Adjust gimbal tilt, line up the thirds grid, and capture **1280 × 720 PNGs** without interface overlays. Download your favorites from the photo gallery.
 - **Tune your aircraft.** Adjust speed, acceleration, braking, and camera response. Start from the DJI Mini 4 Pro, Air 3, Mavic 3 Classic, Tracking helicopter (H125), or Sikorsky S-70 Black Hawk presets; applied settings are saved locally.
-- **Set up your workspace.** Keep live flight instruments at the bottom, choose glass or solid readouts, and save your layout preferences. The in-app **Guide** covers controls, pairing, and layouts, including in fullscreen.
+- **Set up your workspace.** Click the speed or altitude gauge to check vertical speed, distance from launch and camera tilt. Open **Flight menu → Guide & controls** for help with flying, pairing and layouts.
 
 No account or phone app required. Run locally and fly offline once the app is installed and built, including the bundled campus map. Local phone control supports Android USB or Wi-Fi; a hosted deployment supports wireless pairing over Wi-Fi or mobile data.
 
@@ -52,14 +56,14 @@ Takeoff is a working prototype with an assisted-flight model, approximate aircra
 
 ## Open a hosted version
 
-Open [Takeoff on Render](https://takeoff-0qrz.onrender.com/) on your laptop. No local installation is needed:
+Open [Takeoff on Render](https://takeoff-0qrz.onrender.com/) on your laptop. No local installation is needed.
 
-1. Use a current WebGL 2 browser. Choose **Game** or **Practice tool** from the menu. Keyboard flight is available in both.
-2. To use a phone, select **Pair phone** and scan the QR code with the phone camera, or use **Copy phone link** to open the full link on the phone.
+1. Use a current WebGL 2 browser. Fly with the keyboard right away or continue below to pair a phone.
+2. Open **Flight menu → Pair phone**. Scan the QR code with the phone camera or use **Copy phone link** to open the full link on the phone.
 3. Rotate the phone to landscape, center both sticks, and select **Enable controls**.
 4. Close the pairing dialog on the laptop, then select **Take off** on either device.
 
-Both devices need internet access. They can use the same Wi-Fi, different networks, or mobile data. Each laptop page has its own private pairing link; keep the link with the person controlling that flight. Reloading the laptop page or restarting the server requires a new link. Multiple stations can practice independently, up to the prototype's 32-session limit; performance at that capacity has not been measured.
+Both devices need internet access. They can use the same Wi-Fi, different networks, or mobile data. Each laptop page has its own private pairing link; keep the link with the person controlling that flight. Reloading in the same tab keeps the phone paired. Restarting the server requires a new link. Multiple stations can practice independently, up to the prototype's 32-session limit; performance at that capacity has not been measured.
 
 **Phone USB on a hosted app:** plugging in an Android phone does not give a website access to the existing ADB connection. Direct cable-only control uses the [local USB setup](#usb-use-the-cable-instead-of-wi-fi). OS-supported USB tethering can provide internet for the hosted version, but controls still use the hosted relay; this is not a direct USB control transport. The hosted UI offers wireless pairing only.
 
@@ -87,7 +91,7 @@ npm run build
 npm start
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) on the laptop and choose **Game** or **Practice tool**. Leave the terminal running while you fly; press **Ctrl+C** there when you are finished. Future sessions only need `npm start`, unless the app has changed and needs rebuilding.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) on the laptop. Leave the terminal running while you fly. Press **Ctrl+C** there when you are finished. Future sessions only need `npm start`, unless the app has changed and needs rebuilding.
 
 If port 8080 is already in use, choose another port:
 
@@ -99,14 +103,14 @@ Then open [http://127.0.0.1:8082](http://127.0.0.1:8082). Use that same port for
 
 ### Your first flight with the keyboard
 
-1. Choose **Practice tool** from the menu and leave **Controls** set to **Keyboard**.
-2. Select **Take off**, or press **T**. The drone climbs automatically to 3 m.
+1. Start at **Practice park → Sculpture plaza**. The keyboard is ready by default.
+2. Select **Take off** or press **T**. The drone climbs automatically to 3 m.
 3. Hold **W** briefly to climb toward 4 m, then release it. Watch the drone brake into a hover.
-4. Use the **arrow keys** to move and **A / D** to turn. Compare the observer and camera views.
-5. Use **R / F** or the **Camera tilt** slider to frame the orange sculpture. Select **Capture photo**, then select its thumbnail under **Photos** to download it.
-6. Return over the home pad and press **L** to land. **Land descends at the current location**; it does not return to the pad automatically.
+4. Use the **arrow keys** to move and **A / D** to turn. Press **V** to switch to the drone camera.
+5. Use **R / F** to frame the orange sculpture. Press **C** to capture it. Open **Photo gallery** beside the shutter and select the thumbnail to download your shot.
+6. Press **V** again for the observer. Fly over a clear spot and press **L** to land. The drone descends at its current location.
 
-Takeoff starts the simulation automatically from the ground. Press **Space** to pause or resume. After a collision, select **Reset**, then **Take off** to try again.
+Press **Space** to pause or resume. After a collision, select **Reset flight**, then **Take off** to try again.
 
 ## Pair an Android phone
 
@@ -123,7 +127,7 @@ USB pairing bypasses the Wi-Fi network. The local server still runs on the Mac, 
 1. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) on the Mac, or use the copy installed by Android Studio.
 2. Enable **Developer options → USB debugging** on the phone. See [Android's USB connection instructions](https://developer.android.com/tools/adb#Enabling) if you need help finding the setting.
 3. Connect the phone with a data-capable USB cable. Unlock it and accept **Allow USB debugging?** if prompted.
-4. On the laptop, select **Pair phone**, choose **USB cable · no Wi-Fi**, and select **Connect USB phone**.
+4. On the laptop, open **Flight menu → Pair phone**, choose **USB cable · no Wi-Fi**, and select **Connect USB phone**.
 5. Wait for **USB connection ready**. Scan the QR code with the phone's camera or open the complete **Open on phone** URL in its browser, including the part after `#`.
 6. Rotate the phone to landscape. Leave both sticks centered and select **Enable controls**.
 7. Close the laptop pairing dialog. Pairing automatically selects **Phone** as the control source.
@@ -171,7 +175,7 @@ If the terminal reports `adb: command not found`, use the executable's full path
 
    To use port 8082 instead: `PORT=8082 npm run start:lan`.
 
-3. Open the simulator on the laptop, select **Pair phone**, and choose a **Wi-Fi** address from the **Connection** menu. If several addresses appear, choose the interface connected to the phone's network.
+3. On the laptop, open **Flight menu → Pair phone** and choose a **Wi-Fi** address from the **Connection** menu. If several addresses appear, choose the interface connected to the phone's network.
 4. Scan the QR code or open the displayed URL on the phone. Rotate to landscape and select **Enable controls**.
 5. Close the pairing dialog and select **Take off** on either device. No separate laptop start is needed for a grounded flight.
 
@@ -179,15 +183,15 @@ Allow the local Node server through the Mac firewall if prompted. Guest or class
 
 ### Pausing, resuming, and changing phones
 
-**Pause controls** on the phone disables its input and pauses the flight. The phone shows a **Game paused** prompt during an interrupted flight. To continue, center the sticks and select **Enable controls**, then **Resume game** on the phone. If the drone is grounded, select **Take off** on either device. **Start practice** on the laptop also resumes flight. Use this same sequence after a cable disconnect, connection loss, or either page being hidden. Return to the laptop page and close any open dialogs before resuming; a collision requires **Reset flight** on the laptop.
+**Pause controls** on the phone disables its input and pauses the flight. The phone shows a **Game paused** prompt during an interrupted flight. To continue, center the sticks and select **Enable controls**, then **Resume game** on the phone. If the drone is grounded, select **Take off** on either device. You can also select **Resume** on the laptop for an airborne flight. Use this same sequence after a cable disconnect, connection loss, or either page being hidden. Return to the laptop page and close any open dialogs before resuming; a collision requires **Reset flight** on the laptop.
 
 Brief network delays temporarily center the sticks instead of disabling controls. Input older than 250 ms is ignored; a 2-second input gap or 3-second lapse in laptop status pauses the flight. Previously enabled controls reconnect automatically with centered sticks when communication returns. Tap **Resume game** to continue a paused flight. **Pause controls** cancels automatic recovery; explicit pauses, hidden pages, and disconnected sockets still require **Enable controls**.
 
 Keep the phone awake. The controller requests a screen wake lock where supported; if it says **Set screen timeout manually**, adjust the phone's timeout. Plain HTTP over Wi-Fi cannot use this feature. **Fullscreen** on the phone hides browser controls where supported, and **Stick size** adjusts the touch areas.
 
-To replace the controlling phone, open **Pair phone** and select **Revoke phone & renew link**, then pair with the new QR code. A second phone cannot take over an occupied session. Reloading the laptop page retains pairing in the same tab and pauses controls. Links expire after 12 hours; after restarting the server or closing the laptop tab, use the current pairing link.
+To replace the controlling phone, open **Flight menu → Pair phone** and select **Revoke phone & renew link**, then pair with the new QR code. A second phone cannot take over an occupied session. Reloading the laptop page retains pairing in the same tab and pauses controls. Links expire after 12 hours; after restarting the server or closing the laptop tab, use the current pairing link.
 
-To return to keyboard practice, choose **Keyboard** in the laptop's **Controls** menu. Select **Take off** from the ground, or **Start practice** to resume an airborne flight.
+To return to keyboard practice, open **Flight menu → Controls** and choose **Keyboard**. Select **Take off** from the ground or **Resume** in the air.
 
 ## Controls
 
@@ -216,9 +220,9 @@ The action table below uses Mode 2.
 
 Movement follows the drone's heading. When the drone faces you, its rightward movement appears leftward in the fixed observer view. Releasing the sticks or movement keys commands a stop, with a short braking response into hover.
 
-**Speed limit** offers 5 m/s, 10 m/s, and the configured drone's maximum, omitting caps above that maximum. The helicopter also offers **20, 50, and 85 m/s**; 85 m/s matches the F1 car's maximum speed. This temporary cap does not change your saved settings. Maximum horizontal speed includes diagonal movement. The default trainer flies at up to 20 m/s, accelerates at 5 m/s², and brakes at 8 m/s², taking about four seconds to accelerate and 25 m to stop from full speed with centered sticks. Its manual climb and descent limits are 5 m/s; automatic takeoff and landing are slower.
+Open **Location** using the pin at the top left. **Speed limit** offers 5 m/s, 10 m/s, and the configured drone's maximum, omitting caps above that maximum. The helicopter also offers **20, 50, and 85 m/s**; 85 m/s matches the F1 car's maximum speed. This temporary cap does not change your saved settings. Maximum horizontal speed includes diagonal movement. The default trainer flies at up to 20 m/s, accelerates at 5 m/s², and brakes at 8 m/s², taking about four seconds to accelerate and 25 m to stop from full speed with centered sticks. Its manual climb and descent limits are 5 m/s; automatic takeoff and landing are slower.
 
-The sliders icon beside **Guide** opens **Drone parameters**. Choose the trainer, a commercial preset, **Tracking helicopter**, **Sikorsky S-70 Black Hawk**, or **Custom**, then adjust horizontal speed, independent climb and descent speeds, turn speed, acceleration, braking, camera tilt speed, and vertical field of view. **Apply settings** updates the simulation and saves the configuration in this browser. **Cancel** discards the draft, and **Restore trainer defaults** fills the draft with the original quadcopter profile. Opening setup or the guide pauses flight; close the dialog and explicitly resume when ready. Changing aircraft model resets the flight and tracking session at a clear launch point; photos remain in the gallery.
+To change aircraft or handling, open **Flight menu → Drone parameters**. Choose the trainer, a commercial preset, **Tracking helicopter**, **Sikorsky S-70 Black Hawk**, or **Custom**, then adjust horizontal speed, independent climb and descent speeds, turn speed, acceleration, braking, camera tilt speed, and vertical field of view. **Apply settings** updates the simulation and saves the configuration in this browser. **Cancel** discards the draft, and **Restore trainer defaults** fills the draft with the original quadcopter profile. Opening setup or the guide pauses flight; close the dialog and explicitly resume when ready. Changing aircraft model resets the flight and tracking session at a clear launch point; photos remain in the gallery.
 
 **Tracking helicopter** is a virtual assisted-flight aircraft modeled on the Airbus H125 for F1 tracking, with a three-blade main rotor (10.69 m diameter), two-blade tail rotor, curved landing skids, glazed cockpit, and underslung camera. It reaches **90 m/s (324 km/h)** with **20 m/s²** acceleration and **25 m/s²** braking, climbs at **15 m/s**, and descends at **10 m/s**. **Sikorsky S-70 Black Hawk** adds an unarmed utility helicopter preset based on [Sikorsky's S-70 dimensions](https://lockheedmartin.com/content/dam/lockheed-martin/rms/documents/black-hawk/9221_S-70_Brochure_2026_web.pdf#page=9), with a four-blade **16.36 m** main rotor, 20°-canted tail rotor, wheeled landing gear, twin engine nacelles, and a **74.5 m/s** cruise preset. Both helicopters use heading-aware ground clearance and multi-section rotor/tail collision envelopes, and automatically shift launch pads if a spot sits too close to trees or buildings. Editing any preset's parameters creates a custom profile while preserving the selected airframe after saving or reloading.
 
@@ -226,46 +230,43 @@ Commercial presets use the manufacturers' published unfolded dimensions and maxi
 
 The drone body banks during movement while the camera horizon stays level. Turning the drone changes camera heading; gimbal tilt changes its vertical angle independently. Takeoff and landing are automatic maneuvers; movement input resumes after takeoff finishes.
 
-Keyboard flight requires focus on the simulator, away from menus and sliders. The laptop's camera-tilt slider is disabled while **Phone** is selected.
+Click the flight view after using a menu or slider to restore keyboard focus. Click either gauge to open the **Camera tilt** slider. When **Phone** is selected, use the phone’s tilt buttons.
 
 ### Views and flight information
+
+Open **View settings** (the eye at the top right) to select an observer camera, arrange your views or change display options. **Observer only** with **Follow drone** is the default. **Observer aids** and **Thirds grid** are off by default.
 
 | Setting           | Use it to                                                                                                                                                                                      |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Fixed view        | Drag to orbit, Shift-drag or right-drag to pan, and scroll to zoom. The viewpoint stays where you leave it. On touch screens, use one finger to orbit and two fingers to pan or pinch to zoom. |
-| Follow drone      | Keep the observer camera near the drone as it moves.                                                                                                                                           |
+| Follow drone      | Track the drone. Drag to orbit and scroll to zoom. Use **Reset follow view** beside the camera selector to restore the chase view.                                                             |
 | Aircraft close-up | Orbit and zoom around the active aircraft while parked or in flight, with observer aids hidden for inspection.                                                                                 |
 | Map overview      | See the whole selected map from above, with north toward the top.                                                                                                                              |
 | Observer aids     | Show the ground grid, labels, flight trail, camera direction, and field-of-view outline.                                                                                                       |
 | Thirds grid       | Place subjects using a rule-of-thirds guide in the camera view.                                                                                                                                |
 | Campus trees      | Show or hide trees and their collisions across the Ateneo map. The setting is saved between visits.                                                                                            |
+| Camera inset      | Keep the observer view and add a small live camera preview.                                                                                                                                    |
 | Side by side      | Show both views with an adjustable divider. Drag the divider, or focus it and use arrow keys, to change the proportions. On narrow screens the views stack.                                    |
 | Stacked           | Arrange the observer above the camera with an adjustable horizontal divider.                                                                                                                   |
-| Camera only       | Practice from the drone camera with flight instruments fixed at the bottom.                                                                                                                    |
+| Camera only       | View the scene through the drone’s stabilized camera. Press **V** to switch between this and your previous layout.                                                                             |
 | Observer only     | Use the full workspace for the observer, with flight instruments and capture controls still available.                                                                                         |
-| Classic           | Use the original observer and camera sidebar arrangement, with flight instruments docked below the camera.                                                                                     |
-| Fullscreen        | Fill the window with flight views, compact instruments, and flight controls; restore the desktop workspace when you exit.                                                                      |
+| Classic           | Keep the observer and camera in separate areas with a dedicated camera sidebar.                                                                                                                |
+| Fullscreen        | Hide the browser controls where supported. The fullscreen button at the top right keeps your selected layout.                                                                                  |
 | Low graphics      | Disable shadows and reduce rendering resolution on slower hardware.                                                                                                                            |
 
-Select **Exit fullscreen** or press **Escape** to return to the normal layout. If native fullscreen is unavailable, the simulator expands within the browser panel instead.
+**Equalize views** gives each side of a split half the space. **Reset workspace** returns to the full-window follow view with the training aids and grid off. The browser saves your layout, divider positions and instrument transparency. Selecting **Exit fullscreen** or pressing **Escape** returns to the browser window.
 
-Fullscreen hides the title, location and layout bars, display settings, control-source selector, photos, and performance footer. When both views are active, the observer fills the screen and the 16:9 camera becomes an inset in the upper right. Camera-only and observer-only layouts keep their selected view. The floating console retains reset, play/pause, takeoff, landing, capture, flight status, exit, **Guide**, and drone parameters. Instruments start compact and can be expanded; exiting restores the desktop layout and instrument state. [Fullscreen preview](docs/images/fullscreen.png).
+In **Fixed view**, focus the observer and use **Alt + arrows** to pan, **Alt + Shift + arrows** to orbit and **Alt + plus/minus** to zoom. Unmodified arrow keys still fly the drone. Select **Reset fixed view** beside the camera selector to return to the launch viewpoint. You can switch away and back without losing adjustments. Changing locations resets the viewpoint.
 
-Desktop controls use icons in separate modules with raised buttons and recessed readouts. Hover or focus a control for its name and keyboard shortcut; display toggles are highlighted when active. The play/pause button starts or pauses practice. Flight status appears once in the layout bar, or in the floating fullscreen console; hover or focus it for the pause reason. A collision shows a persistent **Reset flight** prompt that returns the drone to the launch point. Location hints and camera specifications are available from the information icons.
+The compass shows the aircraft’s heading in degrees. **Speed** is horizontal speed in m/s. **Altitude** is height in meters above the ground directly below the aircraft. The gauge scales use the selected speed limit and map ceiling. Flying horizontally maintains world altitude, so clearance decreases over rising terrain.
 
-**Guide** is the labeled exception to the icon toolbar. Its Startup, Controls, Connection, and Layout tabs explain the station and include an **Open pairing** shortcut. The guide and parameter dialogs stay accessible on narrow screens and in fullscreen. Escape closes a dialog first, preserving expanded fullscreen.
+Click either gauge for **Flight details**. Vertical speed is positive while climbing. Distance from launch measures horizontal distance to the pad. Camera tilt ranges from −90° to +20°. Toggle **Transparent instrument panel** to change the gauge background.
 
-The fixed observer also supports keyboard adjustment: focus the observer and use **Alt + arrows** to pan, **Alt + Shift + arrows** to orbit, and **Alt + plus/minus** to zoom. Unmodified arrow keys still fly the drone. **Reset fixed view** beside the camera menu restores the launch viewpoint. Switching to Follow or Overview and back preserves your adjustments; changing the map or launch location resets the viewpoint for that location.
-
-The layout icons select the viewing arrangement. **Equalize views** gives both views equal space; **Reset workspace** restores the default side-by-side layout and instrument settings. The drone camera keeps a 16:9 frame as the views resize, matching exported photos.
-
-The **Flight** instrument panel is fixed to the bottom of the workspace; desktop Classic keeps it beneath the camera. In fullscreen, flight controls sit above the data strip. The half-filled circle switches between a translucent glass display and an opaque panel; the chevron collapses or expands the instruments. A collapsed panel keeps live altitude, speed, and heading visible, while hiding gimbal and vertical-speed details. Layout, divider proportions, transparency, and collapse state are saved in this browser. Instruments remain anchored when the window resizes or fullscreen changes.
-
-**Altitude · AGL** is height above the drone's resting position on the ground directly below it, **Ground speed** is horizontal speed, **Heading** is the drone's direction in degrees, and **Gimbal tilt** is the camera's vertical angle, from −90° to +20°. **V/S** shows vertical speed, positive while climbing. The altitude and speed scales show their values relative to the map ceiling and selected speed limit. Flying horizontally maintains world altitude, so clearance decreases over rising terrain. Takeoff climbs 3 m above the launch point; landing follows the local terrain.
+To clear the view, press **H** or choose **Flight menu → Hide instruments & controls**. Press **H** again or move the pointer and select **Show controls** to bring them back. **Escape** dismisses an open panel or dialog. **?** opens the Controls tab of the guide and pauses practice.
 
 ### Practice maps
 
-Use **Map** above the views to choose **Practice park**, **Rally circuit · Tracking**, **Silverstone · Formula One**, or **Ateneo de Manila · Loyola Heights**. All maps have a **300 m** simulator ceiling. The park has a **240 × 240 m** flight area and the rally stage has a **340 × 280 m** flight area. Silverstone has an approximate full-size **5.891 km** GP lap with **1 km of open approach space beyond the circuit on every side**. The Ateneo flight area spans **2,650 × 2,200 m** with clipped corners. The launch sites are on campus. Fly west over [Katipunan Avenue](docs/images/ateneo-katipunan.png) or east across the [Marikina River](docs/images/ateneo-marikina.png) without changing maps.
+Open **Location → Map** to choose **Practice park**, **Rally circuit · Tracking**, **Silverstone · Formula One**, or **Ateneo de Manila · Loyola Heights**. All maps have a **300 m** simulator ceiling. The park has a **240 × 240 m** flight area and the rally stage has a **740 × 680 m** flight area. Silverstone has an approximate full-size **5.891 km** GP lap with **1 km of open approach space beyond the circuit on every side**. The Ateneo flight area spans **2,650 × 2,200 m** with clipped corners. The launch sites are on campus. Fly west over [Katipunan Avenue](docs/images/ateneo-katipunan.png) or east across the [Marikina River](docs/images/ateneo-marikina.png) without changing maps.
 
 In the park, the route menu offers **Sculpture plaza** for free flight and three obstacle courses:
 
@@ -283,11 +284,11 @@ Choose **Rally circuit · Tracking** to practice keeping a moving subject in fra
 
 Choose **Silverstone · Formula One** for a red open-wheel car with slick tires, front and rear wings, a cockpit and halo. The asphalt circuit includes red and white curbs, runoff, the pit lane, an illustrative Silverstone Wing, grandstands, and labels covering the 18 GP corners. The centreline is approximated from [Silverstone's published circuit map](https://www.silverstone.co.uk/sites/default/files/pdf/British%20Grand%20Prix%202025%20Map.pdf) and uniformly scaled to the [FIA's 5.891 km circuit length](https://www.fia.com/system/files/decision-document/2025_silverstone_event_-_circuit_map_-_silverstone_2025.pdf); corner radii, scenery, and the **30–85 m/s (108–306 km/h)** speed profile are illustrative. Launch beside Hamilton Straight. Use **Map overview** to learn the route, then climb for a wide view and anticipate each pass. Select **Tracking helicopter** to keep pace with the car and use the surrounding open area for approaches and wide turns. Tracking feedback, pausing, reset, phone controls and photo capture work as in the rally stage. The car and modeled structures are collision obstacles.
 
-On the campus, **Photo spot** offers 18 views. Start at **Science Education Complex** to see the curved covered walk, classroom wings, and brick stair towers. Select **Matteo Ricci Hall** to face the other way from the same field. **Gonzaga Hall** starts in the Zen Garden and **Faura Hall** starts beside Red Brick Road. You can also start at **Xavier Hall, Church of the Gesù, Areté, Rizal Library, Blue Eagle Gym, Manila Observatory, Horacio de la Costa Hall, Ricardo & Rosita Leong Hall, or JG School of Management**.
+On the campus, **Launch location** offers 18 views. Start at **Science Education Complex** to see the curved covered walk, classroom wings, and brick stair towers. Select **Matteo Ricci Hall** to face the other way from the same field. **Gonzaga Hall** starts in the Zen Garden and **Faura Hall** starts beside Red Brick Road. You can also start at **Xavier Hall, Church of the Gesù, Areté, Rizal Library, Blue Eagle Gym, Manila Observatory, Horacio de la Costa Hall, Ricardo & Rosita Leong Hall, or JG School of Management**.
 
 Five spots cover the **University Residence Halls (URH)**. Start at **Cervini Hall** or **Eliazo Hall** to compare the terracotta screens and entrance canopies. **University Dormitory · North Tower** looks across the drop-off from beside the recreation room. **University Dormitory · South Tower** looks toward the lobby from the parking area. Select **International Residence Halls** for the curved façade facing Cervini Field. The court at Cervini and the lightwells in both towers are open from above.
 
-Each launch checks for clearance and a line of sight at a 3 m hover. The Gesù and Blue Eagle Gym spots start on the centerline of the main entrance with the camera tilted up to frame the façade. Pads and amber exercise markers are simulator additions. Switching maps or spots pauses and resets the flight. Existing photos stay in the gallery. Enable phone control again after changing locations. Reset returns to the selected spot.
+Each launch checks for clearance and a line of sight at a 3 m hover. The Gesù and Blue Eagle Gym spots start on the centerline of the main entrance with the camera tilted up to frame the façade. Pads and amber exercise markers are simulator additions. Switching maps or spots pauses and resets the flight. Existing photos stay in the gallery. Enable phone control again after changing locations. **Flight menu → Reset flight** returns to the selected spot.
 
 The campus uses mapped building footprints, paths, roads, and fields in a WGS84 local meter projection. **One scene unit is one meter**, horizontally and vertically, with no terrain exaggeration. Each aircraft uses its own published unfolded dimensions (for example, **0.326 × 0.2588 × 0.1058 m** for the trainer and [DJI Air 3](https://www.dji.com/air-3/specs), **10.69 m** main rotor for the H125 tracking helicopter, and **16.36 m** main rotor for the Sikorsky S-70 Black Hawk). Collision checks use each aircraft's physical envelope (with heading-aware rotor and tail sections on helicopters) and subdivide fast movement to detect thin obstacles.
 
@@ -331,11 +332,11 @@ The bundled [elevation dataset](public/data/ateneo-elevation.json) uses SRTM dat
 
 ## Photos
 
-Select **Capture photo**, press **C**, or use the phone shutter while practice is running. Each capture appears under **Photos** on the laptop. Select a thumbnail to download its **1280 × 720 PNG**.
+Select **Capture photo**, press **C**, or use the phone shutter while practice is running. Open **Photo gallery** beside the laptop shutter and select a thumbnail to download its **1280 × 720 PNG**.
 
 Photos contain only the drone camera image. The drone model, observer aids, thirds grid, crosshair, and interface labels are excluded.
 
-The gallery keeps the six most recent captures in memory. **Download any photos you want to keep before reloading or closing the laptop tab.** Resetting the flight preserves the current gallery; photos are not automatically written to disk or uploaded.
+The gallery keeps the six most recent captures in memory. **Download your favorites before switching to Flight Rush, leaving the page or reloading.** Resetting the flight and changing maps preserve the gallery. Takeoff never uploads photos or saves them to disk automatically.
 
 ## Troubleshooting
 
@@ -347,11 +348,11 @@ The gallery keeps the six most recent captures in memory. **Download any photos 
 | ADB is missing or no phone is found                    | Install Platform-Tools or set `ADB_PATH`. Check USB debugging and try a data-capable cable. If several USB devices are attached, leave only the intended phone connected.                                                                                        |
 | No Wi-Fi option, or Wi-Fi will not connect             | Start with `npm run start:lan`, reload the laptop page, and pair using its Wi-Fi URL. Check the chosen network address and firewall. Networks with client isolation may require USB instead.                                                                     |
 | Paired, but the sticks do nothing                      | Select **Enable controls** on the phone, then **Resume game** for an interrupted flight or **Take off** from the ground. Confirm **Controls** is set to **Phone** and that takeoff has finished.                                                                 |
-| Keyboard keys do nothing                               | Select **Keyboard**, start practice, and return focus from a menu or slider to the simulator.                                                                                                                                                                    |
-| Flight pauses after switching tabs or disconnecting    | Return to both pages and close open laptop dialogs. For phone control, select **Enable controls**, then **Resume game** on the phone. For keyboard control, select **Start practice** on the laptop.                                                             |
-| Collision prevents resuming                            | Select **Reset**. For phone control, enable its controls again before selecting **Start practice**.                                                                                                                                                              |
+| Keyboard keys do nothing                               | Choose **Flight menu → Controls → Keyboard**, click the flight view and select **Take off** or **Resume**.                                                                                                                                                       |
+| Flight pauses after switching tabs or disconnecting    | Return to both pages and close open laptop dialogs. For phone control, select **Enable controls**, then **Resume game** on the phone. For keyboard control, select **Resume** on the laptop.                                                                     |
+| Collision prevents resuming                            | Select **Reset flight**. If you use a phone, enable its controls again. Then select **Take off**.                                                                                                                                                                |
 | Pairing link is rejected or another phone is connected | Select **Revoke phone & renew link** and pair using the new code.                                                                                                                                                                                                |
-| Rendering is slow                                      | Enable **Low graphics** and close other demanding applications. If the browser reports a lost graphics context, reload and pair again.                                                                                                                           |
+| Rendering is slow                                      | Enable **View settings → Low graphics** and close other demanding applications. If the browser reports a lost graphics context, reload and pair again.                                                                                                           |
 
 ## Current scope
 

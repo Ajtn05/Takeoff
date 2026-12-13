@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openFlightDialog, openPanel } from './helpers';
 
 for (const mode of ['practice', 'game']) {
   test(`${mode} supports keyboard flight when pairing is unavailable and can renew the link`, async ({
@@ -29,7 +30,8 @@ for (const mode of ['practice', 'game']) {
       });
     }
 
-    await page.locator('#pair').click();
+    if (mode === 'practice') await openFlightDialog(page, 'Pair phone');
+    else await page.locator('#pair').click();
     await expect(page.locator('#pair-state')).toHaveText('Pairing unavailable');
     await expect(page.locator('#pair-url')).toHaveValue('');
     await expect(page.locator('#revoke')).toHaveText('Retry pairing');
@@ -55,7 +57,7 @@ test('the same phone stays paired through game, menu, practice, and reload', asy
     if (new URL(request.url()).pathname === '/api/session' && request.method() === 'POST')
       createdSessions++;
   });
-  await page.goto('/');
+  await page.goto('/menu');
   await page.getByRole('link', { name: 'Play game', exact: true }).click();
   await page.locator('#pair').click();
   await expect(page.locator('#pair-url')).not.toHaveValue('');
@@ -104,11 +106,12 @@ test('the same phone stays paired through game, menu, practice, and reload', asy
     await expect(page.locator('#source')).toHaveValue('phone');
     await expect(page.locator('#connection-status')).toContainText('Phone paired');
     await expect(phone.locator('#enable')).toHaveText('Enable controls');
-    await page.locator('#pair').click();
+    await openFlightDialog(page, 'Pair phone');
     await expect(page.locator('#pair-url')).toHaveValue(url);
     await expect(page.locator('#connection-path')).toHaveValue(path);
     await page.locator('#close-pair').click();
 
+    await openPanel(page, 'menu');
     await page.getByRole('link', { name: 'Takeoff main menu', exact: true }).click();
     await expect(phone.locator('#phone-message')).toContainText('Your phone stays paired');
     await page.getByRole('link', { name: 'Play game', exact: true }).click();
@@ -132,7 +135,7 @@ test('a saved pairing invalidated by a server restart is replaced automatically'
   page,
 }) => {
   await page.goto('/practice');
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#pair-url')).not.toHaveValue('');
   const oldUrl = await page.locator('#pair-url').inputValue();
   await page.evaluate(() => {
@@ -141,7 +144,7 @@ test('a saved pairing invalidated by a server restart is replaced automatically'
     sessionStorage.setItem('takeoff-phone-session', JSON.stringify(saved));
   });
   await page.reload();
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#pair-url')).not.toHaveValue('');
   await expect(page.locator('#pair-url')).not.toHaveValue(oldUrl);
   await expect(page.locator('#revoke')).toHaveText('Revoke phone & renew link');

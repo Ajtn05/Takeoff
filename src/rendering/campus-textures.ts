@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 
-// Vite fingerprints the files, but the park and the controller never need
-// to download or decode them. Reuse the same textures across campus visits.
+// Share the park finishes with campus. The controller never downloads them.
 const sources = {
   sky: new URL('./textures/daylight.webp', import.meta.url),
   palm: new URL('./textures/palm.webp', import.meta.url),
@@ -39,28 +38,34 @@ async function loadHorizon() {
   campusTextures.horizon = profile;
 }
 
+async function loadFinish(key: Finish) {
+  if (campusTextures[key]) return;
+  const texture = await new THREE.TextureLoader().loadAsync(sources[key].href);
+  texture.name = key;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = key === 'sky' || key === 'leaves' ? 1 : 4;
+  const repeat = scale[key];
+  if (repeat) {
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(...repeat);
+  } else if (key === 'sky') texture.wrapS = THREE.RepeatWrapping;
+  campusTextures[key] = texture;
+}
+
+export async function loadParkTextures() {
+  // Missing finishes should never prevent keyboard flight.
+  const finishes: Finish[] = ['grass', 'leaves', 'bark', 'concrete', 'plaster'];
+  await Promise.allSettled(finishes.map(loadFinish));
+}
+
 export function loadCampusTextures(): Promise<void> {
   if (!loading) {
-    const loader = new THREE.TextureLoader();
-    loading = Promise.all([
-      loadHorizon(),
-      ...(Object.keys(sources) as Finish[]).map(async (key) => {
-        if (campusTextures[key]) return;
-        const texture = await loader.loadAsync(sources[key].href);
-        texture.name = key;
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = key === 'sky' || key === 'leaves' ? 1 : 4;
-        const repeat = scale[key];
-        if (repeat) {
-          texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-          texture.repeat.set(...repeat);
-        } else if (key === 'sky') texture.wrapS = THREE.RepeatWrapping;
-        campusTextures[key] = texture;
-      }),
-    ]).then(() => {}).catch(() => {
-      loading = undefined;
-      throw new Error('Could not load the campus textures. Try again.');
-    });
+    loading = Promise.all([loadHorizon(), ...(Object.keys(sources) as Finish[]).map(loadFinish)])
+      .then(() => {})
+      .catch(() => {
+        loading = undefined;
+        throw new Error('Could not load the campus textures. Try again.');
+      });
   }
   return loading;
 }

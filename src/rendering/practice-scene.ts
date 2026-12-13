@@ -3,6 +3,7 @@ import type { TrainingEnvironment } from './training-environment';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PRACTICE_COURSES } from '../maps/practice';
 import { translationMarker } from '../maps/maps';
+import { landingPad } from './landing-pad';
 import { terrainSurface } from './terrain';
 
 export function buildCourses(environment: TrainingEnvironment): void {
@@ -57,7 +58,7 @@ export function buildCourses(environment: TrainingEnvironment): void {
           gate.kind === 'passage' ? y + 0.65 : y + gate.height / 2 + 0.65,
           z + Math.cos(gate.heading) * front,
         ],
-        1.8,
+        0.72,
         false,
       );
     });
@@ -151,6 +152,8 @@ export function buildPracticeAids(environment: TrainingEnvironment): void {
         aids,
       ).castShadow = false;
     }
+  } else if (environment.map.id === 'park' && !environment.spot.courseId) {
+    aids.add(landingPad(x, z));
   } else {
     const pad = environment.mesh(
       new THREE.CylinderGeometry(2.3, 2.3, 0.005, 48),

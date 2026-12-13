@@ -16,6 +16,7 @@ const COMPASS_HEADINGS = [
 interface InstrumentReadings {
   status: Telemetry;
   verticalSpeed: number;
+  homeDistance: number;
   ceiling: number;
   speedLimit: number;
   source: 'keyboard' | 'phone';
@@ -24,90 +25,136 @@ interface InstrumentReadings {
   fps: number;
 }
 
-export function bindFlightInstruments(root: HTMLElement): (readings: InstrumentReadings) => void {
+export function bindFlightInstruments(root: HTMLElement) {
   const getElement = elementLookup(root);
-  const cache = new Map<string, string>();
-  const setHtml = (id: string, value: string) => {
-    if (cache.get(id) === value) return;
-    cache.set(id, value);
-    getElement(id).innerHTML = value;
-  };
   const setText = (id: string, value: string) => {
-    if (cache.get(id) === value) return;
-    cache.set(id, value);
-    getElement(id).textContent = value;
+    const element = getElement(id);
+    if (element.textContent !== value) element.textContent = value;
   };
-  const setWidth = (id: string, value: string) => {
-    if (cache.get(id) === value) return;
-    cache.set(id, value);
-    getElement(id).style.width = value;
+  const dial = (id: string) => {
+    const scale = getElement(id + '-scale');
+    const needle = getElement(id + '-needle');
+    let lastFraction = -1;
+    return (value: number, limit: number) => {
+      setText(id, value.toFixed(1));
+      const fraction = Math.min(1, Math.max(0, value / limit));
+      if (lastFraction === fraction) return;
+      lastFraction = fraction;
+      scale.style.strokeDashoffset = String(100 - fraction * 100);
+      needle.style.transform = `rotate(${fraction * 240 - 120}deg)`;
+    };
   };
-  return ({ status, verticalSpeed, ceiling, speedLimit, source, blocked, framed, fps }) => {
-    setHtml('altitude', `${status.altitude.toFixed(1)} <small>m</small>`);
-    setHtml('speed', `${status.speed.toFixed(1)} <small>m/s</small>`);
-    setHtml(
-      'heading',
-      `${Math.round(status.heading).toString().padStart(3, '0')} <small>°</small>`,
+  const altitude = dial('altitude');
+  const speed = dial('speed');
+  const statusBadge = getElement('flight-status');
+  const gimbal = getElement<HTMLInputElement>('gimbal');
+  const pause = getElement<HTMLButtonElement>('pause');
+  const takeoff = getElement<HTMLButtonElement>('takeoff');
+  const land = getElement<HTMLButtonElement>('land');
+  const resume = getElement<HTMLButtonElement>('resume');
+  const capture = getElement<HTMLButtonElement>('capture');
+  let controlSource: InstrumentReadings['source'] | undefined;
+  const updateShortcuts = (source: InstrumentReadings['source']) => {
+    if (source === controlSource) return;
+    controlSource = source;
+    const onPhone = source === 'phone';
+    for (const [button, key] of [
+      [takeoff, 'T'],
+      [land, 'L'],
+      [capture, 'C'],
+    ] as const) {
+      if (onPhone) button.removeAttribute('aria-keyshortcuts');
+      else button.setAttribute('aria-keyshortcuts', key);
+      const hint = button.querySelector('kbd');
+      if (hint) hint.hidden = onPhone;
+    }
+    capture.dataset.tooltip = onPhone ? 'Capture photo' : 'Capture photo · C';
+    gimbal.disabled = onPhone;
+    setText(
+      'gimbal-hint',
+      onPhone ? 'Use your phone to tilt the camera.' : 'Use R and F to tilt the camera.',
     );
-    setHtml('gimbal-value', `${Math.round(status.gimbal)} <small>°</small>`);
-    const compass = COMPASS_HEADINGS[Math.round(status.heading / 45) % 8];
-    if (cache.get('heading-title') !== compass) {
-      cache.set('heading-title', compass);
-      getElement('heading').title = compass;
-    }
-    setWidth('altitude-scale', `${Math.min(100, (status.altitude / ceiling) * 100).toFixed(1)}%`);
-    setWidth('speed-scale', `${Math.min(100, (status.speed / speedLimit) * 100).toFixed(1)}%`);
+  };
+  const framing = getElement('framing');
+  const tape = getElement('compass-tape');
+  let lastHeading = NaN;
+  const orient = (degrees: number) => {
+    if (degrees === lastHeading) return;
+    lastHeading = degrees;
+    const bearing = ((degrees % 360) + 360) % 360;
+    const rounded = Math.round(bearing) % 360;
+    tape.style.transform = `translateX(${-bearing * 4}px)`;
+    setText('heading', `${String(rounded).padStart(3, '0')}°`);
+    const compass = COMPASS_HEADINGS[Math.round(bearing / 45) % 8];
+    if (getElement('heading').title !== compass) getElement('heading').title = compass;
+  };
+  const render = ({
+    status,
+    verticalSpeed,
+    homeDistance,
+    ceiling,
+    speedLimit,
+    source,
+    blocked,
+    framed,
+    fps,
+  }: InstrumentReadings) => {
+    altitude(status.altitude, ceiling);
+    speed(status.speed, speedLimit);
+    const tilt = `${Math.round(status.gimbal)}°`;
+    setText('gimbal-value', tilt);
+    setText('camera-tilt', tilt);
     setText('vertical-speed', `${verticalSpeed >= 0 ? '+' : ''}${verticalSpeed.toFixed(1)}`);
-    const gimbalInput = getElement<HTMLInputElement>('gimbal');
-    const gimbalStr = String(status.gimbal);
-    if (gimbalInput.value !== gimbalStr) gimbalInput.value = gimbalStr;
-    gimbalInput.disabled = source === 'phone';
-    const pauseButton = getElement<HTMLButtonElement>('pause');
-    const pauseKey = status.paused ? 'play' : 'pause';
-    if (cache.get('pause-btn') !== pauseKey) {
-      cache.set('pause-btn', pauseKey);
-      setIconButton(
-        pauseButton,
-        pauseKey,
-        status.paused ? 'Start practice' : 'Pause practice',
-        `${status.paused ? 'Start practice' : 'Pause practice'} · Space`,
-      );
-      pauseButton.setAttribute('aria-pressed', String(!status.paused));
+    setText('home-distance', homeDistance.toFixed(0));
+    if (gimbal.valueAsNumber !== Math.round(status.gimbal))
+      gimbal.valueAsNumber = Math.round(status.gimbal);
+    updateShortcuts(source);
+    const { mode, paused } = status;
+    const grounded = mode === 'grounded';
+    const collided = mode === 'collided';
+    const pauseLabel = paused
+      ? grounded
+        ? 'Start practice'
+        : 'Resume practice'
+      : 'Pause practice';
+    if (pause.getAttribute('aria-label') !== pauseLabel || !pause.dataset.icon) {
+      setIconButton(pause, paused ? 'play' : 'pause', pauseLabel, `${pauseLabel} · Space`);
+      pause.setAttribute('aria-pressed', String(!paused));
     }
-    pauseButton.disabled = status.paused && blocked;
-    const flightLabel =
-      status.mode === 'collided'
-        ? 'Collision'
-        : status.paused
+    pause.disabled = paused && blocked;
+    const flightLabel = collided
+      ? 'Collision'
+      : paused && blocked && source === 'phone'
+        ? 'Enable phone controls'
+        : paused && !grounded
           ? 'Paused'
           : {
-              grounded: 'Grounded',
+              grounded: 'On ground',
               'taking-off': 'Taking off',
               flying: 'Flying',
               landing: 'Landing',
-            }[status.mode];
-    const statusBadge = getElement('flight-status');
-    const pausedStr = String(status.paused);
-    if (statusBadge.dataset.paused !== pausedStr) statusBadge.dataset.paused = pausedStr;
-    if (statusBadge.dataset.mode !== status.mode) statusBadge.dataset.mode = status.mode;
-    const tooltip = `${flightLabel} · ${status.reason}`;
-    if (statusBadge.dataset.tooltip !== tooltip) statusBadge.dataset.tooltip = tooltip;
+            }[mode];
+    if (statusBadge.dataset.paused !== String(paused)) statusBadge.dataset.paused = String(paused);
+    if (statusBadge.dataset.mode !== mode) statusBadge.dataset.mode = mode;
+    if (statusBadge.title !== status.reason) statusBadge.title = status.reason;
     setText('flight-state', flightLabel);
     setText('pause-reason', status.reason);
-    getElement<HTMLButtonElement>('takeoff').disabled = status.mode !== 'grounded' || blocked;
-    getElement<HTMLButtonElement>('land').disabled = status.paused || status.mode !== 'flying';
-    getElement<HTMLButtonElement>('capture').disabled = status.paused || status.mode === 'collided';
-    const framedStr = String(framed);
-    if (cache.get('framed') !== framedStr) {
-      cache.set('framed', framedStr);
-      const framingEl = getElement('framing');
-      framingEl.title = framed ? 'Subject in frame' : 'Subject not framed';
-      framingEl.setAttribute('aria-label', framingEl.title);
-      framingEl.classList.toggle('framed', framed);
+    takeoff.hidden = !grounded;
+    takeoff.disabled = !grounded || blocked;
+    resume.hidden = !paused || grounded || collided;
+    resume.disabled = blocked;
+    land.hidden = grounded || paused || collided;
+    land.disabled = paused || mode !== 'flying';
+    capture.disabled = paused || collided;
+    if (framing.classList.contains('framed') !== framed) {
+      framing.title = framed ? 'Subject in frame' : 'Subject not framed';
+      framing.setAttribute('aria-label', framing.title);
+      framing.classList.toggle('framed', framed);
     }
     setText(
       'performance',
       `${fps} FPS · 60 Hz simulation${source === 'phone' ? ` · receipt → frame ${Math.round(status.receiptToFrameMs)} ms` : ''}`,
     );
   };
+  return { orient, render };
 }

@@ -2,7 +2,7 @@ import { icon } from '../icons';
 import { html } from '../markup';
 
 export function takeoffWordmark(): string {
-  return html`<a class="takeoff-wordmark" href="/" aria-label="Takeoff main menu">
+  return html`<a class="takeoff-wordmark" href="/menu" aria-label="Takeoff main menu">
     ${icon('aids')} TAKEOFF
   </a>`;
 }

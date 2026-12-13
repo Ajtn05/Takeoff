@@ -8,7 +8,7 @@ export function bindGuide(
   const getElement = elementLookup(root);
   const guide = getElement<HTMLDialogElement>('guide-dialog');
   getElement('guide').onclick = () => {
-    pause('Guide open. Close it, then start practice to resume.');
+    pause('Close the guide before resuming.');
     guide.showModal();
   };
   getElement('close-guide').onclick = () => guide.close();

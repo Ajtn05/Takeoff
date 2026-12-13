@@ -42,7 +42,7 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
     describe();
   };
   getElement('drone-parameters').onclick = () => {
-    options.pause('Drone parameters open. Apply or cancel, then start practice to resume.');
+    options.pause('Apply or cancel your changes before resuming.');
     draft = { ...options.settings().profile };
     aircraft = selectedAircraft(options.settings());
     render();

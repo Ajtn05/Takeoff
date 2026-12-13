@@ -61,7 +61,7 @@ export class SceneBuilder {
     position: [number, number, number],
     parent: THREE.Object3D = this.group,
   ): THREE.Mesh {
-    if (geometry instanceof THREE.BoxGeometry) finishBox(geometry,color);
+    if (geometry instanceof THREE.BoxGeometry) finishBox(geometry, color);
     const mesh = new THREE.Mesh(geometry, this.material(color));
     mesh.position.set(...position);
     mesh.castShadow = mesh.receiveShadow = true;
@@ -84,24 +84,27 @@ export class SceneBuilder {
     parent: THREE.Object3D = this.group,
   ) {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
+    // Two-digit course markers need a larger type size and less empty space
+    // than the wide landmark signs, especially in the follow camera.
+    const compact = /^\d{2}$/.test(text);
+    canvas.width = compact ? 160 : 512;
     canvas.height = 100;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#12282edd';
+    ctx.fillStyle = compact ? '#0e1b29ed' : '#12282edd';
     ctx.beginPath();
-    ctx.roundRect(0, 0, 512, 100, 18);
+    ctx.roundRect(0, 0, canvas.width, canvas.height, 18);
     ctx.fill();
-    ctx.font = 'bold 32px sans-serif';
-    ctx.fillStyle = '#d8f3e8';
+    ctx.font = compact ? 'bold 62px sans-serif' : 'bold 32px sans-serif';
+    ctx.fillStyle = compact ? '#ffffff' : '#d8f3e8';
     ctx.textAlign = 'center';
-    ctx.fillText(text, 256, 62);
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: !observerOnly }),
-    );
+    ctx.fillText(text, canvas.width / 2, compact ? 72 : 62);
+    const map = new THREE.CanvasTexture(canvas);
+    if (compact) map.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: !observerOnly }));
     // Labels are annotations, so camera direction and framing rays pass through them.
     sprite.raycast = () => {};
     sprite.position.set(...position);
-    sprite.scale.set(width, width / 5, 1);
+    sprite.scale.set(width, (width * canvas.height) / canvas.width, 1);
     sprite.layers.set(observerOnly ? 2 : 0);
     parent.add(sprite);
   }

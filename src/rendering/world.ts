@@ -144,7 +144,7 @@ export class TrainingWorld {
   private scratchDelta = new THREE.Vector3();
   private scratchDirNorm = new THREE.Vector3();
   onFollowCustomChange?: (custom: boolean) => void;
-  private _aids = true;
+  private _aids = false;
   private dirty = true;
   private lastRenderX = NaN;
   private lastRenderY = NaN;
@@ -197,7 +197,7 @@ export class TrainingWorld {
     private observerView: HTMLElement,
     private cameraView: HTMLElement,
   ) {
-    this.flightPanel = stage.querySelector<HTMLElement>('#flight-panel');
+    this.flightPanel = stage.parentElement!.querySelector<HTMLElement>('#flight-panel');
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -237,10 +237,6 @@ export class TrainingWorld {
         if (!wasCustom) this.onFollowCustomChange?.(true);
       }
     });
-    // Header controls do not start camera drags.
-    observerView
-      .querySelector('.view-heading')!
-      .addEventListener('pointerdown', (event) => event.stopPropagation());
     observerView.addEventListener('keydown', (event) => {
       if (event.target !== observerView || this.observerMode !== 'fixed' || !event.altKey) return;
       if (event.code.startsWith('Arrow')) {
@@ -353,8 +349,7 @@ export class TrainingWorld {
     this.cachedStageRect = this.stage.getBoundingClientRect();
     this.cachedObsRect = this.observerView.getBoundingClientRect();
     this.cachedCamRect = this.cameraView.getBoundingClientRect();
-    const panel = this.flightPanel ?? this.stage.querySelector<HTMLElement>('#flight-panel');
-    this.flightPanel = panel;
+    const panel = this.flightPanel;
     this.cachedPanelRect = panel ? panel.getBoundingClientRect() : undefined;
     if (
       this.cachedStageW !== this.lastStageW ||
@@ -391,12 +386,22 @@ export class TrainingWorld {
     const traffic = this.environment.traffic;
     const compile = () => {
       this.renderer.compile(this.scene, this.observer);
+      // Offscreen capture uses a different output color space. Compile that
+      // variant on the ground, even when the drone camera has no viewport.
+      const previous = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.photoBuffer());
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } finally {
+        this.renderer.setRenderTarget(previous);
+      }
     };
     if (traffic) traffic.withMaterialsVisible(compile);
     else compile();
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
     const changed = this.map !== map;
+    if (changed && this.map.id === 'ateneo') this.districtShadows.dispose();
     this.map = map;
     this.spot = spot;
     this.environment.setMap(map, spot);
@@ -407,11 +412,9 @@ export class TrainingWorld {
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.resetTrail();
     const campus = map.id === 'ateneo';
-    if (changed) {
-      if (campus) {
-        this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
-        this.districtShadows.dirty = true;
-      } else this.districtShadows.dispose();
+    if (changed && campus) {
+      this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
+      this.districtShadows.dirty = true;
     }
     this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
     this.scene.environment = campus ? this.daylight!.reflection.texture : null;
@@ -419,10 +422,11 @@ export class TrainingWorld {
     this.sun.color.set(campus ? '#fff0d7' : '#fff1d1');
     this.sun.intensity = campus ? 3.15 : 2.2;
     this.hemisphere.color.set(campus ? '#c6defc' : '#dceaff');
-    this.hemisphere.groundColor.set(campus ? '#b4ab94' : '#647147');
+    this.hemisphere.groundColor.set(campus ? '#b4ab94' : map.id === 'park' ? '#aaa497' : '#647147');
     this.hemisphere.intensity = campus ? 1.45 : 1.4;
-    this.sun.shadow.bias = campus ? -0.00012 : -0.001;
-    this.sun.shadow.normalBias = campus ? 0.075 : 0;
+    const park = map.id === 'park';
+    this.sun.shadow.bias = campus ? -0.00012 : park ? -0.000035 : -0.001;
+    this.sun.shadow.normalBias = campus ? 0.075 : park ? 0.004 : 0;
     this.sun.shadow.radius = campus ? 1.45 : 1;
     this.renderer.domElement.setAttribute(
       'aria-label',
@@ -432,17 +436,18 @@ export class TrainingWorld {
     this.observerControls.maxDistance = silverstone ? 10000 : 2500;
     this.scene.fog = campus
       ? new THREE.FogExp2(CAMPUS_HAZE, 0.00092)
-      : new THREE.Fog(HORIZON, silverstone ? 2400 : 400, silverstone ? 6500 : 1500);
+      : new THREE.Fog(HORIZON, silverstone ? 2400 : park ? 30 : 400, silverstone ? 6500 : 1500);
     this.camera.far = silverstone ? 8000 : campus ? 3800 : 2500;
     this.camera.updateProjectionMatrix();
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
     this.positionSun(spot.pad.x, map.ground(spot.pad.x, spot.pad.z), spot.pad.z);
+    const shadowRadius = park ? 36 : 100;
     Object.assign(this.sun.shadow.camera, {
-      left: -100,
-      right: 100,
-      top: 100,
-      bottom: -100,
+      left: -shadowRadius,
+      right: shadowRadius,
+      top: shadowRadius,
+      bottom: -shadowRadius,
       near: 1,
     });
     this.sun.shadow.camera.updateProjectionMatrix();
@@ -491,7 +496,7 @@ export class TrainingWorld {
     target = this.scratchFollowFocus,
   ): THREE.Vector3 {
     const helicopter = isHelicopter(this.model);
-    return target.set(s.x, s.y - (helicopter ? 0.16 * envelope.radius : 0), s.z);
+    return target.set(s.x, s.y + (helicopter ? -0.16 * envelope.radius : 0.1), s.z);
   }
   private defaultFollowPosition(
     s: DroneState,
@@ -499,11 +504,20 @@ export class TrainingWorld {
     target = this.scratchFollowDesired,
   ): THREE.Vector3 {
     const helicopter = isHelicopter(this.model);
-    const distance = helicopter ? envelope.radius * 2.55 : 4.5;
+    // Start close to the pad, then widen smoothly to show the flight path at a hover.
+    const height = s.y - this.map.ground(s.x, s.z) - envelope.restHeight;
+    const lift = THREE.MathUtils.smoothstep(height, 0, 3);
+    const view = this.cachedObsRect;
+    const aspect = view?.width && view.height ? view.width / view.height : 1;
+    const fit = Math.max(1, 1.03 / aspect);
+    const distance = (helicopter ? envelope.radius * 2.55 : 0.96 + 1.55 * lift) * fit;
+    const side = helicopter ? 4 : 0.11 * (1 - lift) * fit;
+    const sin = Math.sin(s.heading);
+    const cos = Math.cos(s.heading);
     return target.set(
-      s.x - Math.sin(s.heading) * distance + (helicopter ? 4 : 1.25),
-      s.y + (helicopter ? envelope.radius : 2.5),
-      s.z + Math.cos(s.heading) * distance,
+      s.x - sin * distance + cos * side,
+      s.y + (helicopter ? envelope.radius : 0.18 + 0.47 * lift),
+      s.z + cos * distance + sin * side,
     );
   }
   private updateFollowPolarLimit(focus: THREE.Vector3): void {
@@ -512,7 +526,7 @@ export class TrainingWorld {
       this.map.ground(focus.x, focus.z),
       this.map.ground(this.observer.position.x, this.observer.position.z),
     );
-    const minCos = THREE.MathUtils.clamp((ground + 0.35 - focus.y) / distance, -0.995, 0.995);
+    const minCos = THREE.MathUtils.clamp((ground + 0.14 - focus.y) / distance, -0.995, 0.995);
     this.observerControls.maxPolarAngle = Math.acos(minCos);
   }
   private clearFollowCustom(snap: boolean): void {
@@ -535,7 +549,7 @@ export class TrainingWorld {
     this.observerControls.minDistance = closeup
       ? envelope.radius * 0.55
       : follow
-        ? Math.max(1.5, envelope.radius * 1.1)
+        ? Math.max(0.45, envelope.radius * 1.1)
         : 2;
     this.observerControls.maxPolarAngle = Math.PI / 2 - 0.03;
     this.observer.near = closeup ? 0.006 : 0.1;
@@ -866,6 +880,9 @@ export class TrainingWorld {
           this.followNeedsSnap = false;
           posMoved = true;
         } else {
+          // Smooth changes in the chase angle, keeping translation locked to the
+          // aircraft so reversing at speed never puts the camera in front of it.
+          if (focusMoved) this.observer.position.sub(this.observerControls.target).add(focus);
           const distSq = this.observer.position.distanceToSquared(desired);
           if (distSq > 1e-8) {
             this.observer.position.lerp(desired, 1 - Math.exp(-3.71 * Math.min(frameDt, 0.05)));
@@ -1034,31 +1051,28 @@ export class TrainingWorld {
     this.ray.far = Math.max(0, subjectDistance - 1e-4);
     return !this.raycastObjectPruned(this.environment.group, this.environment.subject, true);
   }
-  async capture(): Promise<Blob> {
+  private photoBuffer(): THREE.WebGLRenderTarget {
     if (!this.photoTarget) {
       this.photoTarget = new THREE.WebGLRenderTarget(1280, 720);
       this.photoTarget.texture.colorSpace = THREE.SRGBColorSpace;
     }
+    return this.photoTarget;
+  }
+  async capture(): Promise<Blob> {
+    const target = this.photoBuffer();
     const camera = this.camera.clone();
     camera.aspect = 16 / 9;
     camera.updateProjectionMatrix();
     camera.layers.set(0);
     this.renderer.setScissorTest(false);
     if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
-    this.renderer.setRenderTarget(this.photoTarget);
+    this.renderer.setRenderTarget(target);
     if (this.renderer.shadowMap.enabled && !this.hasShadowPose)
       this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, camera);
     const pixels = (this.photoPixels ??= new Uint8Array(1280 * 720 * 4));
     // Queue the GPU copy, then restore the screen target before yielding to animation frames.
-    const readback = this.renderer.readRenderTargetPixelsAsync(
-      this.photoTarget,
-      0,
-      0,
-      1280,
-      720,
-      pixels,
-    );
+    const readback = this.renderer.readRenderTargetPixelsAsync(target, 0, 0, 1280, 720, pixels);
     this.renderer.setRenderTarget(null);
     await readback;
     const canvas = (this.photoCanvas ??= document.createElement('canvas'));

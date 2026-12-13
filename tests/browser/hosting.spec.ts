@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openFlightDialog } from './helpers';
 
 test('hosted wireless pairing controls only its own station and renewing the link revokes the phone', async ({
   page,
@@ -9,7 +10,7 @@ test('hosted wireless pairing controls only its own station and renewing the lin
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/practice');
   await expect(page.locator('#connection-status')).toContainText('Keyboard');
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#connection-path')).toHaveValue('wireless');
   await expect(page.locator('#connection-path option')).toHaveCount(1);
   await expect(page.locator('#connect-usb')).toBeHidden();
@@ -38,7 +39,7 @@ test('hosted wireless pairing controls only its own station and renewing the lin
     const second = await stationContext.newPage();
     await second.goto(new URL('/practice', baseURL!).href);
     await expect(second.locator('#connection-status')).toContainText('Keyboard');
-    await second.locator('#pair').click();
+    await openFlightDialog(second, 'Pair phone');
     const secondUrl = await second.locator('#pair-url').inputValue();
     expect(secondUrl).not.toBe(url);
     await second.locator('#close-pair').click();
@@ -54,7 +55,7 @@ test('hosted wireless pairing controls only its own station and renewing the lin
     });
     await expect(second.locator('#flight-status')).toHaveAttribute('data-mode', 'grounded');
     await expect(second.locator('#source')).toHaveValue('keyboard');
-    await page.locator('#pair').click();
+    await openFlightDialog(page, 'Pair phone');
     await page.locator('#revoke').click();
     await expect(page.locator('#pair-url')).not.toHaveValue(url);
     await expect(page.locator('#pair-url')).not.toHaveValue('');
@@ -84,7 +85,7 @@ test('an unavailable relay leaves keyboard flight usable and offers a pairing re
   await expect(page.locator('.world-canvas')).toBeVisible();
   await page.locator('#takeoff').click();
   await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', /taking-off|flying/);
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#qr')).toBeHidden();
   await expect(page.locator('#pair-instructions')).toContainText(
     'All practice stations are in use',

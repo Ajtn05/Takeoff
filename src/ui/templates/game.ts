@@ -95,7 +95,7 @@ export function gameMarkup(): string {
           <button id="game-start" class="button primary rush-start">
             ${icon('takeoff')}<span>Launch run</span></button
           ><span id="game-start-hint" class="rush-start-hint">T to launch · Space to pause</span
-          ><a class="rush-menu-link" href="/">${icon('reset')} Back to menu</a>
+          ><a class="rush-menu-link" href="/menu">${icon('reset')} Back to menu</a>
         </section>
       </div>
     </section>

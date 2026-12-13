@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openFlightDialog } from './helpers';
 import { neutralControls, type Controls } from '../../shared/protocol';
 
 test('phone stick modes send the DJI axis commands and switching clears held input', async ({
@@ -7,7 +8,7 @@ test('phone stick modes send the DJI axis commands and switching clears held inp
 }) => {
   test.setTimeout(60_000);
   await page.goto('/practice');
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#pair-url')).not.toHaveValue('');
   const url = await page.locator('#pair-url').inputValue();
   await page.locator('#close-pair').click();
@@ -177,7 +178,7 @@ test('paused flights prompt on the phone and resume there while respecting lapto
 }) => {
   test.setTimeout(60_000);
   await page.goto('/practice');
-  await page.locator('#pair').click();
+  await openFlightDialog(page, 'Pair phone');
   await expect(page.locator('#pair-url')).not.toHaveValue('');
   const url = await page.locator('#pair-url').inputValue();
   await page.locator('#close-pair').click();
@@ -232,7 +233,7 @@ test('paused flights prompt on the phone and resume there while respecting lapto
     await phone.locator('#enable').click();
     await phone.locator('#phone-resume').click();
     await expect(page.locator('#flight-status')).toHaveAttribute('data-paused', 'false');
-    await page.getByRole('button', { name: 'Guide', exact: true }).click();
+    await openFlightDialog(page, 'Guide');
     await expect(phone.locator('#phone-pause-prompt')).toBeVisible();
     await phone.locator('#enable').click();
     await phone.locator('#phone-resume').click();

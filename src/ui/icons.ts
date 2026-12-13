@@ -1,4 +1,18 @@
 const paths = {
+  menu: '<path d="M3 5h18M3 12h18M3 19h18"/>',
+  close: '<path d="M5 5l14 14M19 5 5 19"/>',
+  inset:
+    '<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>',
+  gallery:
+    '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5.5 20.5M11 15l-3-3-5 5"/>',
+  hide: '<path d="M3 3l18 18M9 5.5Q10.4 5 12 5c6 0 10 7 10 7s-1 2-3 3.8M6 6.8A21 21 0 0 0 2 12s4 7 10 7q3 0 5.5-1.6M10 10a3 3 0 0 0 4 4"/>',
+  drone:
+    '<path d="M3 5h6m6 0h6M6 5v5m12-5v5M2 10h5l2 3h6l2-3h5m-13 3-2 5m8-5 2 5M11 16h2"/><rect x="9" y="8" width="6" height="5" rx="1.5"/>',
+  switchCamera:
+    '<path d="M4 16a9 9 0 0 1 14-11l2 2m0-5v5h-5M20 9a9 9 0 0 1-14 10l-2-2m0 5v-5h5"/><circle cx="12" cy="12" r="3"/>',
+  keyboard:
+    '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   reset: '<path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/>',
   play: '<path d="m8 5 11 7-11 7Z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
@@ -50,6 +64,6 @@ export function setIconButton(
     button.dataset.icon = name;
   }
   button.setAttribute('aria-label', label);
-  if (button.closest('.flight-panel')) button.title = hint;
-  else button.dataset.tooltip = hint;
+  if (button.classList.contains('hud-button')) button.dataset.tooltip = hint;
+  else button.title = hint;
 }

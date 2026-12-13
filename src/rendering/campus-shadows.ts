@@ -8,7 +8,10 @@ export class CampusShadows {
   private readonly camera = new THREE.OrthographicCamera(-1170, 1170, 1720, -1720, 1, 3500);
   private readonly matrix = new THREE.Matrix4();
   private readonly depth = { value: null as THREE.DepthTexture | null };
-  private readonly receivers = new WeakSet<THREE.Material>();
+  private readonly receivers = new Map<
+    THREE.Material,
+    Pick<THREE.Material, 'onBeforeCompile' | 'customProgramCacheKey'>
+  >();
   private target?: THREE.WebGLRenderTarget;
   dirty = true;
 
@@ -24,8 +27,11 @@ export class CampusShadows {
 
   private receive(material: THREE.Material) {
     if (this.receivers.has(material)) return;
-    this.receivers.add(material);
     const compile = material.onBeforeCompile;
+    this.receivers.set(material, {
+      onBeforeCompile: compile,
+      customProgramCacheKey: material.customProgramCacheKey,
+    });
     const key = material.customProgramCacheKey();
     material.customProgramCacheKey = () => key + ':campus-sun';
     material.onBeforeCompile = (shader, renderer) => {
@@ -120,6 +126,13 @@ export class CampusShadows {
   }
 
   dispose() {
+    // SceneBuilder reuses materials across maps. Remove the campus sampler
+    // before another scene can batch those materials without a depth map.
+    for (const [material, original] of this.receivers) {
+      Object.assign(material, original);
+      material.needsUpdate = true;
+    }
+    this.receivers.clear();
     this.target?.dispose();
     this.target = undefined;
     this.depth.value = null;

@@ -25,7 +25,7 @@ export async function serveStaticFiles(
   try {
     const decoded = decodeURIComponent(pathname);
     const normalized = decoded.length > 1 && decoded.endsWith('/') ? decoded.slice(0, -1) : decoded;
-    const file = ['/', '/controller', '/practice', '/game'].includes(normalized)
+    const file = ['/', '/menu', '/controller', '/practice', '/game'].includes(normalized)
       ? resolve(root, 'index.html')
       : resolve(root, `.${decoded}`);
     if (!file.startsWith(root + sep)) {

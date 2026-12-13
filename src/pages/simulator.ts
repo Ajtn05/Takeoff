@@ -1,4 +1,5 @@
 import { bindFlightInstruments } from '../ui/flight-instruments';
+import { bindFlightHud } from '../ui/flight-hud';
 import '../styles/practice.css';
 import { FlightClock, MAX_FRAME_MS, STATUS_INTERVAL_MS } from '../flight/clock';
 import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
@@ -21,7 +22,7 @@ import { PhotoGallery } from '../ui/photo-gallery';
 import { readPreference, savePreference } from '../ui/storage';
 import { launchSpot } from '../maps/launch';
 import { TrainingWorld, type ObserverMode } from '../rendering/world';
-import { loadCampusTextures } from '../rendering/campus-textures';
+import { loadCampusTextures, loadParkTextures } from '../rendering/campus-textures';
 import { bindFullscreen } from '../ui/fullscreen';
 import {
   flightObstacles,
@@ -52,13 +53,15 @@ import {
 import '../styles/workspace.css';
 
 export async function mount(app: HTMLElement): Promise<void> {
+  app.innerHTML = '<div class="flight-loading" role="status">Loading flight…</div>';
+  await loadParkTextures();
   app.innerHTML = practiceMarkup();
   const getElement = elementLookup(app);
   const station = requiredElement(app, '.simulator');
-  const renderInstruments = bindFlightInstruments(app);
+  const instruments = bindFlightInstruments(app);
   const setMapTip = (tip: string) => {
     const hint = `${tip} ${getElement('map-boundary').textContent}`;
-    getElement('map-tip').dataset.tooltip = hint;
+    getElement('map-tip').textContent = tip;
     getElement('map-tip').setAttribute('aria-description', hint);
   };
   const workspace = bindWorkspace(station);
@@ -67,6 +70,12 @@ export async function mount(app: HTMLElement): Promise<void> {
     getElement('observer-view'),
     getElement('camera-view'),
   );
+  const hud = bindFlightHud(station, {
+    switchCamera: workspace.switchCamera,
+    showAids: (visible) => {
+      world.aids = visible && getElement('aids').getAttribute('aria-pressed') === 'true';
+    },
+  });
   let activeMap: TrainingMap = PRACTICE_MAP;
   let spot = activeMap.spots[0];
   let loadingMap = false;
@@ -93,6 +102,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   placeAircraft();
   const profile = { ...droneSettings.profile };
   const updateSpeedMenu = () => {
+    getElement('aircraft-name').textContent = selectedAircraft(droneSettings).name;
     const select = getElement<HTMLSelectElement>('flight-speed');
     select.replaceChildren();
     const choices =
@@ -110,6 +120,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     world.setCameraFov(profile.fov);
     const label = `16:9 · ${profile.fov}° vertical field of view · 1280 × 720 PNG captures`;
     const specs = requiredElement(app, '.camera-spec');
+    specs.textContent = label;
     specs.title = label;
     specs.setAttribute('aria-label', label);
   };
@@ -166,17 +177,16 @@ export async function mount(app: HTMLElement): Promise<void> {
   const toast = bindToast(getElement('toast'));
   bindFullscreen(getElement<HTMLButtonElement>('simulator-fullscreen'), station, {
     onError: toast,
-    expandWithinPage: true,
-    onChange: (active, expanded) => {
-      workspace.setFullscreen(active);
+    onChange: (active) => {
       setIconButton(
         getElement<HTMLButtonElement>('simulator-fullscreen'),
         active ? 'minimize' : 'fullscreen',
-        active ? (expanded ? 'Exit expanded view' : 'Exit fullscreen') : 'Fullscreen',
+        active ? 'Exit fullscreen' : 'Fullscreen',
       );
     },
   });
   const pause = (message: string, notify = true) => {
+    hud.show();
     paused = true;
     reason = message;
     keyboard.clear();
@@ -216,7 +226,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       if (!result.ok) return result;
     }
     if (paused || state.mode === 'collided')
-      return { ok: false, message: 'Resume the game before using flight or camera actions.' };
+      return { ok: false, message: 'Resume practice to use flight or camera controls.' };
     if (action === 'takeoff')
       return {
         ok: takeoff(state),
@@ -237,7 +247,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       const captureNumber = gallery.add(await world.capture());
       return {
         ok: true,
-        message: `Photo ${captureNumber} saved. Download it from the laptop gallery.`,
+        message: `Photo ${captureNumber} saved to the gallery.`,
       };
     } catch {
       return { ok: false, message: 'Photo could not be captured. Try again.' };
@@ -251,13 +261,16 @@ export async function mount(app: HTMLElement): Promise<void> {
     const result = start();
     if (!result.ok) toast(result.message);
   };
+  const localAction = (action: Action) =>
+    void perform(action).then((result) => {
+      if (!result.ok || action === 'capture') toast(result.message);
+    });
   const keyboard = new KeyboardInput((action) => {
     if (action === 'pause') togglePause();
-    else if (source === 'keyboard') void perform(action).then((result) => toast(result.message));
+    else if (source === 'keyboard') localAction(action);
   });
-  const localAction = (action: Action) =>
-    void perform(action).then((result) => toast(result.message));
   getElement('pause').onclick = togglePause;
+  getElement('resume').onclick = () => localAction('resume');
   getElement('takeoff').onclick = () => localAction('takeoff');
   getElement('land').onclick = () => localAction('land');
   getElement('capture').onclick = () => localAction('capture');
@@ -284,7 +297,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     );
   getElement('reset').onclick = getElement('collision-reset').onclick = reset;
   getElement<HTMLSelectElement>('source').onchange = (event) => {
-    pause('Control source changed. Start practice to resume.');
+    pause('Control source changed. Resume when ready.');
     source = (event.target as HTMLSelectElement).value as typeof source;
   };
   const updateObserverReset = () => {
@@ -299,6 +312,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   const setObserverMode = (value: ObserverMode) => {
     world.setObserverMode(value);
     getElement<HTMLSelectElement>('observer-mode').value = value;
+    workspace.updateViewName();
     getElement('stage').classList.toggle('map-overview', value === 'overview');
     const hint = getElement('fixed-view-hint');
     hint.hidden = value !== 'fixed' && value !== 'follow';
@@ -309,9 +323,19 @@ export async function mount(app: HTMLElement): Promise<void> {
     updateObserverReset();
   };
   world.onFollowCustomChange = () => updateObserverReset();
-  setObserverMode('fixed');
-  getElement<HTMLSelectElement>('observer-mode').onchange = (event) =>
+  setObserverMode('follow');
+  getElement<HTMLSelectElement>('observer-mode').onchange = (event) => {
+    if (station.dataset.layout === 'camera') workspace.switchCamera();
     setObserverMode((event.target as HTMLSelectElement).value as ObserverMode);
+  };
+  getElement('workspace-reset').addEventListener('click', () => {
+    setObserverMode('follow');
+    world.resetObserverView();
+    world.aids = false;
+    getElement('aids').setAttribute('aria-pressed', 'false');
+    getElement('grid').setAttribute('aria-pressed', 'false');
+    getElement('thirds').hidden = true;
+  });
   getElement('observer-reset').onclick = () => world.resetObserverView();
   for (const [id, change] of [
     ['aids', (active: boolean) => (world.aids = active)],
@@ -357,15 +381,18 @@ export async function mount(app: HTMLElement): Promise<void> {
     resetFlight('Location changed. Take off when ready.');
     getElement('trees').hidden = activeMap.id !== 'ateneo';
     getElement('map-credit').hidden = activeMap.id !== 'ateneo';
+    getElement('osm-credit').hidden = activeMap.id !== 'ateneo';
     getElement('silverstone-credit').hidden = activeMap.id !== 'silverstone';
     const b = activeMap.bounds;
     getElement('map-boundary').textContent =
       `${activeMap.id === 'ateneo' ? 'Loyola Heights, Katipunan & Marikina · ' : ''}${b.maxX - b.minX} × ${b.maxZ - b.minZ} m · ${b.ceiling} m ceiling`;
     setMapTip(spot.tip);
-    setObserverMode(activeMap.id === 'ateneo' || Boolean(course) ? 'follow' : 'fixed');
+    setObserverMode('follow');
     populateSpots();
   };
   const populateSpots = () => {
+    getElement('location-name').textContent = activeMap.name.split(' · ')[0];
+    getElement('spot-label').textContent = activeMap.id === 'ateneo' ? 'Launch location' : 'Route';
     const select = getElement<HTMLSelectElement>('photo-spot');
     select.replaceChildren();
     activeMap.spots.forEach((site) => {
@@ -389,6 +416,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     const select = event.target as HTMLSelectElement;
     const previous = activeMap;
     loadingMap = true;
+    getElement('location-name').textContent = 'Loading…';
     select.disabled = true;
     getElement<HTMLSelectElement>('photo-spot').disabled = true;
     pause('Loading practice location…');
@@ -407,8 +435,9 @@ export async function mount(app: HTMLElement): Promise<void> {
     } catch (error) {
       activeMap = previous;
       select.value = previous.id;
+      getElement('location-name').textContent = previous.name.split(' · ')[0];
       setMapTip(spot.tip);
-      pause('Map could not be loaded. Start practice to resume.');
+      pause('Map could not be loaded. Resume when ready.');
       toast(error instanceof Error ? error.message : 'Map could not be loaded.');
     } finally {
       loadingMap = false;
@@ -421,10 +450,10 @@ export async function mount(app: HTMLElement): Promise<void> {
     applyMap();
   };
   window.addEventListener('blur', () => {
-    if (source === 'keyboard') pause('Laptop lost focus. Start practice to resume.');
+    if (source === 'keyboard') pause('Laptop lost focus. Resume when ready.');
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pause('Laptop page hidden. Start practice to resume.');
+    if (document.hidden) pause('Laptop page hidden. Resume when ready.');
   });
   window.addEventListener('pagehide', () => {
     pause('Simulator page closed.');
@@ -457,7 +486,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         DRONE_PRESETS.find((preset) => preset.id === settings.presetId)?.name ??
         `Custom ${settings.aircraftType === 'helicopter' ? 'helicopter' : 'drone'}`;
       toast(
-        `${name} settings applied. ${modelChanged ? 'Take off when ready.' : 'Start practice to resume.'}`,
+        `${name} settings applied. ${modelChanged ? 'Take off when ready.' : 'Resume when ready.'}`,
       );
     },
   });
@@ -535,7 +564,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   const frame = (now: number) => {
     const elapsed = now - previous;
     previous = now;
-    if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Start practice to resume.');
+    if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Resume when ready.');
     if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
     let trackingSeconds = 0;
@@ -575,6 +604,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         Object.assign(prevState, state);
         if (rally) prevRallyDistance = rally.distance;
         pause(`Collision with ${state.collision}. Reset the flight to try again.`);
+        hud.closePanel();
         getElement('collision-details').textContent =
           `Hit ${state.collision}. Reset to the launch point.`;
         getElement('collision-prompt').hidden = false;
@@ -625,6 +655,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     }
     const rotorSeconds = activeFlight && state.mode !== 'grounded' ? frameDt : 0;
     world.update(displayState, rotorSeconds, frameDt, activeFlight ? frameDt : 0);
+    instruments.orient((displayState.heading * 180) / Math.PI);
     world.render();
     if (rally && trackingSeconds) recordTracking(rally, trackingSeconds, world.subjectInFrame());
     if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {
@@ -641,9 +672,10 @@ export async function mount(app: HTMLElement): Promise<void> {
       lastStatus = now;
       const status = telemetry();
       pairing?.send({ type: 'status', status });
-      renderInstruments({
+      instruments.render({
         status,
         verticalSpeed: state.vy,
+        homeDistance: Math.hypot(state.x - spot.pad.x, state.z - spot.pad.z),
         ceiling: activeMap.bounds.ceiling,
         speedLimit: profile.speed,
         source,

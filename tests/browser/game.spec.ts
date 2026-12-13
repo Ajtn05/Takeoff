@@ -1,9 +1,21 @@
 import { test, expect } from '@playwright/test';
+import { openPanel } from './helpers';
 
-test('landing menu opens either mode and both modes return to the menu', async ({ page }) => {
+test('Takeoff opens directly in the simulator and both modes can return to the menu', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
+  await expect(page.locator('#takeoff')).toBeEnabled();
+  await expect(page.locator('#observer-view')).toHaveAttribute('data-mode', 'follow');
+  await openPanel(page, 'menu');
+  await expect(page.getByRole('link', { name: 'Play game', exact: true })).toHaveAttribute(
+    'href',
+    '/game',
+  );
+  await page.getByRole('link', { name: 'Takeoff main menu', exact: true }).click();
+  await expect(page).toHaveURL('/menu');
   await expect(page.getByRole('heading', { name: 'Where will you take it?' })).toBeVisible();
   await page.screenshot({ path: 'test-results/menu-desktop.png', fullPage: true });
   await expect(page.locator('canvas')).toHaveCount(0);
@@ -16,6 +28,7 @@ test('landing menu opens either mode and both modes return to the menu', async (
   await page.getByRole('link', { name: 'Open practice tool', exact: true }).click();
   await expect(page).toHaveURL('/practice');
   await expect(page.locator('#map')).toHaveValue('park');
+  await openPanel(page, 'menu');
   await page.getByRole('link', { name: 'Takeoff main menu', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Play game', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
@@ -91,7 +104,7 @@ test('game guide pauses flight and layouts fit a narrow screen', async ({ page }
   const stage = (await page.locator('#game-stage').boundingBox())!;
   expect(stage.y + stage.height).toBeLessThanOrEqual(844);
   await page.locator('#game-fullscreen').click();
-  await page.goto('/');
+  await page.goto('/menu');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(page.getByRole('link', { name: 'Open practice tool', exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/menu-mobile.png', fullPage: true });

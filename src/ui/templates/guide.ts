@@ -34,49 +34,52 @@ export const guideDialog = () =>
         >
           <h3>Your first flight</h3>
           <p>
-            The laptop runs the flight and shows both views. You can fly immediately with the
-            keyboard.
+            Practice opens with the observer following your drone. To fly right away, close the
+            guide and press <kbd>T</kbd>. For a scored run, open ${icon('menu')} Flight menu and
+            choose <strong>Flight Rush</strong>.
           </p>
           <ol class="guide-steps">
             <li>
-              <strong>Choose your location.</strong> Pick a map and a practice route or photo spot.
-              For obstacle routes, start with the 5 m/s speed limit.
+              <strong>Choose a launch.</strong> Open ${icon('pin')} Location at the top left to pick
+              a map, route or launch point. Try a 5 m/s speed limit for obstacle courses.
             </li>
             <li>
-              <strong>Choose your controls.</strong> Keep Keyboard selected, or pair a phone from
-              the phone icon in the toolbar.
+              <strong>Choose your controls.</strong> Use the keyboard or open ${icon('menu')} Flight
+              menu and select <strong>Pair phone</strong>.
             </li>
             <li>
-              <strong>Take off.</strong> Close any open dialog and press <kbd>T</kbd> or
-              ${icon('takeoff')}. The drone climbs automatically to a 3 m hover.
+              <strong>Take off.</strong> Select ${icon('takeoff')} to climb to a 3 m hover. Move
+              with the arrow keys, climb or descend with <kbd>W</kbd> / <kbd>S</kbd> and turn with
+              <kbd>A</kbd> / <kbd>D</kbd>.
             </li>
             <li>
-              <strong>Move and frame a photo.</strong> Use the arrow keys to move, <kbd>W</kbd> /
-              <kbd>S</kbd> for altitude, and <kbd>A</kbd> / <kbd>D</kbd> to turn. Tilt the camera
-              with <kbd>R</kbd> / <kbd>F</kbd>, then press <kbd>C</kbd> to capture.
+              <strong>Frame a photo.</strong> Press <kbd>V</kbd> for the drone camera. Tilt with
+              <kbd>R</kbd> / <kbd>F</kbd> and press <kbd>C</kbd> to capture. Press <kbd>V</kbd>
+              again to return to your previous view.
             </li>
             <li>
-              <strong>Finish your flight.</strong> Return over the pad and press <kbd>L</kbd> to
-              land. Landing descends at your current position.
+              <strong>Land.</strong> Fly over a clear spot and press <kbd>L</kbd>. The drone
+              descends where it is.
             </li>
           </ol>
           <p class="guide-note">
-            <kbd>Space</kbd> pauses or resumes. Opening Guide, pairing, or drone parameters pauses
-            the flight. After closing, press <kbd>Space</kbd> to resume, or <kbd>T</kbd> to take off
-            from the ground. After a collision, use Reset flight.
+            Press <kbd>Space</kbd> to pause or resume. Opening the guide, pairing or drone
+            parameters pauses the flight. After you close the dialog, select
+            <strong>Resume</strong> in the air or <strong>Take off</strong> on the ground. After a
+            collision, select <strong>Reset flight</strong>.
           </p>
+          <h4>Tracking practice</h4>
           <p>
-            <strong>Tracking practice:</strong> choose
-            <strong>Rally circuit · Tracking</strong> from the map menu. Take off to start the car,
+            Choose <strong>Rally circuit · Tracking</strong> in Location. Take off to start the car,
             then climb to 10–20 m and follow it through fast straights and hairpins. Turn with
             <kbd>A</kbd> / <kbd>D</kbd> and tilt with <kbd>R</kbd> / <kbd>F</kbd> to keep it in the
             camera frame. The panel shows the car’s lap and speed, time in frame, and your current
-            and best tracking streak. Pause freezes the car; Reset flight restarts the lap and
-            clears tracking statistics.
+            and best tracking streak. Pausing freezes the car. Reset flight restarts the lap and
+            clears the statistics.
           </p>
           <p>
-            <strong>Formula One:</strong> choose <strong>Silverstone · Formula One</strong> for the
-            approximate full-size Grand Prix circuit, with a moving open-wheel car. Select
+            Choose <strong>Silverstone · Formula One</strong> for the approximate full-size Grand
+            Prix circuit, with a moving open-wheel car. Select
             <strong>Tracking helicopter</strong> in Drone parameters for a 90 m/s aircraft that can
             keep pace with the car. The speed menu includes 85 m/s to match its maximum pace.
             Silverstone has 1 km of open approach space beyond the circuit on every side. Use Map
@@ -87,7 +90,7 @@ export const guideDialog = () =>
             <summary>Starting a local server</summary>
             <p>
               With Node.js 22.12 or newer installed, run these commands in the Takeoff project
-              folder:
+              folder.
             </p>
             <pre>
 npm ci
@@ -113,8 +116,13 @@ npm start</pre>
           <p>
             Movement follows the drone’s heading. When it faces you, its right appears to your left
             in the observer view. Release movement keys or center the sticks to brake into a hover.
-            The phone table below uses the default Mode 2; follow the phone’s axis labels if you
-            select another stick mode.
+            The table uses the default Mode 2. Follow the phone’s axis labels if you select another
+            stick mode.
+          </p>
+          <p class="guide-note">
+            Press <kbd>V</kbd> to switch between the drone camera and your previous view.
+            <kbd>H</kbd> hides or restores the instruments and controls. <kbd>?</kbd> opens this
+            controls guide. <kbd>Esc</kbd> closes a panel or dialog.
           </p>
           <div class="guide-table-wrap">
             <table class="guide-table">
@@ -170,15 +178,15 @@ npm start</pre>
             </table>
           </div>
           <p>
-            Mode 2 is the default phone layout: Throttle and Yaw on the left, Pitch and Roll on the
-            right. Use Stick mode on the phone to practice Mode 1 (left: Pitch / Yaw; right:
-            Throttle / Roll) or Mode 3 (left: Pitch / Roll; right: Throttle / Yaw). Changing mode
-            pauses controls; enable them again, then tap Resume game on the phone.
+            Mode 2 puts Throttle and Yaw on the left and Pitch and Roll on the right. In
+            <strong>Stick mode</strong>, choose Mode 1 to swap Throttle and Pitch, or Mode 3 to swap
+            the two sticks. Changing modes pauses the controls. Enable them again, then tap Resume
+            game on the phone.
           </p>
           <p>
-            Keyboard flight works when focus is outside menus, sliders, and dialogs. Click the
-            flight workspace to return focus. Select a photo thumbnail to download its 1280 × 720
-            PNG.
+            Click the flight view after using a menu or slider to return focus to the simulator.
+            Open ${icon('gallery')} Photo gallery beside the shutter and choose a thumbnail to
+            download its 1280 × 720 PNG. Save your favorites before you leave or reload.
           </p>
           <div class="guide-tools">
             <span>${icon('reset')} Reset flight</span><span>${icon('play')} Start / resume</span
@@ -187,11 +195,11 @@ npm start</pre>
             ><span>${icon('phone')} Pair phone</span><span>${icon('tune')} Drone parameters</span>
           </div>
           <p>
-            Drone parameters change speed, turn rate, acceleration, braking, and camera response.
-            Choose the trainer, a DJI preset, <strong>Tracking helicopter</strong> (H125), or
-            <strong>Sikorsky S-70 Black Hawk</strong>, or tune your own settings; they are saved in
-            this browser. Each aircraft uses its own scale model and rotor clearance. The speed menu
-            above the views adds a temporary horizontal speed cap.
+            Open ${icon('menu')} Flight menu and select <strong>Drone parameters</strong> to adjust
+            speed, turn rate, acceleration, braking and camera response. Choose the trainer, a DJI
+            preset, Tracking helicopter (H125) or Sikorsky S-70 Black Hawk. Applying a different
+            aircraft returns you to the launch point. This browser saves your settings. For a
+            temporary speed cap, use <strong>Speed limit</strong> in Location.
           </p>
         </section>
         <section
@@ -204,11 +212,12 @@ npm start</pre>
           <h3>Connect a phone</h3>
           <p>
             The phone becomes a two-stick controller with Mode 2 as the default. Keep both pages
-            open; one phone controls a station at a time.
+            open. One phone controls a station at a time.
           </p>
           <ol class="guide-steps">
             <li>
-              Open ${icon('phone')} <strong>Pair phone</strong> and choose an available connection.
+              Open ${icon('menu')} Flight menu, select ${icon('phone')}
+              <strong>Pair phone</strong> and choose a connection.
             </li>
             <li>
               Scan the QR code, or copy the complete phone link and open it in the phone browser.
@@ -225,8 +234,8 @@ npm start</pre>
           <h4>Hosted wireless</h4>
           <p>
             Both devices need internet access. The same Wi-Fi, different networks, or mobile data
-            work. Choose Wireless in pairing. A hosted station offers wireless pairing; a USB cable
-            can supply internet through tethering but does not enable direct USB controls.
+            work. Choose Wireless in pairing. A USB cable can supply internet through tethering.
+            Direct USB control requires a local server.
           </p>
           <h4>Local Wi-Fi</h4>
           <p>
@@ -244,15 +253,14 @@ npm start</pre>
           <p class="guide-note">
             If controls pause or the connection drops, center the sticks and tap Enable controls
             again. Then take off from the ground, or tap Resume game in the phone's Game paused
-            prompt. Start practice on the laptop also resumes flight. Close open laptop dialogs and
-            return to its page before resuming. A collision requires Reset flight. Revoke phone &
-            renew link pairs a replacement phone. Switching modes or reloading the laptop keeps your
-            phone paired; enable controls again and take off. Restarting the server needs a new
-            link.
+            prompt. You can also select Resume on the laptop. Close open laptop dialogs and return
+            to its page before resuming. A collision requires Reset flight. Revoke phone & renew
+            link pairs a replacement phone. Switching modes or reloading the laptop keeps your phone
+            paired. Enable controls again and take off. Restarting the server needs a new link.
           </p>
           <p class="guide-note">
-            Brief connection delays center the sticks temporarily. Longer delays pause flight;
-            enabled controls reconnect automatically with centered sticks. Tap Resume game when
+            Brief connection delays center the sticks temporarily. Longer delays pause flight.
+            Enabled controls reconnect automatically with centered sticks. Tap Resume game when
             ready. Pause controls cancels recovery. Hidden pages, disconnected sockets, and manual
             pauses require enabling controls again.
           </p>
@@ -267,45 +275,58 @@ npm start</pre>
         >
           <h3>Arrange your workspace</h3>
           <p>
-            The Observer shows the drone in the world. Camera shows the stabilized view used for
-            your photos, always in a 16:9 frame.
+            Open ${icon('observer')} <strong>View settings</strong> at the top right. The observer
+            follows your aircraft by default. For a live preview of your photos, choose
+            <strong>Camera inset</strong> or press <kbd>V</kbd> for the drone camera alone.
           </p>
           <dl class="guide-layouts">
             ${VIEW_LAYOUTS.map(({ icon: name, label, description }) => `<div><dt>${icon(name)} ${label}</dt><dd>${description}</dd></div>`).join('')}
           </dl>
           <h4>Observer cameras</h4>
           <p>
-            <strong>Fixed view:</strong> drag to orbit, Shift-drag or right-drag to pan, and scroll
-            to zoom. On touch screens, drag with one finger to orbit; use two fingers to pan or
-            pinch to zoom. The viewpoint stays where you leave it. Focus the observer and use Alt +
-            arrow keys to pan, Alt + Shift + arrow keys to rotate, and Alt + <kbd>+</kbd> /
-            <kbd>−</kbd> to zoom. The reset icon beside the camera menu restores the launch
-            viewpoint.
+            In <strong>Follow drone</strong>, drag to orbit and scroll to zoom. Your angle and
+            distance stay fixed as you move. Select ${icon('reset')} beside Observer camera to
+            restore the chase view.
           </p>
           <p>
-            <strong>Follow drone:</strong> the observer tracks the drone. Drag to orbit and scroll
-            to zoom—the view stays where you leave it, and the reset icon beside the camera menu
-            returns to the normal follow view. <strong>Aircraft close-up:</strong> orbit and zoom
-            around the current aircraft while parked or in flight.
-            <strong>Map overview:</strong> see the map from above with north at the top. Switching
-            back to Fixed view restores your chosen viewpoint; changing the location sets a new
-            launch viewpoint.
+            In <strong>Fixed view</strong>, you can also Shift-drag or right-drag to pan. On a touch
+            screen, use one finger to orbit and two to pan or pinch to zoom. For keyboard control,
+            focus the observer and use Alt + arrows to pan, Alt + Shift + arrows to rotate and Alt +
+            <kbd>+</kbd> / <kbd>−</kbd> to zoom. Switching back to Fixed view restores your
+            viewpoint until you change location or reset the view.
+          </p>
+          <p>
+            Use <strong>Aircraft close-up</strong> to orbit the aircraft on the pad or in flight.
+            <strong>Map overview</strong> shows the whole area with north at the top.
           </p>
           <h4>Instruments and display tools</h4>
+          <p>
+            The compass shows the aircraft’s heading. The gauges show horizontal speed and height
+            above the ground directly below you. Select either gauge to see vertical speed, distance
+            from launch and camera tilt. You can also change the panel’s transparency here.
+          </p>
+          <p>
+            To clear the view, press <kbd>H</kbd> or choose
+            <strong>Hide instruments &amp; controls</strong> in Flight menu. Press
+            <kbd>H</kbd> again or move the pointer and select <strong>Show controls</strong> to
+            bring them back.
+          </p>
           <div class="guide-tools">
-            <span>${icon('equalize')} Equalize view sizes</span
+            <span>${icon('equalize')} Equalize views</span
             ><span>${icon('reset')} Reset workspace</span
-            ><span>${icon('contrast')} Glass / solid instruments</span
-            ><span>${icon('collapse')} Collapse instruments</span
+            ><span>${icon('contrast')} Transparent instrument panel</span
+            ><span>${icon('collapse')} Flight details</span
             ><span>${icon('aids')} Observer aids</span><span>${icon('grid')} Thirds grid</span
             ><span>${icon('tree')} Campus trees</span><span>${icon('quality')} Low graphics</span
             ><span>${icon('fullscreen')} Fullscreen</span>
           </div>
           <p>
-            ALT is height above the local ground, SPD is horizontal speed, HDG is heading, GMB is
-            camera tilt, and V/S is vertical speed. Layout, divider size, and instrument preferences
-            are saved in this browser. Fullscreen keeps flight controls, Guide, and drone parameters
-            accessible. Exit with the fullscreen button or Escape.
+            In View settings, turn on <strong>Observer aids</strong> for training markers or
+            <strong>Thirds grid</strong> for framing. Both are off by default.
+            <strong>Reset workspace</strong> returns to the full-window follow view. This browser
+            saves your layout, divider position and instrument transparency.
+            <strong>Fullscreen</strong> hides the browser controls while keeping your layout. Select
+            it again or press <kbd>Esc</kbd> to exit.
           </p>
         </section>
       </div>

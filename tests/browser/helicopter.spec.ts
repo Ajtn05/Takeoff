@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openFlightDialog, selectMap, selectSpeed, setObserver } from './helpers';
 
 test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuning and restores the trainer', async ({
   page,
@@ -8,13 +9,12 @@ test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuni
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/practice');
   await expect(page.locator('#connection-status')).toContainText('Keyboard');
-  await page.locator('#map').selectOption('silverstone');
+  await selectMap(page, 'silverstone');
   await expect(page.locator('#map-tip')).toHaveAttribute(
     'aria-description',
     /1 km of open approach space/,
   );
-  const setup = page.getByRole('button', { name: 'Drone parameters', exact: true });
-  await setup.click();
+  await openFlightDialog(page, 'Drone parameters');
   await page.getByLabel('Drone preset', { exact: true }).selectOption('tracking-helicopter');
   await expect(page.getByLabel('Horizontal speed', { exact: true })).toHaveValue('90');
   await expect(page.getByLabel('Acceleration', { exact: true })).toHaveValue('20');
@@ -24,12 +24,12 @@ test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuni
   await expect(page.locator('.world-canvas')).toHaveAttribute('data-aircraft-type', 'helicopter');
   await expect(page.locator('#flight-speed')).toHaveValue('90');
   await expect(page.locator('#altitude')).toContainText('0.0');
-  await setup.click();
+  await openFlightDialog(page, 'Drone parameters');
   await page.getByLabel('Drone preset', { exact: true }).selectOption('generic');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.locator('.world-canvas')).toHaveAttribute('data-aircraft-type', 'helicopter');
   await expect(page.locator('#flight-speed')).toHaveValue('90');
-  await page.locator('#observer-mode').selectOption('follow');
+  await expect(page.locator('#observer-view')).toHaveAttribute('data-mode', 'follow');
   await page.locator('#takeoff').click();
   await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'flying', {
     timeout: 10_000,
@@ -52,17 +52,17 @@ test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuni
   await expect
     .poll(async () => parseFloat(await page.locator('#speed').innerText()), { timeout: 8_000 })
     .toBe(90);
-  await page.locator('#flight-speed').selectOption('85');
+  await selectSpeed(page, '85');
   await expect.poll(async () => parseFloat(await page.locator('#speed').innerText())).toBe(85);
   await page.keyboard.up('ArrowUp');
   await page.locator('#pause').click();
-  await page.locator('#observer-mode').selectOption('overview');
+  await setObserver(page, 'overview');
   await page.screenshot({
     path: 'test-results/silverstone-expanded-overview.png',
     fullPage: true,
     style: '#toast { visibility: hidden; }',
   });
-  await setup.click();
+  await openFlightDialog(page, 'Drone parameters');
   await page.getByLabel('Horizontal speed', { exact: true }).fill('85');
   await expect(page.locator('#drone-preset')).toHaveValue('custom');
   await expect(page.locator('#drone-preset option[value="custom"]')).toHaveText(
@@ -72,8 +72,8 @@ test('helicopter preset changes the aircraft, reaches F1 pace, saves custom tuni
   await page.reload();
   await expect(page.locator('.world-canvas')).toHaveAttribute('data-aircraft-type', 'helicopter');
   await expect(page.locator('#flight-speed')).toHaveValue('85');
-  await page.locator('#map').selectOption('silverstone');
-  await setup.click();
+  await selectMap(page, 'silverstone');
+  await openFlightDialog(page, 'Drone parameters');
   await expect(page.locator('#drone-preset')).toHaveValue('custom');
   await expect(page.locator('#drone-preset option[value="custom"]')).toHaveText(
     'Custom helicopter',
@@ -98,11 +98,10 @@ test('Black Hawk flies in the orbit view and keeps its airframe through tuning a
   });
   await page.goto('/practice');
   const canvas = page.locator('.world-canvas');
-  const setup = page.getByRole('button', { name: 'Drone parameters', exact: true });
   const apply = page.getByRole('button', { name: 'Apply settings' });
   const preset = page.locator('#drone-preset');
   await expect(canvas).toHaveAttribute('data-aircraft-model', 'generic');
-  await page.locator('#observer-mode').selectOption('closeup');
+  await setObserver(page, 'closeup');
   const view = page.locator('#observer-view');
   const shot = async (name: string) =>
     page.screenshot({
@@ -116,7 +115,7 @@ test('Black Hawk flies in the orbit view and keeps its airframe through tuning a
     'tracking-helicopter',
     'black-hawk',
   ]) {
-    await setup.click();
+    await openFlightDialog(page, 'Drone parameters');
     await preset.selectOption(id);
     await apply.click();
     await expect(canvas).toHaveAttribute('data-aircraft-model', id);
@@ -137,14 +136,14 @@ test('Black Hawk flies in the orbit view and keeps its airframe through tuning a
   });
   await page.locator('#pause').click();
   await shot('black-hawk-airborne');
-  await setup.click();
+  await openFlightDialog(page, 'Drone parameters');
   await page.locator('#parameter-speed').fill('65');
   await apply.click();
   await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'flying');
   await page.reload();
   await expect(canvas).toHaveAttribute('data-aircraft-model', 'black-hawk');
   await expect(page.locator('#flight-speed')).toHaveValue('65');
-  await setup.click();
+  await openFlightDialog(page, 'Drone parameters');
   await expect(preset).toHaveValue('custom');
   await expect(page.locator('#preset-description')).toContainText('Black Hawk');
   await preset.selectOption('tracking-helicopter');

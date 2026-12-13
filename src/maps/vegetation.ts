@@ -10,6 +10,7 @@ import {
   SEC_LINKS,
 } from './campus-roads';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
+import { BLUE_FRONT } from './katipunan';
 import type { CampusData } from './maps';
 import {
   pointInPolygon,
@@ -17,6 +18,8 @@ import {
   type MapPoint,
   type Obstacle,
 } from '../flight/simulation';
+import { avenueMedian, between, distanceToSegmentSq } from './streets';
+import type { Neighborhood } from './surroundings';
 import type { GroundSampler } from './terrain';
 
 type Point3 = [number, number, number];
@@ -36,6 +39,7 @@ export interface AcaciaTree {
   z: number;
   base: number;
   height: number;
+  setting?: 'median' | 'street' | 'woodland' | 'bank' | 'terrace';
   limbs: TreeLimb[];
   crowns: TreeCrown[];
 }
@@ -177,6 +181,17 @@ export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint
       [110, -288],
     ],
   },
+  {
+    name: 'Katipunan and the west side of the track',
+    spacing: 16,
+    points: [
+      [-443, -165],
+      [-415, -150],
+      [-404, 200],
+      [-420, 385],
+      [-457, 390],
+    ],
+  },
 ];
 const OPEN_LAWNS: MapPoint[][] = [
   // Bellarmine lawn, the oval surrounding the football pitch, and observatory lawn.
@@ -210,16 +225,6 @@ const noise = (seed: number) => {
   const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return n - Math.floor(n);
 };
-const distanceToSegmentSq = (x: number, z: number, a: MapPoint, b: MapPoint): number => {
-  const dx = b[0] - a[0];
-  const dz = b[1] - a[1];
-  const lenSq = dx * dx + dz * dz || 1;
-  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lenSq));
-  const rx = x - a[0] - t * dx;
-  const rz = z - a[1] - t * dz;
-  return rx * rx + rz * rz;
-};
-
 interface BoundedPolygon {
   points: MapPoint[];
   minX: number;
@@ -255,8 +260,34 @@ function overlapsBounded(x: number, z: number, poly: BoundedPolygon): boolean {
     x <= poly.maxX &&
     z >= poly.minZ &&
     z <= poly.maxZ &&
-    overlapsFootprint(x, z, poly.points, poly.margin)
+    (poly.points.length === 2
+      ? distanceToSegmentSq(x, z, poly.points[0], poly.points[1]) < poly.margin ** 2
+      : overlapsFootprint(x, z, poly.points, poly.margin))
   );
+}
+
+// Hash protected areas once. A two-point feature is an open street
+// segment with a setback; a one-point feature reserves a trunk radius.
+class PlantingGrid {
+  private cells = new Map<string, BoundedPolygon[]>();
+  add(points: MapPoint[], margin: number) {
+    const shape = boundedPolygon(points, margin);
+    for (let c = Math.floor(shape.minX / 48); c <= Math.floor(shape.maxX / 48); c++)
+      for (let r = Math.floor(shape.minZ / 48); r <= Math.floor(shape.maxZ / 48); r++) {
+        const key = c + ',' + r;
+        const cell = this.cells.get(key) ?? [];
+        cell.push(shape);
+        this.cells.set(key, cell);
+      }
+  }
+  road(points: MapPoint[], margin: number) {
+    for (let i = 1; i < points.length; i++) this.add([points[i - 1], points[i]], margin);
+  }
+  blocked(x: number, z: number) {
+    return this.cells
+      .get(Math.floor(x / 48) + ',' + Math.floor(z / 48))
+      ?.some((p) => overlapsBounded(x, z, p));
+  }
 }
 
 export function createAcacia(x: number, z: number, ground: GroundSampler): AcaciaTree {
@@ -302,7 +333,7 @@ export function createAcacia(x: number, z: number, ground: GroundSampler): Acaci
         z + dz * spread * 0.72,
       ],
       radii: [5 + noise(seed + i + 40) * 1.3, 2.3, 4.8 + noise(seed + i + 50) * 1.2],
-      shade: i % 3,
+      shade: Math.floor(noise(seed + i + 78) * 5),
     });
   }
   crowns.push({
@@ -317,135 +348,30 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
   const trees = data.trees.map(([x, z]) => createAcacia(x, z, ground));
   // A mirrored outline can recede slightly from a mapped corner. Keep
   // trunks clear of both the source footprint and projecting model parts.
-  const buildings = data.features
-    .filter((f) => f.kind === 'building')
-    .flatMap((f) => {
-      const shapes = buildingParts(f).map((p) => p.points);
-      if (!shapes.includes(f.points)) shapes.push(f.points);
-      return shapes;
-    })
-    .map((points) => boundedPolygon(points, 6));
-  const pavedRaw = data.features.filter((f) => f.kind === 'parking' || f.area).map((f) => f.points);
-  const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
-  pavedRaw.push(GYM_APRON, CERVINI_DRIVE, NORTH_PARKING, ...DORM_PATHS);
-  if (collegeLane) pavedRaw.push(...redBrickRoad(collegeLane));
-  const paved = pavedRaw.map((points) => boundedPolygon(points, 1.2));
-  const lawns = [
-    ...OPEN_LAWNS,
-    ...COLLEGE_APPROACHES,
-    ...SEC_LINKS,
-    ...data.features
-      .filter(
-        (f) =>
-          f.kind === 'pitch' ||
-          ['Science Education Complex Field', 'Matteo Field', 'Cervini Field'].includes(f.name),
-      )
-      .map((f) => f.points),
-  ].map((points) => boundedPolygon(points, 5));
-  const gesuPlaza = boundedPolygon(GESU_PLAZA, 12);
-  const roadGrid = new Map<
-    string,
-    {
-      a: MapPoint;
-      b: MapPoint;
-      clearanceSq: number;
-      minX: number;
-      maxX: number;
-      minZ: number;
-      maxZ: number;
-    }[]
-  >();
-  const roadCell = 48;
+  const grid = new PlantingGrid();
   for (const f of data.features) {
-    if (f.kind !== 'road') continue;
-    const clearance = campusRoadWidth(f) / 2 + 1.2;
-    const clearanceSq = clearance * clearance;
-    for (let i = 1; i < f.points.length; i++) {
-      const a = f.points[i - 1];
-      const b = f.points[i];
-      const seg = {
-        a,
-        b,
-        clearanceSq,
-        minX: Math.min(a[0], b[0]) - clearance,
-        maxX: Math.max(a[0], b[0]) + clearance,
-        minZ: Math.min(a[1], b[1]) - clearance,
-        maxZ: Math.max(a[1], b[1]) + clearance,
-      };
-      const c0 = Math.floor(seg.minX / roadCell);
-      const c1 = Math.floor(seg.maxX / roadCell);
-      const r0 = Math.floor(seg.minZ / roadCell);
-      const r1 = Math.floor(seg.maxZ / roadCell);
-      for (let r = r0; r <= r1; r++)
-        for (let c = c0; c <= c1; c++) {
-          const k = `${c},${r}`;
-          let bucket = roadGrid.get(k);
-          if (!bucket) {
-            bucket = [];
-            roadGrid.set(k, bucket);
-          }
-          bucket.push(seg);
-        }
+    if (f.kind === 'building') {
+      grid.add(f.points, 6);
+      for (const part of buildingParts(f)) if (part.points !== f.points) grid.add(part.points, 6);
     }
+    if (f.kind === 'road') grid.road(f.points, campusRoadWidth(f) / 2 + 1.2);
+    if (f.kind === 'parking' || f.area) grid.add(f.points, 1.2);
+    if (
+      f.kind === 'pitch' ||
+      ['Science Education Complex Field', 'Matteo Field', 'Cervini Field'].includes(f.name)
+    )
+      grid.add(f.points, 5);
   }
-  const buildingGrid = new Map<string, BoundedPolygon[]>();
-  for (const b of buildings) {
-    const c0 = Math.floor(b.minX / roadCell);
-    const c1 = Math.floor(b.maxX / roadCell);
-    const r0 = Math.floor(b.minZ / roadCell);
-    const r1 = Math.floor(b.maxZ / roadCell);
-    for (let r = r0; r <= r1; r++)
-      for (let c = c0; c <= c1; c++) {
-        const k = `${c},${r}`;
-        let bucket = buildingGrid.get(k);
-        if (!bucket) {
-          bucket = [];
-          buildingGrid.set(k, bucket);
-        }
-        bucket.push(b);
-      }
-  }
-  // A spatial hash avoids comparing every new trunk to every existing tree.
-  const cells = new Map<string, AcaciaTree[]>();
-  const key = (x: number, z: number) => `${Math.floor(x / 14)},${Math.floor(z / 14)}`;
-  const insert = (tree: AcaciaTree) => {
-    const k = key(tree.x, tree.z);
-    const cell = cells.get(k) ?? [];
-    cell.push(tree);
-    cells.set(k, cell);
-  };
-  trees.forEach(insert);
+  const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
+  if (collegeLane) for (const p of redBrickRoad(collegeLane)) grid.add(p, 1.2);
+  for (const p of [GYM_APRON, CERVINI_DRIVE, NORTH_PARKING, ...DORM_PATHS]) grid.add(p, 1.2);
+  for (const p of [...OPEN_LAWNS, ...COLLEGE_APPROACHES, ...SEC_LINKS]) grid.add(p, 5);
+  grid.add(GESU_PLAZA, 12);
+  for (const p of data.trees) grid.add([p], 14);
   const add = (x: number, z: number) => {
-    if (
-      !pointInPolygon(x, z, data.boundary) ||
-      overlapsBounded(x, z, gesuPlaza) ||
-      lawns.some((p) => overlapsBounded(x, z, p)) ||
-      paved.some((p) => overlapsBounded(x, z, p))
-    )
-      return;
-    const gridKey = `${Math.floor(x / roadCell)},${Math.floor(z / roadCell)}`;
-    const nearbyBuildings = buildingGrid.get(gridKey);
-    if (nearbyBuildings?.some((p) => overlapsBounded(x, z, p))) return;
-    const nearbyRoads = roadGrid.get(gridKey);
-    if (
-      nearbyRoads?.some(
-        (r) =>
-          x >= r.minX &&
-          x <= r.maxX &&
-          z >= r.minZ &&
-          z <= r.maxZ &&
-          distanceToSegmentSq(x, z, r.a, r.b) < r.clearanceSq,
-      )
-    )
-      return;
-    const col = Math.floor(x / 14);
-    const row = Math.floor(z / 14);
-    for (let i = col - 1; i <= col + 1; i++)
-      for (let j = row - 1; j <= row + 1; j++)
-        if (cells.get(`${i},${j}`)?.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 196)) return;
-    const tree = createAcacia(x, z, ground);
-    trees.push(tree);
-    insert(tree);
+    if (!pointInPolygon(x, z, data.boundary) || grid.blocked(x, z)) return;
+    trees.push(createAcacia(x, z, ground));
+    grid.add([[x, z]], 14);
   };
   if (collegeLane) {
     for (const [, , b, a] of redBrickRoad(collegeLane)) {
@@ -485,6 +411,160 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
   return trees;
 }
 
+// Smaller street trees and mixed broadleaf stands use one tapered trunk
+// and overlapping crowns. The same ellipsoids drive flight and rendering.
+function broadleaf(
+  x: number,
+  z: number,
+  ground: GroundSampler,
+  setting: NonNullable<AcaciaTree['setting']>,
+): AcaciaTree {
+  const seed = x * 3.1 + z * 0.89;
+  const base = ground(x, z);
+  const tall = setting === 'woodland' || setting === 'bank';
+  const height =
+    setting === 'terrace'
+      ? 3.1 + noise(seed) * 1.3
+      : tall
+        ? 9 + noise(seed) * 6
+        : 7 + noise(seed) * 4;
+  const width = height * (0.31 + noise(seed + 1) * 0.16);
+  const shade = Math.floor(noise(seed + 2) * 5);
+  const crowns: TreeCrown[] = [
+    { center: [x, base + height * 0.74, z], radii: [width, height * 0.26, width * 0.92], shade },
+  ];
+  if (tall || noise(seed + 3) > 0.4) {
+    const angle = noise(seed + 4) * Math.PI * 2;
+    crowns.push({
+      center: [
+        x + Math.cos(angle) * width * 0.59,
+        base + height * 0.66,
+        z + Math.sin(angle) * width * 0.59,
+      ],
+      radii: [width * 0.74, height * 0.22, width * 0.72],
+      shade: (shade + 1) % 5,
+    });
+  }
+  const radius = height * 0.028;
+  return {
+    x,
+    z,
+    base,
+    height,
+    setting,
+    crowns,
+    limbs: [
+      {
+        from: [x, base - 0.2, z],
+        to: [x, base + height * 0.66, z],
+        bottomRadius: radius,
+        topRadius: radius * 0.5,
+      },
+    ],
+  };
+}
+
+export function neighborhoodTrees(
+  campus: CampusData,
+  city: Neighborhood,
+  ground: GroundSampler,
+): AcaciaTree[] {
+  const { data, buildings, decks, paths } = city;
+  const grid = new PlantingGrid(),
+    trees: AcaciaTree[] = [];
+  grid.add(campus.boundary, 2);
+  grid.add(data.river, 3.5);
+  for (const lot of data.buildings) if (lot.forecourt) grid.add(lot.forecourt, 1);
+  for (const b of buildings) grid.add(b.footprint!, 4.7);
+  for (const d of decks) grid.add(d.obstacle.footprint!, 5.5);
+  for (const p of data.clearings) grid.add(p, 1.8);
+  for (const { street, spans } of paths) {
+    grid.road(street.points, street.width / 2 + 1.2);
+    for (const span of spans) grid.add(span, 1.2);
+  }
+  for (const f of campus.features)
+    if (f.kind === 'road') grid.road(f.points, campusRoadWidth(f) / 2 + 1.2);
+  const plant = (x: number, z: number, setting: NonNullable<AcaciaTree['setting']>) => {
+    if (x < -1100 || x > 1810 || Math.abs(z) > 1200 || grid.blocked(x, z)) return;
+    trees.push(broadleaf(x, z, ground, setting));
+    grid.add([[x, z]], setting === 'woodland' ? 8 : 9);
+  };
+  for (const p of data.trees) plant(...p, 'street');
+
+  for (const [i, row] of avenueMedian(paths).entries()) {
+    if (i % 2 === 0 && row.right[0] - row.left[0] > 2.7)
+      plant(...between(row.left, row.right, 0.5), 'median');
+  }
+  // Follow the right-hand sidewalk in each direction, including the
+  // surface lanes beside the flyover. Leave the stair approaches clear.
+  for (const { spans, street } of paths) {
+    if (street.bridge) continue;
+    const avenue = street.avenue;
+    if (!avenue && !street.arterial && street.width < 5) continue;
+    for (const [a, b, c, d] of spans) {
+      const length = Math.hypot(c[0] - d[0], c[1] - d[1]);
+      for (let s = 6; s < length; s += avenue ? 13 : 38) {
+        const t = s / length;
+        const left = between(a, b, t),
+          right = between(d, c, t);
+        const seed = left[0] * 0.43 + left[1];
+        if (!avenue && noise(seed) < 0.45) continue;
+        const offset = (avenue ? 3.7 : 2.5) + noise(seed + 1) * 1.8;
+        const side =
+          avenue || noise(seed + 2) < 0.5 ? 1 + offset / street.width : -offset / street.width;
+        plant(...between(left, right, side), 'street');
+      }
+    }
+  }
+  // Keep the channel open. Try both banks of each ring segment, letting
+  // the water and lot masks reject the interior and built-up sections.
+  for (let i = 1; i < data.river.length; i++) {
+    const [x, z] = data.river[i - 1],
+      [u, v] = data.river[i];
+    const length = Math.hypot(u - x, v - z);
+    for (let d = 3; d < length; d += 10)
+      for (const side of [-1, 1]) {
+        const reach = (5 + noise(d + i) * 10) * side;
+        plant(
+          x + ((u - x) * d - (v - z) * reach) / length,
+          z + ((v - z) * d + (u - x) * reach) / length,
+          'bank',
+        );
+      }
+  }
+  for (const points of data.groves) {
+    const { minX, minZ, maxX, maxZ } = boundedPolygon(points, 0);
+    for (let z = Math.max(-1200, minZ); z < Math.min(1200, maxZ); z += 11)
+      for (let x = Math.max(-1100, minX); x < Math.min(1810, maxX); x += 11) {
+        const seed = x + z * 8.13;
+        const u = x + noise(seed) * 10,
+          v = z + noise(seed + 1) * 10;
+        if (pointInPolygon(u, v, points)) plant(u, v, 'woodland');
+      }
+  }
+  // Small adjoining garden canopies break up the residential blocks
+  // west of the avenue and south of the gym. Keep the retail strip open.
+  for (let z = -1180; z < 1200; z += 28) {
+    for (let x = -1100; x < (z > 620 ? 0 : -530); x += 28) {
+      const seed = x * 1.13 + z * 3.79;
+      const u = x + noise(seed) * 26,
+        v = z + noise(seed + 1) * 26;
+      if (u > -530 && u < -450) continue;
+      plant(u, v, 'woodland');
+      if (noise(seed + 2) < 0.45) plant(u + 9, v - 6, 'woodland');
+    }
+  }
+  const terrace = buildings.find((b) => b.detail?.design === 'blue' && b.detail.kind === 'podium');
+  if (terrace) {
+    const atDeck = () => terrace.max[1] + 0.06;
+    for (const u of [-18, -14, -9, 5, 10])
+      trees.push(broadleaf(...BLUE_FRONT.point(u, 15.4), atDeck, 'terrace'));
+    for (const u of [-36, -31, 31, 36, 40])
+      trees.push(broadleaf(...BLUE_FRONT.point(u, 2), atDeck, 'terrace'));
+  }
+  return trees;
+}
+
 export function acaciaObstacle(tree: AcaciaTree): Obstacle {
   const { limbs, crowns } = tree;
   const min: Point3 = [Infinity, Infinity, Infinity];
@@ -508,7 +588,7 @@ export function acaciaObstacle(tree: AcaciaTree): Obstacle {
       max[axis] = Math.max(max[axis], crown.center[axis] + crown.radii[axis]);
     }
   return {
-    name: 'acacia tree',
+    name: tree.setting ? 'broadleaf tree' : 'acacia tree',
     min,
     max,
     intersects(x, y, z, radius, halfHeight) {

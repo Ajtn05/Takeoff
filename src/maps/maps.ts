@@ -9,7 +9,13 @@ import {
   type MapPoint,
   type Obstacle,
 } from '../flight/simulation';
-import { FLAT_GROUND, terrainHeight, type GroundSampler, type TerrainGrid } from './terrain';
+import {
+  FLAT_GROUND,
+  smoothTerrain,
+  terrainHeight,
+  type GroundSampler,
+  type TerrainGrid,
+} from './terrain';
 import {
   type BuildingPart,
   buildingHeight,
@@ -34,6 +40,7 @@ import {
 import {
   neighborhood,
   gradeRiver,
+  gradeAvenue,
   FLIGHT_AREA,
   type Neighborhood,
   type NeighborhoodData,
@@ -41,7 +48,7 @@ import {
 import { gradeCampus } from './campus-grading';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
-import { acaciaObstacle, campusTrees, type AcaciaTree } from './vegetation';
+import { acaciaObstacle, campusTrees, neighborhoodTrees, type AcaciaTree } from './vegetation';
 import { PRACTICE_COURSES, PRACTICE_OBSTACLES } from './practice';
 import { RALLY_BOUNDS, RALLY_PAD, RALLY_CIRCUIT, rallyPose } from './rally';
 import type { RaceCircuit } from './circuit';
@@ -197,29 +204,31 @@ export async function loadCampus(): Promise<TrainingMap> {
   if (!response.ok || !elevation.ok || !nearby.ok)
     throw new Error('Campus map could not be loaded. Try again.');
   const data = (await response.json()) as CampusData;
-  const terrain = (await elevation.json()) as TerrainGrid;
+  const survey = (await elevation.json()) as TerrainGrid;
   const neighborhoodData = (await nearby.json()) as NeighborhoodData;
-  gradeRiver(terrain, neighborhoodData.river);
+  gradeAvenue(survey, neighborhoodData.streets);
   // The 30 m radar grid rises through the buildings and slopes across the
   // entrances. Fit the two platforms to their mean perimeter elevation before
   // sampling any ground, so paving, meshes and flight share the same surface.
   for (const f of data.features) {
     if (f.id !== GESU_ID && f.id !== GYM_ID) continue;
     const level =
-      f.points.reduce((sum, p) => sum + terrainHeight(terrain, ...p), 0) / f.points.length;
-    for (let i = 0; i < terrain.heights.length; i++) {
-      const x = terrain.minX + (i % terrain.columns) * terrain.step;
-      const z = terrain.minZ + Math.floor(i / terrain.columns) * terrain.step;
-      const margin = terrain.step * 0.75;
+      f.points.reduce((sum, p) => sum + terrainHeight(survey, ...p), 0) / f.points.length;
+    for (let i = 0; i < survey.heights.length; i++) {
+      const x = survey.minX + (i % survey.columns) * survey.step;
+      const z = survey.minZ + Math.floor(i / survey.columns) * survey.step;
+      const margin = survey.step * 0.75;
       if (
         overlapsFootprint(x, z, f.points, margin) ||
         (f.id === GESU_ID && overlapsFootprint(x, z, GESU_PLAZA, margin))
       )
-        terrain.heights[i] = level;
+        survey.heights[i] = level;
     }
   }
-  gradeResidences(terrain);
-  gradeCampus(terrain, data.features);
+  gradeResidences(survey);
+  gradeCampus(survey, data.features);
+  const terrain = smoothTerrain(survey);
+  gradeRiver(terrain, neighborhoodData.river);
   const ground: GroundSampler = (x, z) => terrainHeight(terrain, x, z);
   const surroundings = neighborhood(neighborhoodData, ground);
   const xs = FLIGHT_AREA.map(([x]) => x);
@@ -279,7 +288,7 @@ export async function loadCampus(): Promise<TrainingMap> {
   }
   const walks = coveredWalks(data.features);
   for (const walk of walks) obstacles.push(...walkObstacles(walk, ground));
-  const trees = campusTrees(data, ground);
+  const trees = campusTrees(data, ground).concat(neighborhoodTrees(data, surroundings, ground));
   const obstaclesWithoutTrees = obstacles.slice();
   obstacles.push(...trees.map(acaciaObstacle));
   function centeredView(id: number, end: number, distance: number, depth: number) {
@@ -325,7 +334,7 @@ export async function loadCampus(): Promise<TrainingMap> {
       name: 'Blue Eagle Gym',
       approach: 274,
       observerOffset: [-68, 22, 20],
-      tip: 'Face the blue eagle from Katipunan, then climb to reveal the arched roof and side galleries.',
+      tip: 'Frame the blue eagle from Katipunan, then climb to reveal the arched roof. Turn south for Blue Residences and the flyover.',
     },
     {
       featureId: 25850724,
@@ -556,6 +565,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     ...surroundings.buildings,
     ...surroundings.decks.map((d) => d.obstacle),
     ...surroundings.piers,
+    ...surroundings.railings,
   ];
   obstaclesWithoutTrees.push(...extra);
   obstacles.push(...extra);

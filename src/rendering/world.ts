@@ -7,11 +7,39 @@ import { poseAircraft, type Aircraft } from './airframe';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
 import { createDrone } from './drone';
 import { createHelicopter } from './helicopter';
+import { createSky, HORIZON } from './sky';
 import { TrainingEnvironment } from './training-environment';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
 const MAX_TRAIL_POINTS = 400;
 const MAX_TRAIL_STEP_SQ = 0.3 * 0.3;
+const SUN_OFFSET_X = -60;
+const SUN_OFFSET_Y = 100;
+const SUN_OFFSET_Z = 45;
+const SUN_RAY_LENGTH = Math.hypot(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z);
+
+export function sunShadowFrame(
+  x: number,
+  y: number,
+  z: number,
+  ground: (x: number, z: number) => number,
+): {
+  position: [number, number, number];
+  target: [number, number, number];
+  far: number;
+} {
+  const localGround = ground(x, z);
+  const altitude = Math.max(0, y - localGround);
+  const targetX = x - (SUN_OFFSET_X / SUN_OFFSET_Y) * altitude;
+  const targetZ = z - (SUN_OFFSET_Z / SUN_OFFSET_Y) * altitude;
+  const shadowGround = Math.min(localGround, ground(targetX, targetZ));
+  const rayToGround = ((y + SUN_OFFSET_Y - shadowGround) * SUN_RAY_LENGTH) / SUN_OFFSET_Y;
+  return {
+    position: [x + SUN_OFFSET_X, y + SUN_OFFSET_Y, z + SUN_OFFSET_Z],
+    target: [targetX, localGround, targetZ],
+    far: Math.max(250, Math.ceil((rayToGround + 120) / 40) * 40),
+  };
+}
 export class TrainingWorld {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.01, 2500);
@@ -58,7 +86,6 @@ export class TrainingWorld {
   private lastShadowPitch = 0;
   private lastShadowBank = 0;
   private lastShadowRally = 0;
-  private lastShadowUpdate = 0;
   private aidPosition = new THREE.Vector3(NaN, NaN, NaN);
   private aidRotation = new THREE.Quaternion();
   private hasFramingPose = false;
@@ -204,8 +231,10 @@ export class TrainingWorld {
     observerView.addEventListener('contextmenu', (event) => {
       if (this.observerMode === 'fixed') event.preventDefault();
     });
-    this.scene.background = new THREE.Color('#bdd8ec');
-    this.scene.fog = new THREE.Fog('#c8dfdf', 65, 140);
+    this.scene.background = createSky(
+      this.renderer,
+      new THREE.Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z),
+    );
     this.scene.add(this.hemisphere);
     this.sun.intensity = 2.2;
     const sun = this.sun;
@@ -278,24 +307,29 @@ export class TrainingWorld {
     const silverstone = map.id === 'silverstone';
     this.observerControls.maxDistance = silverstone ? 10000 : 2500;
     this.scene.fog = new THREE.Fog(
-      '#bdd8ec',
-      silverstone ? 2400 : campus ? 900 : 400,
-      silverstone ? 6500 : campus ? 2800 : 1500,
+      HORIZON,
+      silverstone ? 2400 : campus ? 420 : 400,
+      silverstone ? 6500 : campus ? 2250 : 1500,
     );
     this.camera.far = silverstone ? 8000 : campus ? 3800 : 2500;
     this.camera.updateProjectionMatrix();
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
-    const base = map.ground(spot.pad.x, spot.pad.z);
-    this.sun.position.set(spot.pad.x - 60, base + 100, spot.pad.z + 45);
-    this.sun.target.position.set(spot.pad.x, base, spot.pad.z);
+    const shadowFrame = sunShadowFrame(
+      spot.pad.x,
+      map.ground(spot.pad.x, spot.pad.z),
+      spot.pad.z,
+      map.ground,
+    );
+    this.sun.position.set(...shadowFrame.position);
+    this.sun.target.position.set(...shadowFrame.target);
     Object.assign(this.sun.shadow.camera, {
       left: -100,
       right: 100,
       top: 100,
       bottom: -100,
       near: 1,
-      far: 250,
+      far: shadowFrame.far,
     });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.resetFixedView();
@@ -544,7 +578,7 @@ export class TrainingWorld {
     }
     return false;
   }
-  update(s: DroneState, time: number, flightSeconds: number, frameDt = 1 / 60): void {
+  update(s: DroneState, flightSeconds: number, frameDt = 1 / 60): void {
     this.lastState = s;
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
@@ -558,13 +592,19 @@ export class TrainingWorld {
       s.y + (isHelicopter(this.model) ? envelope.halfHeight + 0.4 : 0.8),
       s.z,
     );
-    const ground = this.map.ground(s.x, s.z);
-    this.sun.position.set(s.x - 60, ground + 100, s.z + 45);
-    this.sun.target.position.set(s.x, ground, s.z);
+    const shadowFrame = sunShadowFrame(s.x, s.y, s.z, this.map.ground);
+    this.sun.position.set(...shadowFrame.position);
+    this.sun.target.position.set(...shadowFrame.target);
+    if (this.sun.shadow.camera.far !== shadowFrame.far) {
+      this.sun.shadow.camera.far = shadowFrame.far;
+      this.sun.shadow.camera.updateProjectionMatrix();
+    }
     if (this.renderer.shadowMap.enabled) {
       const rallyDistance = this.environment.rallyDistance;
+      const rotorsSpinning = flightSeconds > 0 && isHelicopter(this.model);
       const changed =
         !this.hasShadowPose ||
+        rotorsSpinning ||
         s.x !== this.lastShadowX ||
         s.y !== this.lastShadowY ||
         s.z !== this.lastShadowZ ||
@@ -572,7 +612,7 @@ export class TrainingWorld {
         s.pitch !== this.lastShadowPitch ||
         s.bank !== this.lastShadowBank ||
         rallyDistance !== this.lastShadowRally;
-      if (changed && (time === 0 || time - this.lastShadowUpdate >= 100)) {
+      if (changed) {
         this.renderer.shadowMap.needsUpdate = true;
         this.hasShadowPose = true;
         this.lastShadowX = s.x;
@@ -582,7 +622,6 @@ export class TrainingWorld {
         this.lastShadowPitch = s.pitch;
         this.lastShadowBank = s.bank;
         this.lastShadowRally = rallyDistance;
-        this.lastShadowUpdate = time;
       }
     }
     const showAids = this.aids && this.observerMode !== 'closeup';
@@ -841,7 +880,8 @@ export class TrainingWorld {
     camera.layers.set(0);
     this.renderer.setScissorTest(false);
     this.renderer.setRenderTarget(this.photoTarget);
-    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    if (this.renderer.shadowMap.enabled && !this.hasShadowPose)
+      this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, camera);
     const pixels = (this.photoPixels ??= new Uint8Array(1280 * 720 * 4));
     // Queue the GPU copy, then restore the screen target before yielding to animation frames.

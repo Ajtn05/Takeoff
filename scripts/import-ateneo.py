@@ -147,6 +147,10 @@ def convert_campus(area, boundary, retrieved):
             feature['heightEstimated'] = 'height' not in tags
             feature['type'] = tags['building']
         elif kind == 'road':
+            # The Katipunan footbridges cross the campus boundary. Their
+            # elevated decks and both stair landings belong to the street map.
+            if tags.get('bridge') and tags['highway'] in ('footway', 'steps'):
+                continue
             feature['type'] = tags['highway']
             if is_area:
                 feature['area'] = True

@@ -123,6 +123,7 @@ export function createTerrainRaycaster(grid: TerrainGrid) {
 export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
   const t = map.terrain!;
   const positions: number[] = [];
+  const uv: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
   const color = new THREE.Color();
@@ -137,10 +138,20 @@ export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
       const r = Math.min(t.rows - 1, Math.max(0, row)),
         c = Math.min(t.columns - 1, Math.max(0, col));
       const h = t.heights[r * t.columns + c];
-      positions.push(t.minX + coordinate(col, t.columns), h, t.minZ + coordinate(row, t.rows));
-      const fade = Math.min(1, c / 3, r / 3, (t.columns - 1 - c) / 3, (t.rows - 1 - r) / 3);
-      const variation = Math.sin(c * 13.12 + r * 7.73) * 0.015 * fade;
-      color.setHSL(0.245 + variation, 0.33, 0.177 + h / 1600 + variation);
+      const worldX = t.minX + coordinate(col, t.columns);
+      const worldZ = t.minZ + coordinate(row, t.rows);
+      positions.push(worldX, h, worldZ);
+      uv.push(worldX, worldZ);
+      const x = c * t.step,
+        z = r * t.step;
+      const edge = Math.min(c, r, t.columns - 1 - c, t.rows - 1 - r) * t.step;
+      // Vary the grass over broad patches and fade to a uniform horizon.
+      const variation =
+        Math.min(1, edge / 180) *
+        (Math.sin(x / 58) * Math.cos(z / 93) * 0.018 +
+          Math.sin((x + z) / 23) * Math.cos(z / 19) * 0.014 +
+          Math.sin(x * 1.73 + z * 2.47) * 0.012);
+      color.setHSL(0.25 - variation, 0.41, 0.225 + h / 1600 + variation * 1.5);
       colors.push(color.r, color.g, color.b);
       if (row < t.rows && col < t.columns) {
         const a = (row + 1) * stride + col + 1;
@@ -152,10 +163,49 @@ export function terrainGeometry(map: TrainingMap): THREE.BufferGeometry {
     }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
+}
+
+// Keep one set of positions and smooth normals across all seams. Each
+// tile needs its own index and bounds so a camera can skip the other side
+// of the valley. The long triangles at the horizon form a separate ring.
+export function terrainTiles(map: TrainingMap): THREE.BufferGeometry[] {
+  const grid = map.terrain!;
+  const surface = terrainGeometry(map);
+  const position = surface.getAttribute('position');
+  const index = surface.index!.array;
+  const cells = 52;
+  const across = Math.ceil((grid.columns - 1) / cells);
+  const tiles = new Map<number, { indices: number[]; bounds: THREE.Box3 }>();
+  const corner = new THREE.Vector3();
+  for (let r = 0; r <= grid.rows; r++)
+    for (let c = 0; c <= grid.columns; c++) {
+      const edge = r === 0 || c === 0 || r === grid.rows || c === grid.columns;
+      const key = edge ? -1 : Math.floor((r - 1) / cells) * across + Math.floor((c - 1) / cells);
+      let tile = tiles.get(key);
+      if (!tile) {
+        tile = { indices: [], bounds: new THREE.Box3() };
+        tiles.set(key, tile);
+      }
+      const start = (r * (grid.columns + 1) + c) * 6;
+      for (let i = start; i < start + 6; i++) {
+        tile.indices.push(index[i]);
+        tile.bounds.expandByPoint(corner.fromBufferAttribute(position, index[i]));
+      }
+    }
+  return Array.from(tiles.values(), ({ indices, bounds }) => {
+    const tile = new THREE.BufferGeometry();
+    for (const key of ['position', 'normal', 'color', 'uv'])
+      tile.setAttribute(key, surface.getAttribute(key));
+    tile.setIndex(indices);
+    tile.boundingBox = bounds;
+    tile.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    return tile;
+  });
 }
 
 export function terrainSurface(
@@ -171,7 +221,8 @@ export function terrainSurface(
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
   const vertex = ([x, z]: MapPoint, offset: number) => {
     positions.push(x, map.ground(x, z) + offset, z);
-    uv.push(x / 10, z / 10);
+    // Keep surfaces in world metres, including where a road meets a bridge.
+    uv.push(x, z);
   };
   const clip = (polygon: MapPoint[], triangle: MapPoint[]): MapPoint[] => {
     const sign = Math.sign(cross(triangle[0], triangle[1], triangle[2]));

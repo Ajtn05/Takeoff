@@ -3,18 +3,25 @@ import type { TrainingEnvironment } from './training-environment';
 import { buildingBase, NORTH, SOUTH } from '../maps/residences';
 import { buildSurroundings } from './surroundings';
 import { buildPaving } from './campus-paving';
+import { campusSurface, LAWN, PITCH } from './campus-surfaces';
 import { buildCampusBuilding } from './campus-buildings';
 import { buildCampusTrees } from './trees';
-import { createTerrainRaycaster, terrainGeometry, terrainSurface } from './terrain';
+import { createTerrainRaycaster, terrainTiles, terrainSurface } from './terrain';
 import { buildingHeight, footprintCenter } from '../maps/landmarks';
 
 export function buildCampus(environment: TrainingEnvironment): void {
   const data = environment.map.data!;
-  const ground = environment.mesh(terrainGeometry(environment.map), '#ffffff', [0, 0, 0]);
-  ground.castShadow = false;
-  ground.material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  ground.userData.ownedMaterial = ground.userData.noBatch = true;
+  const ground = new THREE.Group();
   ground.raycast = createTerrainRaycaster(environment.map.terrain!);
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: campusSurface(LAWN) });
+  for (const surface of terrainTiles(environment.map)) {
+    const tile = new THREE.Mesh(surface, material);
+    tile.receiveShadow = true;
+    tile.userData.ownedMaterial = tile.userData.noBatch = true;
+    tile.raycast = () => {};
+    ground.add(tile);
+  }
+  environment.group.add(ground);
   buildPaving(environment);
   buildSurroundings(environment);
   // Keep the full skyline. Cull small window, mullion and pier geometry by
@@ -50,7 +57,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
       const geometry = terrainSurface(feature.points, environment.map, 0.02);
       const mesh = environment.mesh(
         geometry,
-        feature.kind === 'pitch' ? '#729f77' : '#699277',
+        feature.kind === 'pitch' ? PITCH : LAWN,
         [0, 0.01, 0],
       );
       mesh.castShadow = false;

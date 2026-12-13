@@ -30,6 +30,18 @@ export const QUADS = {
     cameraHeight: -0.018,
   },
 };
+export interface FlightMomentum {
+  yawAccel: number;
+  yawDamping: number;
+  yawSettle: number;
+  coastBraking: number;
+  linearDamping: number;
+  linearSettle: number;
+  climbAccel: number;
+  climbDamping: number;
+  climbSettle: number;
+  attitudeResponse: number;
+}
 export const HELICOPTERS = {
   'tracking-helicopter': {
     mainDiameter: 10.69,
@@ -40,6 +52,18 @@ export const HELICOPTERS = {
     height: 3.14,
     cameraForward: 2.61,
     cameraHeight: -1.24,
+    momentum: {
+      yawAccel: 2.8,
+      yawDamping: 2.2,
+      yawSettle: 0.3,
+      coastBraking: 0.42,
+      linearDamping: 0.36,
+      linearSettle: 1.1,
+      climbAccel: 7.5,
+      climbDamping: 1.5,
+      climbSettle: 1.0,
+      attitudeResponse: 3.4,
+    },
   },
   'black-hawk': {
     mainDiameter: 16.3576,
@@ -50,6 +74,18 @@ export const HELICOPTERS = {
     height: 5.235,
     cameraForward: 3.58,
     cameraHeight: -2.21,
+    momentum: {
+      yawAccel: 1.4,
+      yawDamping: 1.5,
+      yawSettle: 0.16,
+      coastBraking: 0.36,
+      linearDamping: 0.28,
+      linearSettle: 0.8,
+      climbAccel: 4.8,
+      climbDamping: 1.1,
+      climbSettle: 0.65,
+      attitudeResponse: 2.4,
+    },
   },
 };
 export type QuadModel = keyof typeof QUADS;
@@ -66,6 +102,7 @@ export interface AircraftEnvelope {
   sections?: { aft: number; radius: number }[];
   cameraForward: number;
   cameraHeight: number;
+  momentum?: FlightMomentum;
 }
 function clearance(model: AircraftModel): AircraftEnvelope {
   const dimensions = isHelicopter(model) ? HELICOPTERS[model] : QUADS[model];
@@ -83,6 +120,7 @@ function clearance(model: AircraftModel): AircraftEnvelope {
       restHeight: height / 2 + 0.02,
       cameraForward,
       cameraHeight,
+      momentum: dimensions.momentum,
     };
   const { width, length, motorRadius, rotorDiameter } = dimensions;
   return {

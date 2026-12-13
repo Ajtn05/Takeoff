@@ -623,7 +623,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       world.updateRally(displayDistance);
     }
     const rotorSeconds = activeFlight && state.mode !== 'grounded' ? frameDt : 0;
-    world.update(displayState, paused ? 0 : now, rotorSeconds, frameDt);
+    world.update(displayState, rotorSeconds, frameDt);
     world.render();
     if (rally && trackingSeconds) recordTracking(rally, trackingSeconds, world.subjectInFrame());
     if (remote.sequence !== renderedSequence && remote.receivedAt > 0) {

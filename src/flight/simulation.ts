@@ -10,6 +10,7 @@ export {
   aircraftEnvelope,
   type AircraftEnvelope,
   type AircraftType,
+  type FlightMomentum,
 } from './aircraft';
 
 export interface FlightProfile {
@@ -120,6 +121,27 @@ export const initialState = (
 });
 const approach = (value: number, target: number, amount: number) =>
   value + Math.max(-amount, Math.min(amount, target - value));
+function inertialApproach(
+  value: number,
+  target: number,
+  accel: number,
+  damping: number,
+  settle: number,
+  dt: number,
+): number {
+  const diff = Math.abs(target - value);
+  if (diff === 0) return value;
+  const coasting =
+    target === 0 || (Math.sign(target) === Math.sign(value) && Math.abs(target) < Math.abs(value));
+  const reversing = target * value < 0;
+  const minRate = Math.min(settle, accel);
+  const rate = coasting
+    ? Math.min(accel, damping * diff + minRate)
+    : reversing
+      ? accel + damping * Math.abs(value)
+      : Math.min(accel, damping * diff + Math.min(settle * 2, accel));
+  return approach(value, target, rate * dt);
+}
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 export function headingVelocity(forward: number, right: number, heading: number): [number, number] {
   // Heading 0 faces -Z. Positive yaw turns clockwise when viewed from above.
@@ -426,7 +448,18 @@ export function stepFlight(
     if (s.mode === 'grounded') return;
     const automatic = s.mode === 'taking-off' || s.mode === 'landing';
     const input = automatic ? NEUTRAL_CONTROLS : controls;
-    s.yawVelocity = approach(s.yawVelocity, input.yaw * profile.yawRate, Math.PI * 3 * stepDt);
+    const momentum = envelope.momentum;
+    const targetYaw = input.yaw * profile.yawRate;
+    s.yawVelocity = momentum
+      ? inertialApproach(
+          s.yawVelocity,
+          targetYaw,
+          momentum.yawAccel,
+          momentum.yawDamping,
+          momentum.yawSettle,
+          stepDt,
+        )
+      : approach(s.yawVelocity, targetYaw, Math.PI * 3 * stepDt);
     s.heading = (s.heading + s.yawVelocity * stepDt + Math.PI * 2) % (Math.PI * 2);
     const sinH = Math.sin(s.heading);
     const cosH = Math.cos(s.heading);
@@ -435,11 +468,34 @@ export function stepFlight(
     const right = (input.right / length) * profile.speed;
     const tx = sinH * fwd + cosH * right;
     const tz = -cosH * fwd + sinH * right;
+    const prevVx = s.vx;
+    const prevVz = s.vz;
     const dx = tx - s.vx;
     const dz = tz - s.vz;
     const distance = Math.hypot(dx, dz);
-    const rate =
-      tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz ? profile.braking : profile.acceleration;
+    let rate: number;
+    if (momentum) {
+      const neutralHorizontal = tx === 0 && tz === 0;
+      const opposing = tx * s.vx + tz * s.vz < 0;
+      const coastCap = profile.braking * momentum.coastBraking;
+      if (neutralHorizontal) {
+        rate = Math.min(
+          coastCap,
+          momentum.linearDamping * distance + Math.min(momentum.linearSettle, coastCap),
+        );
+      } else if (opposing) {
+        rate = profile.braking;
+      } else if (tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz) {
+        rate = Math.min(
+          profile.braking,
+          Math.max(coastCap, momentum.linearDamping * distance + momentum.linearSettle),
+        );
+      } else {
+        rate = profile.acceleration;
+      }
+    } else {
+      rate = tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz ? profile.braking : profile.acceleration;
+    }
     const scale = distance === 0 ? 0 : Math.min(1, (rate * stepDt) / distance);
     s.vx += dx * scale;
     s.vz += dz * scale;
@@ -448,7 +504,17 @@ export function stepFlight(
     if (s.mode === 'taking-off')
       targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
     if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
-    s.vy = approach(s.vy, targetClimb, profile.acceleration * stepDt);
+    s.vy =
+      momentum && !automatic
+        ? inertialApproach(
+            s.vy,
+            targetClimb,
+            Math.min(profile.acceleration, momentum.climbAccel),
+            momentum.climbDamping,
+            momentum.climbSettle,
+            stepDt,
+          )
+        : approach(s.vy, targetClimb, profile.acceleration * stepDt);
     const nx = s.x + s.vx * stepDt;
     const ny = s.y + s.vy * stepDt;
     const nz = s.z + s.vz * stepDt;
@@ -482,18 +548,44 @@ export function stepFlight(
     }
     if (s.mode === 'landing' && s.y <= nextRest + 0.01) {
       s.y = nextRest;
-      s.vx = s.vy = s.vz = 0;
+      s.vx = s.vy = s.vz = s.yawVelocity = s.bank = s.pitch = 0;
       s.mode = 'grounded';
+      continue;
     }
-    s.bank = approach(
-      s.bank,
-      clamp(-(s.vx * cosH + s.vz * sinH) / profile.speed, -1, 1) * 0.42,
-      stepDt * 0.9,
-    );
-    s.pitch = approach(
-      s.pitch,
-      clamp(-(s.vx * sinH - s.vz * cosH) / profile.speed, -1, 1) * 0.42,
-      stepDt * 0.9,
-    );
+    if (momentum) {
+      const ax = (s.vx - prevVx) / stepDt;
+      const az = (s.vz - prevVz) / stepDt;
+      const fwdAccel = ax * sinH - az * cosH;
+      const rightAccel = ax * cosH + az * sinH;
+      const fwdVel = s.vx * sinH - s.vz * cosH;
+      const rightVel = s.vx * cosH + s.vz * sinH;
+      const accelScale = 0.42 / Math.max(8, profile.acceleration * 0.85);
+      const targetPitch = clamp(
+        -(fwdAccel * accelScale + (fwdVel / profile.speed) * 0.22),
+        -0.42,
+        0.42,
+      );
+      const targetBank = clamp(
+        -(rightAccel * accelScale + (rightVel / profile.speed) * 0.22),
+        -0.42,
+        0.42,
+      );
+      const blend = 1 - Math.exp(-momentum.attitudeResponse * stepDt);
+      s.pitch += (targetPitch - s.pitch) * blend;
+      s.bank += (targetBank - s.bank) * blend;
+      if (targetPitch === 0 && Math.abs(s.pitch) < 1e-5) s.pitch = 0;
+      if (targetBank === 0 && Math.abs(s.bank) < 1e-5) s.bank = 0;
+    } else {
+      s.bank = approach(
+        s.bank,
+        clamp(-(s.vx * cosH + s.vz * sinH) / profile.speed, -1, 1) * 0.42,
+        stepDt * 0.9,
+      );
+      s.pitch = approach(
+        s.pitch,
+        clamp(-(s.vx * sinH - s.vz * cosH) / profile.speed, -1, 1) * 0.42,
+        stepDt * 0.9,
+      );
+    }
   }
 }

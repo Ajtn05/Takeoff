@@ -16,6 +16,7 @@ function rotor(radius: number, hawk: boolean, tail: boolean) {
     ),
     new THREE.MeshStandardMaterial({ color: steel, metalness: 0.55, roughness: 0.48 }),
   );
+  hub.castShadow = hub.receiveShadow = true;
   hub.name = tail ? 'tail-rotor' : 'main-rotor';
   hub.userData.spinAxis = tail ? 'x' : 'y';
   hub.userData.radiansPerSecond = tail ? (hawk ? 95 : -115) : hawk ? 27 : -40;

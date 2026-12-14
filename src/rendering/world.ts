@@ -1,3 +1,4 @@
+import { encodePhoto } from './photo';
 import { renderViewport, resizeRenderer } from './viewport';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -7,9 +8,9 @@ import { poseAircraft, type Aircraft } from './airframe';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
 import { createDrone } from './drone';
 import { createHelicopter } from './helicopter';
-import { campusSky, CAMPUS_HAZE, CAMPUS_SUN, createSky, HORIZON } from './sky';
-import { campusTextures } from './campus-textures';
-import { CampusShadows } from './campus-shadows';
+import { campusSky, CAMPUS_HAZE, createSky, HORIZON } from './sky';
+import { campusTextures, setCampusReflections } from './campus-textures';
+import { CAMPUS_SHADOW_RADIUS, CampusShadows } from './campus-shadows';
 import { TrainingEnvironment } from './training-environment';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
@@ -97,8 +98,6 @@ export class TrainingWorld {
   private rayBox = new THREE.Box3();
   private rayBoxHit = new THREE.Vector3();
   private photoTarget?: THREE.WebGLRenderTarget;
-  private photoPixels?: Uint8Array;
-  private photoCanvas?: HTMLCanvasElement;
   private pixelRatio = Math.min(devicePixelRatio, 2);
   private environment = new TrainingEnvironment();
   private hasShadowPose = false;
@@ -120,7 +119,7 @@ export class TrainingWorld {
   private spot = PRACTICE_MAP.spots[0];
   private sun = new THREE.DirectionalLight('#fff1d1', 3.2);
   private hemisphere = new THREE.HemisphereLight('#dceaff', '#647147', 1.4);
-  private readonly trainingSky: THREE.CubeTexture;
+  private trainingSky: THREE.CubeTexture;
   private daylight?: ReturnType<typeof campusSky>;
   private districtShadows = new CampusShadows();
   private droneMarker = new THREE.Sprite(
@@ -146,6 +145,10 @@ export class TrainingWorld {
   onFollowCustomChange?: (custom: boolean) => void;
   private _aids = false;
   private dirty = true;
+  private preparing?: Promise<THREE.Object3D>;
+  get preparingScene(): boolean {
+    return this.preparing !== undefined;
+  }
   private lastRenderX = NaN;
   private lastRenderY = NaN;
   private lastRenderZ = NaN;
@@ -262,10 +265,7 @@ export class TrainingWorld {
     observerView.addEventListener('contextmenu', (event) => {
       if (this.observerMode === 'fixed') event.preventDefault();
     });
-    this.trainingSky = createSky(
-      this.renderer,
-      new THREE.Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z),
-    );
+    this.trainingSky = this.createTrainingSky();
     this.scene.add(this.hemisphere);
     this.sun.intensity = 2.2;
     const sun = this.sun;
@@ -314,12 +314,20 @@ export class TrainingWorld {
     this.scene.add(this.droneMarker);
     this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
+      this.preparing = undefined;
       window.dispatchEvent(new CustomEvent('trainer-context-lost'));
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      // Render targets lose their contents when the GPU context is lost.
+      // Rebuild both the visible sky and the convolved reflection map.
+      this.trainingSky = this.createTrainingSky();
+      this.daylight = undefined;
+      this.applySky();
       this.districtShadows.dirty = true;
       this.renderer.shadowMap.needsUpdate = true;
       this.dirty = true;
+      this.warmUpShaders();
+      window.dispatchEvent(new CustomEvent('trainer-context-restored'));
     });
     const invalidateLayout = () => {
       this.layoutDirty = true;
@@ -340,6 +348,10 @@ export class TrainingWorld {
     }
     window.addEventListener('resize', invalidateLayout, { passive: true });
     window.addEventListener('scroll', invalidateLayout, { passive: true });
+    // Set up the lighting before Three's first shadow pass. Otherwise
+    // the first moving frame can recompile both depth shaders (solid
+    // geometry and instanced foliage) after the pilot has taken off.
+    this.warmUpShaders();
   }
   private syncLayout(): void {
     if (!this.layoutDirty) return;
@@ -385,19 +397,30 @@ export class TrainingWorld {
   private warmUpShaders(): void {
     const traffic = this.environment.traffic;
     const compile = () => {
-      this.renderer.compile(this.scene, this.observer);
-      // Offscreen capture uses a different output color space. Compile that
-      // variant on the ground, even when the drone camera has no viewport.
-      const previous = this.renderer.getRenderTarget();
-      this.renderer.setRenderTarget(this.photoBuffer());
-      try {
-        this.renderer.compile(this.scene, this.camera);
-      } finally {
-        this.renderer.setRenderTarget(previous);
-      }
+      // Leave the controls responsive while the driver links the programs.
+      const pending = this.renderer.compileAsync(this.scene, this.observer);
+      this.preparing = pending;
+      const finish = () => {
+        if (this.preparing !== pending) return;
+        this.preparing = undefined;
+        this.dirty = true;
+      };
+      pending.then(finish, finish);
     };
     if (traffic) traffic.withMaterialsVisible(compile);
     else compile();
+  }
+  private createTrainingSky() {
+    return createSky(this.renderer, new THREE.Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z));
+  }
+  private applySky(): void {
+    const campus = this.map.id === 'ateneo';
+    if (campus) {
+      this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
+    }
+    this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
+    this.scene.environment = campus ? this.daylight!.reflection.texture : null;
+    this.scene.environmentIntensity = campus ? 0.54 : 1;
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
     const changed = this.map !== map;
@@ -413,12 +436,10 @@ export class TrainingWorld {
     this.resetTrail();
     const campus = map.id === 'ateneo';
     if (changed && campus) {
-      this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
+      setCampusReflections(this.environment.treesVisible);
       this.districtShadows.dirty = true;
     }
-    this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
-    this.scene.environment = campus ? this.daylight!.reflection.texture : null;
-    this.scene.environmentIntensity = campus ? 0.54 : 1;
+    this.applySky();
     this.sun.color.set(campus ? '#fff0d7' : '#fff1d1');
     this.sun.intensity = campus ? 3.15 : 2.2;
     this.hemisphere.color.set(campus ? '#c6defc' : '#dceaff');
@@ -442,7 +463,7 @@ export class TrainingWorld {
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
     this.positionSun(spot.pad.x, map.ground(spot.pad.x, spot.pad.z), spot.pad.z);
-    const shadowRadius = park ? 36 : 100;
+    const shadowRadius = park ? 36 : campus ? CAMPUS_SHADOW_RADIUS : 100;
     Object.assign(this.sun.shadow.camera, {
       left: -shadowRadius,
       right: shadowRadius,
@@ -458,9 +479,11 @@ export class TrainingWorld {
     this.lastTrafficObs.set(NaN, NaN, NaN);
     this.layoutDirty = true;
     if (changed) {
+      this.preparing = undefined;
       this.cacheStaticBounds();
       if (campus) {
-        this.districtShadows.bake(this.renderer, this.environment.group);
+        this.districtShadows.receiveAircraft(this.drone);
+        this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
         this.warmUpShaders();
       }
     }
@@ -469,10 +492,7 @@ export class TrainingWorld {
     const camera = this.sun.shadow.camera;
     let far: number;
     if (this.map.id === 'ateneo') {
-      // Keep the near map centred on the ray through the drone. Leave
-      // enough room above it for the towers even at a ground launch.
-      this.sun.target.position.set(x, y, z);
-      this.sun.position.copy(this.sun.target.position).addScaledVector(CAMPUS_SUN, 400);
+      this.districtShadows.positionSun(this.sun, x, y, z);
       far = 1100;
     } else {
       const frame = sunShadowFrame(x, y, z, this.map.ground);
@@ -593,7 +613,7 @@ export class TrainingWorld {
   resetFixedView(): void {
     const { pad, target, courseId } = this.spot;
     if (this.map.id === 'ateneo') {
-      this.fixedTarget.set(...target);
+      this.fixedTarget.set(...(this.spot.observerTarget ?? target));
       if (this.spot.observerOffset) {
         this.fixedPosition.set(...this.spot.observerOffset).add(this.fixedTarget);
       } else {
@@ -659,13 +679,17 @@ export class TrainingWorld {
         materials.add(material);
     });
     geometries.forEach((geometry) => geometry.dispose());
-    materials.forEach((material) => material.dispose());
+    materials.forEach((material) => {
+      this.districtShadows.release(material);
+      material.dispose();
+    });
     this.drone.remove(this.aircraft.body);
     this.model = model;
     this.clearFollowCustom(true);
     if (this.observerMode === 'closeup' || this.observerMode === 'follow')
       this.setObserverMode(this.observerMode);
     this.attachAircraft();
+    if (this.map.id === 'ateneo') this.districtShadows.receiveAircraft(this.drone);
     this.hasShadowPose = false;
     this.hasFramingPose = false;
     this.aidPosition.set(NaN, NaN, NaN);
@@ -681,6 +705,7 @@ export class TrainingWorld {
   }
   setTreesVisible(visible: boolean): void {
     this.environment.setTreesVisible(visible);
+    if (this.map.id === 'ateneo') setCampusReflections(visible);
     this.districtShadows.dirty = true;
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.hasFramingPose = false;
@@ -979,11 +1004,12 @@ export class TrainingWorld {
   }
   render(): void {
     this.syncLayout();
-    if (!this.dirty) return;
+    if (!this.dirty || this.preparing) return;
     this.dirty = false;
     resizeRenderer(this.renderer, this.stage, this.cachedStageW, this.cachedStageH);
     this.renderer.setScissorTest(false);
-    if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
+    if (this.map.id === 'ateneo')
+      this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();
     this.renderer.setScissorTest(true);
@@ -991,7 +1017,12 @@ export class TrainingWorld {
     const obsRect = this.cachedObsRect;
     const camRect = this.cachedCamRect;
     const fog = this.scene.fog;
-    if (this.overview) this.scene.fog = null;
+    // Keep the same shader variants when switching to the campus overview.
+    const density = fog instanceof THREE.FogExp2 ? fog.density : undefined;
+    if (this.overview) {
+      if (fog instanceof THREE.FogExp2) fog.density = 0;
+      else this.scene.fog = null;
+    }
     renderViewport(
       this.renderer,
       this.scene,
@@ -1002,6 +1033,7 @@ export class TrainingWorld {
       obsRect,
     );
     this.scene.fog = fog;
+    if (fog instanceof THREE.FogExp2 && density !== undefined) fog.density = density;
     renderViewport(
       this.renderer,
       this.scene,
@@ -1053,8 +1085,17 @@ export class TrainingWorld {
   }
   private photoBuffer(): THREE.WebGLRenderTarget {
     if (!this.photoTarget) {
-      this.photoTarget = new THREE.WebGLRenderTarget(1280, 720);
-      this.photoTarget.texture.colorSpace = THREE.SRGBColorSpace;
+      // Photos are final display output. In Three's WebGL renderer the
+      // display-target flag selects the same tone mapping and sRGB programs
+      // as the screen. RGBA8 avoids a second sRGB conversion by the GPU.
+      this.photoTarget = Object.assign(
+        new THREE.WebGLRenderTarget(1280, 720, {
+          internalFormat: 'RGBA8',
+          colorSpace: THREE.SRGBColorSpace,
+          samples: 4,
+        }),
+        { isXRRenderTarget: true },
+      );
     }
     return this.photoTarget;
   }
@@ -1064,30 +1105,22 @@ export class TrainingWorld {
     camera.aspect = 16 / 9;
     camera.updateProjectionMatrix();
     camera.layers.set(0);
-    this.renderer.setScissorTest(false);
-    if (this.map.id === 'ateneo') this.districtShadows.bake(this.renderer, this.environment.group);
-    this.renderer.setRenderTarget(target);
-    if (this.renderer.shadowMap.enabled && !this.hasShadowPose)
-      this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.render(this.scene, camera);
-    const pixels = (this.photoPixels ??= new Uint8Array(1280 * 720 * 4));
-    // Queue the GPU copy, then restore the screen target before yielding to animation frames.
-    const readback = this.renderer.readRenderTargetPixelsAsync(target, 0, 0, 1280, 720, pixels);
-    this.renderer.setRenderTarget(null);
+    if (this.map.id === 'ateneo')
+      this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
+    const pixels = new Uint8Array(1280 * 720 * 4);
+    const previous = this.renderer.getRenderTarget();
+    let readback;
+    try {
+      this.renderer.setRenderTarget(target);
+      if (this.renderer.shadowMap.enabled && !this.hasShadowPose)
+        this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.render(this.scene, camera);
+      readback = this.renderer.readRenderTargetPixelsAsync(target, 0, 0, 1280, 720, pixels);
+    } finally {
+      // Release the target before yielding to the next animation frame.
+      this.renderer.setRenderTarget(previous);
+    }
     await readback;
-    const canvas = (this.photoCanvas ??= document.createElement('canvas'));
-    canvas.width = 1280;
-    canvas.height = 720;
-    const ctx = canvas.getContext('2d')!;
-    const output = ctx.createImageData(1280, 720);
-    for (let y = 0; y < 720; y++)
-      output.data.set(pixels.subarray((719 - y) * 1280 * 4, (720 - y) * 1280 * 4), y * 1280 * 4);
-    ctx.putImageData(output, 0, 0);
-    return new Promise((accept, reject) =>
-      canvas.toBlob(
-        (blob) => (blob ? accept(blob) : reject(new Error('Photo could not be saved'))),
-        'image/png',
-      ),
-    );
+    return encodePhoto(pixels, 1280, 720);
   }
 }

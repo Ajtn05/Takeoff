@@ -292,7 +292,8 @@ export class RushWorld {
       stageBounds,
     );
     if (!this.inset.hidden) {
-      const insetBounds = this.cachedInsetRect ?? (this.cachedInsetRect = this.inset.getBoundingClientRect());
+      const insetBounds =
+        this.cachedInsetRect ?? (this.cachedInsetRect = this.inset.getBoundingClientRect());
       this.renderer.setScissorTest(true);
       renderViewport(
         this.renderer,

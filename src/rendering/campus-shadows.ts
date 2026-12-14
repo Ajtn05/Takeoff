@@ -1,18 +1,60 @@
 import * as THREE from 'three';
 import { CAMPUS_SUN } from './sky';
+import { noiseTile } from './noise';
 
-// A fixed light-space depth pass for the whole district. The aircraft's
-// existing moving map supplies the fine contact detail. Both views (even
-// when looking in opposite directions) and photo export share both maps.
+// Soft patches of shade under a broken cloud layer, projected along
+// the same sun direction as the district shadow. Only direct sun varies.
+function cloudTransmission() {
+  const size = 128;
+  const cover = noiseTile(size, [1, 0.56, 0.28, 0.12, 0.05], 5520);
+  const pixels = Uint8Array.from(
+    cover,
+    (n) => 255 - 112 * THREE.MathUtils.smoothstep(n, -0.28, 0.94),
+  );
+  const texture = new THREE.DataTexture(pixels, size, size, THREE.RedFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function depthTarget(width: number, height: number) {
+  const depth = new THREE.DepthTexture(width, height);
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  return new THREE.WebGLRenderTarget(width, height, {
+    depthTexture: depth,
+    format: THREE.RedFormat,
+  });
+}
+
+export const CAMPUS_SHADOW_RADIUS = 100;
+const right = new THREE.Vector3(0, 1, 0).cross(CAMPUS_SUN).normalize();
+const up = new THREE.Vector3().crossVectors(CAMPUS_SUN, right);
+
+// A district-wide depth map and a much finer local one hold the static
+// scenery. Three's ordinary directional shadow draws only traffic and
+// aircraft. Both cameras and still photos share the three depth maps.
 export class CampusShadows {
   private readonly camera = new THREE.OrthographicCamera(-1170, 1170, 1720, -1720, 1, 3500);
   private readonly matrix = new THREE.Matrix4();
   private readonly depth = { value: null as THREE.DepthTexture | null };
+  private readonly localDepth = { value: null as THREE.DepthTexture | null };
+  private readonly center = new THREE.Vector3(NaN, NaN, NaN);
+  private readonly position = new THREE.Vector3();
+  private readonly casters = new Map<THREE.Mesh, THREE.MeshDepthMaterial>();
+  private readonly solid = new THREE.MeshDepthMaterial({
+    colorWrite: false,
+    side: THREE.DoubleSide,
+  });
+  private readonly sunlight = { value: null as THREE.DataTexture | null };
   private readonly receivers = new Map<
     THREE.Material,
     Pick<THREE.Material, 'onBeforeCompile' | 'customProgramCacheKey'>
   >();
   private target?: THREE.WebGLRenderTarget;
+  private local?: THREE.WebGLRenderTarget;
+  private localDirty = true;
   dirty = true;
 
   constructor() {
@@ -21,8 +63,41 @@ export class CampusShadows {
     this.camera.position.copy(center).addScaledVector(CAMPUS_SUN, 1750);
     this.camera.lookAt(center);
     this.camera.updateMatrixWorld();
-    this.matrix.makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5)
-      .multiply(this.camera.projectionMatrix).multiply(this.camera.matrixWorldInverse);
+    this.matrix
+      .makeScale(0.5, 0.5, 0.5)
+      .setPosition(0.5, 0.5, 0.5)
+      .multiply(this.camera.projectionMatrix)
+      .multiply(this.camera.matrixWorldInverse);
+  }
+
+  positionSun(sun: THREE.DirectionalLight, x: number, y: number, z: number) {
+    this.position.set(x, y, z);
+    if (this.position.distanceToSquared(this.center) < 20 ** 2) return;
+    // Move both near passes together by whole shadow texels. This keeps
+    // leaf edges stable and avoids repeated refreshes at a grid boundary.
+    const texel = (2 * CAMPUS_SHADOW_RADIUS) / sun.shadow.mapSize.x;
+    this.center.copy(this.position);
+    for (const axis of [right, up]) {
+      const d = this.center.dot(axis);
+      this.center.addScaledVector(axis, Math.round(d / texel) * texel - d);
+    }
+    sun.target.position.copy(this.center);
+    sun.position.copy(this.center).addScaledVector(CAMPUS_SUN, 400);
+    this.localDirty = true;
+  }
+
+  receiveAircraft(aircraft: THREE.Object3D) {
+    aircraft.traverse((mesh) => {
+      if (mesh instanceof THREE.Mesh && mesh.receiveShadow) this.receive(mesh.material);
+    });
+  }
+
+  release(material: THREE.Material) {
+    const original = this.receivers.get(material);
+    if (!original) return;
+    Object.assign(material, original);
+    material.needsUpdate = true;
+    this.receivers.delete(material);
   }
 
   private receive(material: THREE.Material) {
@@ -37,105 +112,154 @@ export class CampusShadows {
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.districtDepth = this.depth;
+      shader.uniforms.localDepth = this.localDepth;
+      shader.uniforms.sunlight = this.sunlight;
       shader.uniforms.districtMatrix = { value: this.matrix };
-      const useSun = '#if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS > 0';
-      shader.vertexShader = /* glsl */ `
+      const useSun =
+        '#if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS > 0';
+      shader.vertexShader =
+        /* glsl */ `
         uniform mat4 districtMatrix;
         varying vec3 districtUv;
-      ` + shader.vertexShader.replace('#include <shadowmap_vertex>', /* glsl */ `
+      ` +
+        shader.vertexShader.replace(
+          '#include <shadowmap_vertex>',
+          /* glsl */ `
         #include <shadowmap_vertex>
         ${useSun}
           districtUv = (districtMatrix * vec4(worldPosition.xyz + shadowWorldNormal * 0.46, 1.0)).xyz;
         #endif
-      `);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmap_pars_fragment>', /* glsl */ `
+      `,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <shadowmap_pars_fragment>',
+          /* glsl */ `
         #include <shadowmap_pars_fragment>
         ${useSun}
           uniform highp sampler2DShadow districtDepth;
+          uniform highp sampler2DShadow localDepth;
+          uniform sampler2D sunlight;
           varying vec3 districtUv;
           float campusShadow(sampler2DShadow nearMap, vec2 size, float strength, float bias,
                              float radius, vec4 uv) {
             float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+            float transmission = texture2D(sunlight, districtUv.xy * vec2(1.64,2.41)).r;
             float local = 1.0;
-            if (edge < 0.5) local = getShadow(nearMap, size, strength, bias, radius, uv);
-            if (edge < 0.41 || any(greaterThan(abs(districtUv.xy - 0.5), vec2(0.499)))) return local;
+            if (edge < 0.5) {
+              local = getShadow(localDepth, size, strength, bias, radius, uv);
+              float moving = texture(nearMap, uv.xyz + vec3(0.,0.,bias));
+              local = min(local, moving);
+            }
+            if (edge < 0.41 || any(greaterThan(abs(districtUv.xy - 0.5), vec2(0.499)))) return local * transmission;
             float distant = texture(districtDepth, districtUv - vec3(0.,0.,.00017));
-            return mix(local, distant, smoothstep(.41, .5, edge));
+            return mix(local, distant, smoothstep(.41, .5, edge)) * transmission;
           }
         #endif
-      `).replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
-        .replace('getShadow( directionalShadowMap', 'campusShadow( directionalShadowMap'));
+      `,
+        )
+        .replace(
+          '#include <lights_fragment_begin>',
+          THREE.ShaderChunk.lights_fragment_begin.replace(
+            'getShadow( directionalShadowMap',
+            'campusShadow( directionalShadowMap',
+          ),
+        );
     };
     material.needsUpdate = true;
   }
 
-  bake(renderer: THREE.WebGLRenderer, group: THREE.Group) {
-    if (!this.dirty || !renderer.shadowMap.enabled) return;
-    if (!this.target) {
-      const height = Math.min(renderer.capabilities.maxTextureSize, 4096);
-      const width = Math.round(height * 0.75);
-      const depth = new THREE.DepthTexture(width, height);
-      depth.compareFunction = THREE.LessEqualCompare;
-      depth.minFilter = depth.magFilter = THREE.LinearFilter;
-      this.target = new THREE.WebGLRenderTarget(width, height, {
-        depthTexture: depth,
-        format: THREE.RedFormat,
-      });
-      this.depth.value = depth;
-    }
-
-    // Submit only the static casters, preserving the foliage alpha test.
-    // Reuse their buffers without reparenting or changing the visible LOD.
-    const casters = new THREE.Scene();
-    casters.matrixWorldAutoUpdate = false;
-    const solid = new THREE.MeshDepthMaterial({ colorWrite: false, side: THREE.DoubleSide });
+  private prepare(group: THREE.Group) {
+    // Use the original mesh buffers and world transforms in the depth
+    // pass, including the foliage cutouts. No scene reparenting is needed.
     const cutouts = new Map<THREE.Material, THREE.MeshDepthMaterial>();
-    const saved = new Map<THREE.Mesh, THREE.Material>();
     group.updateWorldMatrix(true, true);
     group.traverse((mesh) => {
       if (!(mesh instanceof THREE.Mesh) || Array.isArray(mesh.material)) return;
-      if (mesh.receiveShadow && (mesh.material.isMeshStandardMaterial || mesh.material.isMeshLambertMaterial)) {
-        this.receive(mesh.material);
+      const material = mesh.material;
+      if (
+        mesh.receiveShadow &&
+        (material.isMeshStandardMaterial || material.isMeshLambertMaterial)
+      ) {
+        this.receive(material);
       }
-      if (!mesh.castShadow || mesh.userData.moving || mesh.userData.tree && !mesh.parent?.visible) return;
-      saved.set(mesh, mesh.material);
-      if (mesh.material.alphaTest && mesh.material.map) {
-        let cutout = cutouts.get(mesh.material);
+      if (!mesh.castShadow || mesh.userData.moving) return;
+      let depthMaterial = this.solid;
+      if (material.alphaTest && material.map) {
+        let cutout = cutouts.get(material);
         if (!cutout) {
           cutout = new THREE.MeshDepthMaterial({
-            colorWrite:false, side:THREE.DoubleSide, map:mesh.material.map, alphaTest:mesh.material.alphaTest,
+            colorWrite: false,
+            side: THREE.DoubleSide,
+            map: material.map,
+            alphaTest: material.alphaTest,
           });
-          cutouts.set(mesh.material,cutout);
+          cutouts.set(material, cutout);
         }
-        mesh.material = cutout;
-      } else mesh.material = solid;
-      casters.children.push(mesh);
+        depthMaterial = cutout;
+      }
+      this.casters.set(mesh, depthMaterial);
+      mesh.castShadow = false;
     });
+  }
+
+  bake(renderer: THREE.WebGLRenderer, group: THREE.Group, sun: THREE.DirectionalLight) {
+    if ((!this.dirty && !this.localDirty) || !renderer.shadowMap.enabled) return;
+    if (!this.target) {
+      const height = Math.min(renderer.capabilities.maxTextureSize, 4096);
+      this.target = depthTarget(Math.round(height * 0.75), height);
+      this.depth.value = this.target.depthTexture;
+      this.sunlight.value = cloudTransmission();
+      this.local = depthTarget(sun.shadow.mapSize.x, sun.shadow.mapSize.y);
+      this.localDepth.value = this.local.depthTexture;
+      this.prepare(group);
+    }
+    const casters = new THREE.Scene();
+    casters.matrixWorldAutoUpdate = false;
+    const saved = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    for (const [mesh, depth] of this.casters) {
+      if (mesh.userData.tree && !mesh.parent?.visible) continue;
+      saved.set(mesh, mesh.material);
+      mesh.material = depth;
+      casters.children.push(mesh);
+    }
     const previous = renderer.getRenderTarget();
     try {
-      renderer.setRenderTarget(this.target);
+      if (this.dirty) {
+        renderer.setRenderTarget(this.target);
+        renderer.clear();
+        renderer.render(casters, this.camera);
+      }
+      // Share the directional light's projection and bias with the live
+      // shadow sampler, even on a capture before the next screen render.
+      sun.updateMatrixWorld();
+      sun.target.updateMatrixWorld();
+      sun.shadow.updateMatrices(sun);
+      renderer.setRenderTarget(this.local!);
       renderer.clear();
-      renderer.render(casters, this.camera);
-      this.dirty = false;
+      renderer.render(casters, sun.shadow.camera);
+      renderer.shadowMap.needsUpdate = true;
+      this.dirty = this.localDirty = false;
     } finally {
       renderer.setRenderTarget(previous);
       for (const [mesh, material] of saved) mesh.material = material;
-      solid.dispose();
-      for (const cutout of cutouts.values()) cutout.dispose();
     }
   }
 
   dispose() {
-    // SceneBuilder reuses materials across maps. Remove the campus sampler
-    // before another scene can batch those materials without a depth map.
-    for (const [material, original] of this.receivers) {
-      Object.assign(material, original);
-      material.needsUpdate = true;
-    }
-    this.receivers.clear();
+    // SceneBuilder reuses materials across maps. Remove the campus samplers
+    // before another scene can batch these surfaces without the depth maps.
+    for (const material of this.receivers.keys()) this.release(material);
+    for (const mesh of this.casters.keys()) mesh.castShadow = true;
+    for (const depth of new Set(this.casters.values())) depth.dispose();
+    this.casters.clear();
     this.target?.dispose();
-    this.target = undefined;
-    this.depth.value = null;
-    this.dirty = true;
+    this.local?.dispose();
+    this.local = this.target = undefined;
+    this.localDepth.value = this.depth.value = null;
+    this.sunlight.value?.dispose();
+    this.sunlight.value = null;
+    this.center.set(NaN, NaN, NaN);
+    this.dirty = this.localDirty = true;
   }
 }

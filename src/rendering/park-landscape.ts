@@ -96,8 +96,13 @@ export function parkLandscape(environment: TrainingEnvironment) {
     trees.push(parkTree(x * scale * 0.93, z * scale * 0.93));
   }
   if (campusTextures.leaves) {
-    buildCampusTrees(trees, environment.group, (color) =>
-      environment.material(campusTextures.bark ? color : '#795846'),
+    // The park only needs one kind of foliage. Keep its appearance the
+    // same on a fresh load and after a visit to the larger campus map.
+    buildCampusTrees(
+      trees,
+      environment.group,
+      (color) => environment.material(campusTextures.bark ? color : '#795846'),
+      { leaves: campusTextures.leaves },
     );
   } else {
     for (const { x, z, height } of trees) {

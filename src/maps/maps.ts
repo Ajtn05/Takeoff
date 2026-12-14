@@ -49,7 +49,14 @@ import { gradeCampus } from './campus-grading';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
 import { campusFixtures, type CampusFixtures } from './campus-fixtures';
-import { acaciaObstacle, campusTrees, gardenTrees, neighborhoodTrees, type AcaciaTree } from './vegetation';
+import {
+  acaciaObstacle,
+  campusTrees,
+  gardenTrees,
+  neighborhoodTrees,
+  roadsidePlanting,
+  type AcaciaTree,
+} from './vegetation';
 import { PRACTICE_COURSES, PRACTICE_OBSTACLES } from './practice';
 import { RALLY_BOUNDS, RALLY_PAD, RALLY_CIRCUIT, rallyPose } from './rally';
 import type { RaceCircuit } from './circuit';
@@ -92,6 +99,7 @@ export interface PhotoSpot {
   heading: number;
   target: [number, number, number];
   featureId?: number;
+  observerTarget?: [number, number, number];
   observerOffset?: [number, number, number];
   initialGimbal?: number;
   courseId?: string;
@@ -299,7 +307,7 @@ export async function loadCampus(): Promise<TrainingMap> {
     const [x, z] = frame.point(0, -distance);
     return { featureId: id, preferredPad: { x, z }, focus: frame.point(0, depth) };
   }
-  const sites: (Pick<PhotoSpot, 'name' | 'tip' | 'observerOffset'> & {
+  const sites: (Pick<PhotoSpot, 'name' | 'tip' | 'observerOffset' | 'observerTarget'> & {
     featureId: number;
     approach?: number;
     preferredPad?: PhotoSpot['pad'] & { clearance?: number };
@@ -335,8 +343,11 @@ export async function loadCampus(): Promise<TrainingMap> {
       ...centeredView(GYM_ID, 3, 47, 0),
       name: 'Blue Eagle Gym',
       approach: 274,
-      observerOffset: [-68, 22, 20],
-      tip: 'Frame the blue eagle from Katipunan, then climb to reveal the arched roof. Turn south for Blue Residences and the flyover.',
+      // Look up the avenue in Fixed while keeping the aircraft and its
+      // framing exercise centred on the eagle over the west doors.
+      observerTarget: [-362, 41, 318],
+      observerOffset: [-78, 57, 271],
+      tip: 'Choose Fixed to look north along Katipunan. Frame the blue eagle with the drone, then climb to reveal the arched roof.',
     },
     {
       featureId: 25850724,
@@ -561,14 +572,19 @@ export async function loadCampus(): Promise<TrainingMap> {
       throw new Error(`No open practice pad found near ${site.name}`);
     },
   );
-  const garden = gardenTrees(data, ground, trees,
-    spots.map(({pad, target}) => [[pad.x,pad.z],[target[0],target[2]]]),
-  );
+  const approaches = spots.map(({ pad, target }): MapPoint[] => [
+    [pad.x, pad.z],
+    [target[0], target[2]],
+  ]);
+  const garden = gardenTrees(data, ground, trees, approaches);
   trees.push(...garden);
   obstacles.push(...garden.map(acaciaObstacle));
   // Choose launch sites within the surveyed campus. The surrounding
   // buildings are all outside it and belong to both flight obstacle sets.
   const fixtures = campusFixtures(data, surroundings, ground, trees, spots);
+  const verge = roadsidePlanting(data, surroundings, ground, fixtures, trees, approaches);
+  trees.push(...verge);
+  obstacles.push(...verge.map(acaciaObstacle));
   const extra = [
     ...fixtures.obstacles,
     ...surroundings.buildings,

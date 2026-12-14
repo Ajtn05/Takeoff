@@ -79,6 +79,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   let activeMap: TrainingMap = PRACTICE_MAP;
   let spot = activeMap.spots[0];
   let loadingMap = false;
+  let graphicsLost = false;
   let treesVisible = readPreference('trainer-trees-visible') !== 'false';
   world.setTreesVisible(treesVisible);
   let obstacles = flightObstacles(activeMap, treesVisible);
@@ -196,7 +197,8 @@ export async function mount(app: HTMLElement): Promise<void> {
     }
   };
   const startBlock = (): string | undefined => {
-    if (loadingMap) return 'Wait for the location to finish loading.';
+    if (graphicsLost) return 'Wait for graphics to recover or reload the simulator.';
+    if (loadingMap || world.preparingScene) return 'Wait for the location to finish loading.';
     if (document.hidden) return 'Return to the laptop page before starting.';
     if (app.querySelector('dialog[open]'))
       return 'Close the open dialog on the laptop before starting.';
@@ -463,9 +465,19 @@ export async function mount(app: HTMLElement): Promise<void> {
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload();
   });
-  window.addEventListener('trainer-context-lost', () =>
-    pause('Graphics context lost. Reload the simulator.'),
-  );
+  window.addEventListener('trainer-context-lost', () => {
+    graphicsLost = true;
+    pause('Graphics interrupted. Reload if the view stays blank.');
+  });
+  window.addEventListener('trainer-context-restored', () => {
+    graphicsLost = false;
+    if (state.mode !== 'collided') {
+      reason =
+        state.mode === 'grounded'
+          ? 'Graphics restored. Take off when ready.'
+          : 'Graphics restored. Resume when ready.';
+    }
+  });
   const showPair = () => pairing?.show();
   bindAssistance(station, {
     settings: () => droneSettings,
@@ -554,7 +566,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     gimbal: state.gimbal,
     mode: state.mode,
     paused,
-    reason,
+    reason: world.preparingScene ? 'Preparing lighting…' : reason,
     captures: gallery.total,
     receiptToFrameMs,
     lastInputSeq: remote.sequence,

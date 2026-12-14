@@ -153,7 +153,7 @@ export function buildCampusBuilding(
   const draw: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, parent);
   const detail: DrawMesh = (geometry, color, position) => mesh(geometry, color, position, facades);
   const parts = buildingParts(feature);
-  if(feature.id===GESU_ID)churchPlaza(base,draw,parent);
+  if (feature.id === GESU_ID) churchPlaza(base, draw, parent);
   if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
   if (feature.id === LS_POOL || COURTS.has(feature.id)) sportsDetail(feature, base, draw);
   for (const model of parts) {

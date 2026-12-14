@@ -132,7 +132,7 @@ export function gymDetail(part: BuildingPart, base: number, draw: DrawMesh) {
   // Raised seams follow the curved zinc roof between the flat galleries.
   for (let j = 1; j < 15; j++) {
     const rib = (i: number) => mix(edge[i], edge[edge.length - i - 1], j / 15);
-    for (let i = 2; i < n - 1; i++) beam(draw, base, rib(i - 1), rib(i), 0.115, silver);
+    for (let i = 2; i < n - 1; i++) beam(draw, base + 0.047, rib(i - 1), rib(i), 0.156, '#626c73');
   }
   for (const [left, right] of [
     [b, a],

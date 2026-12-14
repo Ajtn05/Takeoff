@@ -140,10 +140,12 @@ export function streetSpans(streets: Street[]) {
 // their inner edges rather than running a fixed offset through a lane.
 export function avenueMedian(paths: ReturnType<typeof streetSpans>) {
   const sides = paths
-    .filter(({ street: s }) => s.avenue && !s.bridge)
+    .filter(({ street: s }) => s.avenue && !s.bridge && s.lanes !== 2)
     .flatMap(({ spans }) => spans);
   const rows: { left: MapPoint; right: MapPoint }[] = [];
-  for (let z = -1190; z <= 350; z += 5) {
+  // Stay between the two through carriageways when service lanes split
+  // off by the gym. The raised flyover starts just past this point.
+  for (let z = -1190; z <= 580; z += 5) {
     const edges: number[] = [];
     for (const [a, b] of sides) {
       if (a[1] > z === b[1] > z) continue;

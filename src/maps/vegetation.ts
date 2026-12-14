@@ -12,6 +12,7 @@ import {
 import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
 import { BLUE_FRONT } from './katipunan';
 import type { CampusData } from './maps';
+import type { CampusFixtures } from './campus-fixtures';
 import {
   pointInPolygon,
   overlapsFootprint,
@@ -39,7 +40,7 @@ export interface AcaciaTree {
   z: number;
   base: number;
   height: number;
-  form?: 'palm' | 'mast' | 'narra';
+  form?: 'palm' | 'mast' | 'narra' | 'shrub';
   setting?: 'garden' | 'median' | 'street' | 'woodland' | 'bank' | 'terrace';
   limbs: TreeLimb[];
   crowns: TreeCrown[];
@@ -307,7 +308,7 @@ export function createAcacia(x: number, z: number, ground: GroundSampler): Acaci
     z + (noise(seed + 3) - 0.5) * 1.4,
   ];
   const trunkRadius = 0.47 + noise(seed + 4) * 0.24;
-  const shade = Math.floor(noise(seed+90)*5);
+  const shade = Math.floor(noise(seed + 90) * 5);
   add([x, base - 0.15, z], trunkTop, trunkRadius, trunkRadius * 0.5);
   for (let i = 0; i < 4; i++) {
     const angle =
@@ -354,7 +355,8 @@ function campusGrid(data: CampusData, setback: number) {
   for (const f of data.features) {
     if (f.kind === 'building') {
       grid.add(f.points, setback);
-      for (const part of buildingParts(f)) if (part.points !== f.points) grid.add(part.points, setback);
+      for (const part of buildingParts(f))
+        if (part.points !== f.points) grid.add(part.points, setback);
     }
     if (f.kind === 'road') grid.road(f.points, campusRoadWidth(f) / 2 + 1.2);
     if (f.kind === 'parking' || f.area) grid.add(f.points, 1.2);
@@ -427,33 +429,41 @@ function broadleaf(
   z: number,
   ground: GroundSampler,
   setting: NonNullable<AcaciaTree['setting']>,
+  species?: 'palm' | 'narra',
 ): AcaciaTree {
   const seed = x * 3.1 + z * 0.89;
   const base = ground(x, z);
   const tall = setting === 'woodland' || setting === 'bank';
-  const form = setting === 'terrace' || ((setting === 'street' || setting === 'garden') && noise(seed+7)<0.15)
-    ? 'palm' : !tall && noise(seed+8)<0.26 ? 'mast' : 'narra';
+  const form =
+    species ??
+    (setting === 'terrace' ||
+    ((setting === 'street' || setting === 'garden') && noise(seed + 7) < 0.15)
+      ? 'palm'
+      : !tall && noise(seed + 8) < 0.26
+        ? 'mast'
+        : 'narra');
   const height =
     setting === 'terrace'
       ? 3.1 + noise(seed) * 1.3
       : tall
         ? 9 + noise(seed) * 6
-        : setting === 'garden' ? 6.5 + noise(seed)*7
-        : 7 + noise(seed) * 4;
+        : setting === 'garden'
+          ? 6.5 + noise(seed) * 7
+          : 7 + noise(seed) * 4;
   const width = height * (0.31 + noise(seed + 1) * 0.16);
   const shade = Math.floor(noise(seed + 2) * 5);
   const crowns: TreeCrown[] = [
     { center: [x, base + height * 0.74, z], radii: [width, height * 0.26, width * 0.92], shade },
   ];
   if (form === 'palm') {
-    crowns[0].center[1] = base + height*0.82;
-    const r = Math.min(4.35, height*0.395);
-    crowns[0].radii = [r,height*0.18,r];
+    crowns[0].center[1] = base + height * 0.82;
+    const r = Math.min(4.35, height * 0.395);
+    crowns[0].radii = [r, height * 0.18, r];
   } else if (form === 'mast') {
     // Narrow, upright crowns with hanging lower tiers along the roads.
-    const r = height*(0.12+noise(seed+9)*0.046);
-    crowns[0].radii = [r*0.84,height*0.26,r*0.81];
-    crowns.push({center:[x,base + height*0.47,z],radii:[r,height*0.28,r],shade});
+    const r = height * (0.12 + noise(seed + 9) * 0.046);
+    crowns[0].radii = [r * 0.84, height * 0.26, r * 0.81];
+    crowns.push({ center: [x, base + height * 0.47, z], radii: [r, height * 0.28, r], shade });
   } else if (tall || noise(seed + 3) > 0.4) {
     const angle = noise(seed + 4) * Math.PI * 2;
     crowns.push({
@@ -489,23 +499,32 @@ function broadleaf(
 // Add an uneven middle storey between the high rain trees. Protect the
 // original launch corridors, open lawns, paved surfaces and the running oval.
 export function gardenTrees(
-  data: CampusData, ground: GroundSampler, trees: AcaciaTree[],
+  data: CampusData,
+  ground: GroundSampler,
+  trees: AcaciaTree[],
   approaches: MapPoint[][],
 ): AcaciaTree[] {
   const grid = campusGrid(data, 4);
   for (const path of approaches) grid.road(path, 6);
-  for (const tree of trees) if (!tree.setting) grid.add([[tree.x,tree.z]], 5.6);
+  for (const tree of trees) if (!tree.setting) grid.add([[tree.x, tree.z]], 5.6);
   const garden: AcaciaTree[] = [];
   for (const grove of SATELLITE_GROVES) {
-    const {minX,minZ,maxX,maxZ} = boundedPolygon(grove.points,0);
-    const step = grove.spacing<20 ? 11 : 16;
-    for (let u = minX;u<maxX;u+=step) for (let v = minZ;v<maxZ;v+=step) {
-      const seed = u*1.135+v*7.86;
-      const x = u + noise(seed)*step, z = v + noise(seed+1)*step;
-      if (grid.blocked(x,z) || !pointInPolygon(x,z,grove.points) || !pointInPolygon(x,z,data.boundary)) continue;
-      garden.push(broadleaf(x,z,ground,'garden'));
-      grid.add([[x,z]],7);
-    }
+    const { minX, minZ, maxX, maxZ } = boundedPolygon(grove.points, 0);
+    const step = grove.spacing < 20 ? 11 : 16;
+    for (let u = minX; u < maxX; u += step)
+      for (let v = minZ; v < maxZ; v += step) {
+        const seed = u * 1.135 + v * 7.86;
+        const x = u + noise(seed) * step,
+          z = v + noise(seed + 1) * step;
+        if (
+          grid.blocked(x, z) ||
+          !pointInPolygon(x, z, grove.points) ||
+          !pointInPolygon(x, z, data.boundary)
+        )
+          continue;
+        garden.push(broadleaf(x, z, ground, 'garden'));
+        grid.add([[x, z]], 7);
+      }
   }
   return garden;
 }
@@ -611,6 +630,132 @@ export function neighborhoodTrees(
   return trees;
 }
 
+// The gym lot is mapped as one polygon. Estimate the beds between its
+// service aisles without obstructing the open approach to the west doors.
+export const GYM_PLANTERS: [number, number, 'acacia' | 'narra' | 'palm'][] = [
+  [-455.9, 487, 'acacia'],
+  [-456.5, 499, 'palm'],
+  [-457.4, 509, 'narra'],
+  [-458.1, 524, 'acacia'],
+  [-459.4, 538, 'palm'],
+  [-460.3, 550, 'acacia'],
+  [-441.6, 484, 'palm'],
+  [-440.5, 497, 'acacia'],
+  [-439.6, 507, 'narra'],
+  [-437.9, 534, 'palm'],
+  [-437.1, 546, 'acacia'],
+];
+
+// Fill the narrow verges left between the roadside planting zones. The
+// gate openings, bus bays and sightlines from the launch pads stay open.
+export function roadsidePlanting(
+  data: CampusData,
+  city: Neighborhood,
+  ground: GroundSampler,
+  fixtures: CampusFixtures,
+  trees: AcaciaTree[],
+  approaches: MapPoint[][],
+) {
+  const reserved = campusGrid(data, 2);
+  for (const path of approaches) reserved.road(path, 6);
+  for (const s of fixtures.shelters) reserved.add(s.footprint, 1.6);
+  for (const { point } of fixtures.poles) reserved.add([point], 1.1);
+  for (const deck of city.decks) if (!deck.street) reserved.add(deck.obstacle.footprint!, 2.2);
+  for (const { street, spans } of city.paths) {
+    if (!street.avenue) reserved.road(street.points, street.width / 2 + 1.2);
+    else for (const span of spans) reserved.add(span, 0.53);
+  }
+  const plants: AcaciaTree[] = [];
+  for (const [x, z, form] of GYM_PLANTERS) {
+    plants.push(
+      form === 'acacia' ? createAcacia(x, z, ground) : broadleaf(x, z, ground, 'garden', form),
+    );
+    for (const offset of [-0.98, 0.91]) {
+      const h = 0.92 + 0.52 * noise(z + offset),
+        base = ground(x, z + offset);
+      plants.push({
+        x,
+        z: z + offset,
+        base,
+        height: h,
+        form: 'shrub',
+        setting: 'garden',
+        limbs: [],
+        crowns: [
+          {
+            center: [x, base + h * 0.5, z + offset],
+            radii: [1.19, h * 0.5, 0.98],
+            shade: Math.floor(noise(x + offset) * 5),
+          },
+        ],
+      });
+    }
+  }
+  const trunks = new PlantingGrid();
+  for (const tree of trees) trunks.add([[tree.x, tree.z]], tree.setting ? 5 : 8.5);
+  function shrub(x: number, z: number, r: number, h: number, lift = 0) {
+    if (reserved.blocked(x, z)) return;
+    const base = ground(x, z);
+    const seed = noise(x + 3.7 * z);
+    plants.push({
+      x,
+      z,
+      base,
+      height: h,
+      form: 'shrub',
+      setting: 'garden',
+      limbs: [],
+      crowns: [
+        {
+          center: [x, base + lift + h * 0.38, z],
+          radii: [r, h * 0.62, r * 0.94],
+          shade: Math.floor(seed * 5),
+        },
+      ],
+    });
+  }
+  for (const { street, spans } of city.paths) {
+    if (
+      !street.avenue ||
+      street.bridge ||
+      !street.cycleLane ||
+      street.points[0][1] < street.points.at(-1)![1]
+    )
+      continue;
+    for (const [a, b, c, d] of spans) {
+      for (let z = Math.ceil(Math.max(-218, c[1])); z < Math.min(575, d[1]); z++) {
+        const t = (z - d[1]) / (c[1] - d[1]);
+        const [x] = between(
+          between(a, b, t),
+          between(d, c, t),
+          1 + (4.9 + noise(z) * 0.77) / street.width,
+        );
+        if (z % 4 === 0 && !reserved.blocked(x, z) && !trunks.blocked(x, z)) {
+          plants.push(createAcacia(x, z, ground));
+          trunks.add([[x, z]], 12.5);
+        }
+        if (noise(z * 0.98) > 0.24)
+          shrub(x - 0.96, z, 0.78 + noise(z) * 0.46, 0.7 + noise(z + 1) * 0.86);
+      }
+    }
+  }
+  const median = avenueMedian(city.paths);
+  for (let i = 1; i < median.length; i++) {
+    const a = median[i - 1],
+      b = median[i];
+    if (b.left[1] - a.left[1] > 6) continue;
+    for (const t of [0.13, 0.38, 0.63, 0.88]) {
+      const l = between(a.left, b.left, t),
+        r = between(a.right, b.right, t);
+      const width = r[0] - l[0];
+      if (width < 1.66) continue;
+      const [x, z] = between(l, r, 0.49 + 0.045 * Math.sin(l[1] * 0.65));
+      shrub(x, z, Math.min(1.24, width * 0.37), 0.74 + noise(z) * 0.36, 0.19);
+    }
+  }
+  return plants;
+}
+
 export function acaciaObstacle(tree: AcaciaTree): Obstacle {
   const { limbs, crowns } = tree;
   const min: Point3 = [Infinity, Infinity, Infinity];
@@ -634,7 +779,14 @@ export function acaciaObstacle(tree: AcaciaTree): Obstacle {
       max[axis] = Math.max(max[axis], crown.center[axis] + crown.radii[axis]);
     }
   return {
-    name: tree.form === 'palm' && tree.setting !== 'terrace' ? 'palm tree' : tree.setting ? 'broadleaf tree' : 'acacia tree',
+    name:
+      tree.form === 'shrub'
+        ? 'shrub'
+        : tree.form === 'palm' && tree.setting !== 'terrace'
+          ? 'palm tree'
+          : tree.setting
+            ? 'broadleaf tree'
+            : 'acacia tree',
     min,
     max,
     intersects(x, y, z, radius, halfHeight) {

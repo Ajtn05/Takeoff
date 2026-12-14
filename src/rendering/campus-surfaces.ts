@@ -85,6 +85,7 @@ const palette: Record<Finish, string[]> = {
     '#8d4544',
     '#a34e38',
     '#c7d0d3',
+    '#e5decd',
     '#f4f4ef',
     '#f1f0e9',
     '#aab5b6',
@@ -127,18 +128,33 @@ export function lawnMaterial(terrain = false, pitch = false, fadeHorizon = terra
       #include <opaque_fragment>
     `,
       );
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      /* glsl */ `
       vec3 turf = texture2D(map, vMapUv).rgb;
       vec3 patchColor = texture2D(map, vMapUv.yx * vec2(0.137, -0.137)).rgb;
       diffuseColor.rgb *= 0.39 + 2.65 * turf.g + 1.75 * patchColor.g;
       diffuseColor.r += max(0., patchColor.r - patchColor.g - 0.032) * 0.32;
       ${pitch ? 'diffuseColor.rgb *= 0.94 + 0.06 * smoothstep(-0.15, .15, sin(4.7124 * (vMapUv.y - .032 * vMapUv.x)));' : ''}
-    `);
+    `,
+    );
   };
   return material;
 }
 
-const concrete = new Set(['#888477','#6f695f','#999589','#898981', '#979991', '#aaa89e', '#a49f93', '#b6b1a2', '#938e85', '#d4d2c9', '#b1b3ac']);
+const concrete = new Set([
+  '#888477',
+  '#6f695f',
+  '#999589',
+  '#898981',
+  '#979991',
+  '#aaa89e',
+  '#a49f93',
+  '#b6b1a2',
+  '#938e85',
+  '#d4d2c9',
+  '#b1b3ac',
+]);
 const plaster = new Set(['#eee9dc', '#e0ddd3', '#f1f2ec', '#d7d3c7', '#e6e3d9']);
 const brick = new Set(['#ae7258', '#bb6244', '#ad5844', '#b3664c']);
 
@@ -169,14 +185,23 @@ export function scannedMaterial(color: string) {
   }
 }
 
-
 // BoxGeometry starts with a unit square on every face. Give real-world
 // finishes a consistent texel density, including on narrow beam returns.
-export function finishBox(geometry: THREE.BoxGeometry,color:string) {
-  if(!concrete.has(color) && !plaster.has(color) && !brick.has(color) && !palette.roofing.includes(color))return;
-  const pos=geometry.getAttribute('position'),uv=geometry.getAttribute('uv'),normal=geometry.getAttribute('normal');
-  for(let i=0;i<pos.count;i++) {
-    const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
-    uv.setXY(i,normal.getX(i)?z:x,normal.getY(i)?z:y);
+export function finishBox(geometry: THREE.BoxGeometry, color: string) {
+  if (
+    !concrete.has(color) &&
+    !plaster.has(color) &&
+    !brick.has(color) &&
+    !palette.roofing.includes(color)
+  )
+    return;
+  const pos = geometry.getAttribute('position'),
+    uv = geometry.getAttribute('uv'),
+    normal = geometry.getAttribute('normal');
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i),
+      y = pos.getY(i),
+      z = pos.getZ(i);
+    uv.setXY(i, normal.getX(i) ? z : x, normal.getY(i) ? z : y);
   }
 }

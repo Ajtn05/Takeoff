@@ -1,7 +1,7 @@
 import { icon } from '../icons';
 import { html } from '../markup';
 import { takeoffWordmark } from './common';
-import campusPreview from '../../../docs/images/map-ateneo.png';
+import campusPreview from '../../../docs/images/ateneo-preview.webp';
 
 export function menuMarkup(bestScore: number): string {
   return html` <main class="launch-menu">
@@ -32,7 +32,7 @@ export function menuMarkup(bestScore: number): string {
       </a>
       <a class="mode-card practice-card" href="/practice" aria-label="Open practice tool">
         <div class="mode-art practice-art" aria-hidden="true">
-          <img class="mode-preview campus-preview" src="${campusPreview}" alt="" />
+          <img class="mode-preview" src="${campusPreview}" alt="" />
           <span class="art-badge">${icon('camera')} Free flight & photography</span>
           <span class="preview-caption">Find the shot.</span>
           <span class="preview-location">${icon('pin')} Ateneo de Manila</span>

@@ -3,10 +3,16 @@ import * as THREE from 'three';
 // Share the park finishes with campus. The controller never downloads them.
 const sources = {
   sky: new URL('./textures/daylight.webp', import.meta.url),
+  street: new URL('./textures/street.webp', import.meta.url),
+  streetClear: new URL('./textures/street-clear.webp', import.meta.url),
+  garden: new URL('./textures/garden.webp', import.meta.url),
+  gardenClear: new URL('./textures/garden-clear.webp', import.meta.url),
   palm: new URL('./textures/palm.webp', import.meta.url),
   leaves: new URL('./textures/canopy.webp', import.meta.url),
+  acacia: new URL('./textures/acacia.webp', import.meta.url),
   billboards: new URL('./textures/billboards.webp', import.meta.url),
   shops: new URL('./textures/shops.webp', import.meta.url),
+  retail: new URL('./textures/retail.webp', import.meta.url),
   grass: new URL('./textures/grass_ground.webp', import.meta.url),
   bark: new URL('./textures/bark_brown_02.webp', import.meta.url),
   asphalt: new URL('./textures/aerial_asphalt_01.webp', import.meta.url),
@@ -43,12 +49,13 @@ async function loadFinish(key: Finish) {
   const texture = await new THREE.TextureLoader().loadAsync(sources[key].href);
   texture.name = key;
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = key === 'sky' || key === 'leaves' ? 1 : 4;
+  const panorama = key === 'sky' || key.startsWith('street') || key.startsWith('garden');
+  texture.anisotropy = panorama ? 1 : 4;
   const repeat = scale[key];
   if (repeat) {
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(...repeat);
-  } else if (key === 'sky') texture.wrapS = THREE.RepeatWrapping;
+  } else if (panorama) texture.wrapS = THREE.RepeatWrapping;
   campusTextures[key] = texture;
 }
 
@@ -68,4 +75,41 @@ export function loadCampusTextures(): Promise<void> {
       });
   }
   return loading;
+}
+
+// Equirectangular probes rendered on Katipunan and beside the track.
+// The two camera views and photo export share the same static surroundings.
+const probes = {
+  street: new THREE.Uniform<THREE.Texture | null>(null),
+  garden: new THREE.Uniform<THREE.Texture | null>(null),
+};
+
+export function setCampusReflections(trees: boolean) {
+  probes.street.value = campusTextures[trees ? 'street' : 'streetClear'] ?? null;
+  probes.garden.value = campusTextures[trees ? 'garden' : 'gardenClear'] ?? null;
+}
+
+export function reflectCampus(
+  shader: THREE.WebGLProgramParametersWithUniforms,
+  scene: keyof typeof probes,
+  intensity: string,
+) {
+  shader.uniforms.localSky = probes[scene];
+  shader.fragmentShader =
+    'uniform sampler2D localSky;\n' +
+    shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      /* glsl */ `
+    float gloss = ${intensity};
+    if (gloss > .001) {
+      vec3 eye = normalize(vViewPosition);
+      vec3 ray = transformDirectionByInverseViewMatrix(reflect(-eye, normal),viewMatrix);
+      float grazing = pow(1. - saturate(dot(eye,normal)), 3.);
+      vec3 surroundings = texture2D(localSky, equirectUv(ray), 1.).rgb;
+      outgoingLight = mix(outgoingLight, surroundings * vec3(.79,.90,1.),
+        min(.85, gloss * (.58 + .49 * grazing)));
+    }
+    #include <opaque_fragment>
+  `,
+    );
 }

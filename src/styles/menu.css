@@ -98,14 +98,6 @@
   object-fit: cover;
 }
 
-/* Crop the bundled campus view to its scenery, outside its instrument overlays. */
-.campus-preview {
-  top: -20%;
-  height: 160%;
-  object-position: 50% 50%;
-  filter: saturate(0.65) brightness(0.8);
-}
-
 .art-badge {
   position: absolute;
   left: 22px;

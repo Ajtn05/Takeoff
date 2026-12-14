@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
 import { buildingBase, NORTH, SOUTH } from '../maps/residences';
+import { MORO_LORENZO } from '../maps/campus-fixtures';
+import { buildAthletics } from './athletics';
 import { buildSurroundings } from './surroundings';
 import { groundShade } from './campus-shade';
 import { CampusTraffic } from './traffic';
 import { buildCampusFixtures } from './campus-fixtures';
-import { buildWaitingShed } from './waiting-sheds';
+import { buildWaitingSheds } from './waiting-sheds';
+import { buildGymShuttle } from './campus-shuttle';
 import { buildPaving } from './campus-paving';
 import { lawnMaterial, LAWN, PITCH } from './campus-surfaces';
 import { buildCampusBuilding } from './campus-buildings';
@@ -33,7 +36,8 @@ export function buildCampus(environment: TrainingEnvironment): void {
   environment.traffic = new CampusTraffic(environment.map, parking, environment.group);
   buildSurroundings(environment);
   buildCampusFixtures(environment);
-  for(const shelter of environment.map.fixtures!.shelters)buildWaitingShed(environment,shelter);
+  buildWaitingSheds(environment);
+  buildGymShuttle(environment);
   // Keep the full skyline. Cull small window, mullion and pier geometry by
   // neighborhood, independently for the aerial observer and aircraft camera.
   const details = new Map<string, THREE.Group>();
@@ -63,6 +67,10 @@ export function buildCampus(environment: TrainingEnvironment): void {
   );
   for (const feature of data.features) {
     if (feature.kind === 'road' || feature.kind === 'parking') continue;
+    if (feature.id === MORO_LORENZO) {
+      buildAthletics(environment, feature.points);
+      continue;
+    }
     if (feature.kind !== 'building') {
       const geometry = terrainSurface(feature.points, environment.map, 0.02);
       const mesh = environment.mesh(

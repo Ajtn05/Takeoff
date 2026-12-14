@@ -3,32 +3,7 @@ import type { Obstacle } from '../flight/simulation';
 import { buildStreets } from './streets';
 import { buildAvenue } from './katipunan';
 import type { TrainingEnvironment } from './training-environment';
-
-// Reuse one tiled window material across the district. White mortar at
-// the corner of the tile doubles as a solid swatch for colored roofs.
-function streetMaterial() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const c = canvas.getContext('2d')!;
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, 128, 128);
-  const glass = c.createLinearGradient(0, 21, 0, 91);
-  glass.addColorStop(0, '#415962');
-  glass.addColorStop(1, '#85969b');
-  c.fillStyle = glass;
-  c.fillRect(19, 21, 90, 70);
-  c.fillStyle = '#c7c8c2';
-  c.fillRect(18, 41, 92, 3);
-  c.fillRect(62, 21, 4, 71);
-  c.fillStyle = '#999e99';
-  c.fillRect(13, 91, 102, 4);
-  c.fillRect(0, 115, 128, 6);
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 2;
-  return new THREE.MeshLambertMaterial({ vertexColors: true, map });
-}
+import { apartmentWindows, WINDOW_GRID } from './avenue-finishes';
 
 const walls = ['#d8c9ad', '#e1ded1', '#bdbab0', '#d4c3af', '#c1c6bb', '#c7b59a'];
 const roofs = ['#93534b', '#9d9689', '#6a848a', '#b95849', '#b0aca5', '#8b968f', '#766961'];
@@ -56,7 +31,8 @@ export function districtGeometry(buildings: Obstacle[]) {
       area += x * v - u * z;
       positions.push(x, h, z);
       colors.push(color.r, color.g, color.b);
-      uv.push(0.041, 0.961);
+      // Sample the blank wall between windows for the roof tint.
+      uv.push(0.04 / WINDOW_GRID, 0.5 / WINDOW_GRID);
     }
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(
       p.map((q) => new THREE.Vector2(...q)),
@@ -73,7 +49,11 @@ export function districtGeometry(buildings: Obstacle[]) {
       const j = positions.length / 3;
       positions.push(x, low, z, x, h, z, u, low, v, u, h, v);
       const panes = Math.max(1, Math.round(Math.hypot(u - x, v - z) / (tower ? 2.35 : 3.65)));
-      uv.push(0, 0, 0, floors, panes, 0, panes, floors);
+      const u0 = ((seed + i) % WINDOW_GRID) / WINDOW_GRID;
+      const v0 = (Math.floor(seed / WINDOW_GRID) % WINDOW_GRID) / WINDOW_GRID;
+      const u1 = u0 + panes / WINDOW_GRID,
+        v1 = v0 + floors / WINDOW_GRID;
+      uv.push(u0, v0, u0, v1, u1, v0, u1, v1);
       color.set(tower ? (i % 3 === 1 ? '#8eaab2' : '#e6e5dc') : walls[seed % walls.length]);
       for (let k = 0; k < 4; k++) colors.push(color.r, color.g, color.b);
       if (area > 0) sides.push(j, j + 1, j + 2, j + 2, j + 1, j + 3);
@@ -105,13 +85,12 @@ export function buildSurroundings(env: TrainingEnvironment) {
     cell.push(building);
     cells.set(key, cell);
   }
-  const material = streetMaterial();
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: apartmentWindows() });
   const skylineMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (const cell of cells.values()) {
     const { geometry, skylineCount } = districtGeometry(cell);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.ownedMaterial = true;
-    mesh.userData.ownedTexture = true;
     mesh.receiveShadow = mesh.castShadow = true;
     // Both views reuse the same GPU buffers. Distant lots keep their roofs
     // and all tall buildings retain full silhouettes. Only close streets

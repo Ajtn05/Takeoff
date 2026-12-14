@@ -108,7 +108,7 @@ function blueEagleGym([a, b, c, d]: MapPoint[]): BuildingPart[] {
     section(u, 8.2 + rise - radius + Math.sqrt(radius * radius - u * u));
   }
   section(half, 8.2);
-  const hall = profile('gym', sections, '#f1f2ec', '#c7d0d3');
+  const hall = profile('gym', sections, '#f1f2ec', '#e5decd');
   // Only the four corners are needed for the plan and broad-phase tests.
   hall.points = [a, d, c, b];
   // The ramps project from the west wall. The north drop-off canopy and

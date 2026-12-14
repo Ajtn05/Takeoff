@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { campusSurface, RIVER, scannedMaterial } from './campus-surfaces';
 import { residenceMaterial } from './residence-materials';
+import { reflectCampus } from './campus-textures';
 
 export const CLASSROOM = '#557079';
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
@@ -28,6 +29,8 @@ export function campusMaterial(
     // A little light through the pane in addition to sky reflections.
     material.emissive.set(color);
     material.emissiveIntensity = color === '#354357' ? 0.09 : 0.18;
+    material.customProgramCacheKey = () => 'campus-glass';
+    material.onBeforeCompile = (shader) => reflectCampus(shader, 'garden', '.32');
   }
   const foliage = foliageColors.has(color);
   const vents = color === '#869093';
@@ -98,5 +101,8 @@ function classroomGlass() {
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 2;
-  return new THREE.MeshStandardMaterial({ map, roughness: 0.46 });
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.38 });
+  material.customProgramCacheKey = () => 'campus-classroom';
+  material.onBeforeCompile = (shader) => reflectCampus(shader, 'garden', '.23');
+  return material;
 }

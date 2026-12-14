@@ -43,11 +43,21 @@ const designs = {
   290831046: 'arcade',
   931935712: 'arcade',
   1303877046: 'arcade',
+  162338078: 'arcade',
+  162338080: 'arcade',
+  162338082: 'arcade',
+  197152369: 'arcade',
   162338083: 'arcade',
   416850629: 'mall',
   416850639: 'mall',
 } as const;
 export type Design = (typeof designs)[keyof typeof designs];
+// These shop names are mapped as POI nodes inside unnamed building ways.
+const tenants: Record<number, string> = {
+  162338082: 'National Book Store', // node 281144944
+  290831046: 'Army Navy', // node 408774920
+  197152369: 'Center for Culinary Arts', // node 408774940
+};
 export interface CityBlock extends Obstacle {
   detail?: {
     design: Design;
@@ -98,6 +108,7 @@ export function cityBlocks(lot: CityBuilding, ground: GroundSampler): CityBlock[
   const design: Design | undefined = designs[id as keyof typeof designs];
   const name =
     lot.name ??
+    (id === undefined ? undefined : tenants[id]) ??
     (design === 'mall'
       ? 'U.P. Town Center'
       : points[0][0] < 0

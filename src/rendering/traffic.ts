@@ -4,9 +4,23 @@ import { avenueLanes, trafficPose, type RoadPose, type TrafficLane } from '../ma
 import { vehicles, vehicleGeometry, vehicleMaterial, type Vehicle } from './road-vehicles';
 
 const colors = [
-  '#f5f3e7', '#eeeeed', '#fcfcfa', '#e7e9eb', '#c3c7c8', '#bbbdbb', '#979da2', '#595f65',
-  '#33363e', '#292d31', '#202631', '#152d43', '#2a5583', '#a81313', '#d3271b', '#f1ad22',
-].map(c => new THREE.Color(c));
+  '#f5f3e7',
+  '#eeeeed',
+  '#fcfcfa',
+  '#e7e9eb',
+  '#c3c7c8',
+  '#bbbdbb',
+  '#979da2',
+  '#595f65',
+  '#33363e',
+  '#292d31',
+  '#202631',
+  '#152d43',
+  '#2a5583',
+  '#a81313',
+  '#d3271b',
+  '#f1ad22',
+].map((c) => new THREE.Color(c));
 
 interface Car {
   kind: Vehicle;
@@ -20,40 +34,52 @@ interface Car {
 // groups, vehicle mix and paint are repeatable, including across the wrap.
 function fleet(map: TrainingMap, parked: RoadPose[]): Car[] {
   let seed = 4097;
-  const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const cars: Car[] = [];
   function add(pose: RoadPose, start: number, lane?: TrafficLane) {
     const r = random();
     const kind = r < 0.53 ? 'sedan' : !lane || r < 0.86 ? 'suv' : r < 0.965 ? 'van' : 'jeepney';
-    const color = kind === 'van' ? random()*6 : kind === 'jeepney' ? 11+random()*5 : random()*15.25;
-    cars.push({kind, paint:colors[Math.floor(color)], pose, lane, start});
+    const color =
+      kind === 'van' ? random() * 6 : kind === 'jeepney' ? 11 + random() * 5 : random() * 15.25;
+    cars.push({ kind, paint: colors[Math.floor(color)], pose, lane, start });
   }
-  for (const [i,lane] of avenueLanes(map.surroundings!, map.ground).entries()) {
-    for (let d = 5+random()*18; d < lane.length-5;) {
-      add({x:0,y:0,z:0,yaw:0,pitch:0}, d, lane);
-      d += 8 + random()**2 * (i < 3 ? 15 : 26) + (random()<0.18 ? 16+random()*24 : 0);
+  for (const [i, lane] of avenueLanes(map.surroundings!, map.ground).entries()) {
+    for (let d = 5 + random() * 18; d < lane.length - 5;) {
+      add({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, d, lane);
+      d += 8 + random() ** 2 * (i < 3 ? 15 : 26) + (random() < 0.18 ? 16 + random() * 24 : 0);
     }
   }
   for (const pose of parked) add(pose, 0);
   return cars;
 }
 
-function contactMaterial() {
+export function contactMaterial() {
   const size = 64;
   const pixels = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
-    const x = Math.abs((i%size+0.5)/size-0.5)*2;
-    const z = Math.abs((Math.floor(i/size)+0.5)/size-0.5)*2;
-    const d = Math.hypot(Math.max(0,x-0.42)/0.58, Math.max(0,z-0.66)/0.34);
-    pixels[4*i+3] = 188 * (1-THREE.MathUtils.smoothstep(d,0,1));
+    const x = Math.abs(((i % size) + 0.5) / size - 0.5) * 2;
+    const z = Math.abs((Math.floor(i / size) + 0.5) / size - 0.5) * 2;
+    const d = Math.hypot(Math.max(0, x - 0.42) / 0.58, Math.max(0, z - 0.66) / 0.34);
+    pixels[4 * i + 3] = 188 * (1 - THREE.MathUtils.smoothstep(d, 0, 1));
   }
   const map = new THREE.DataTexture(pixels, size, size);
   map.magFilter = map.minFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  return new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
+  return new THREE.MeshBasicMaterial({
+    map,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
 }
 
-function batch(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number, dynamic = true) {
+function batch(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  capacity: number,
+  dynamic = true,
+) {
   const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, capacity));
   if (dynamic) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
@@ -246,7 +272,7 @@ export class CampusTraffic {
       const dObs = dox * dox + doy * doy + doz * doz;
       const distance = dCam < dObs ? dCam : dObs;
       if (distance > 1150 * 1150) continue;
-      const close = distance < 128 * 128;
+      const close = distance < 95 * 95;
       if (close && Math.abs(x - sx) < 120 && Math.abs(z - sz) < 120) hasShadowCaster = true;
       const mesh = this.models.get(car.kind)![close ? 0 : 1];
       const idx = mesh.count++;
@@ -292,10 +318,18 @@ export class CampusTraffic {
         const dObs = dox * dox + doy * doy + doz * doz;
         const distance = dCam < dObs ? dCam : dObs;
         if (distance > 650 * 650) continue;
-        const close = distance < 128 * 128;
+        const close = distance < 68 * 68;
         const mesh = this.parkedModels.get(car.kind)![close ? 0 : 1];
         const idx = mesh.count++;
-        writeVehicleMatrix(mesh.instanceMatrix.array as Float32Array, idx * 16, x, y, z, yaw, pitch);
+        writeVehicleMatrix(
+          mesh.instanceMatrix.array as Float32Array,
+          idx * 16,
+          x,
+          y,
+          z,
+          yaw,
+          pitch,
+        );
         mesh.setColorAt(idx, car.paint);
         const [width, , length] = vehicles[car.kind];
         writeVehicleMatrix(
@@ -310,13 +344,13 @@ export class CampusTraffic {
           length + 1.5,
         );
       }
-      for (const models of this.parkedModels.values()) for (const mesh of models) uploadInstanced(mesh);
+      for (const models of this.parkedModels.values())
+        for (const mesh of models) uploadInstanced(mesh);
       uploadInstanced(this.parkedContact);
     }
 
     const shadowsChanged =
-      (dt !== 0 && (hasShadowCaster || this.hadShadowCaster)) ||
-      (parkedDirty && hasShadowCaster);
+      (dt !== 0 && (hasShadowCaster || this.hadShadowCaster)) || (parkedDirty && hasShadowCaster);
     this.hadShadowCaster = hasShadowCaster;
     return shadowsChanged;
   }

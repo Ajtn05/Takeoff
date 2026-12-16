@@ -663,9 +663,11 @@ export class TrainingWorld {
     this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
     this.drone.layers.set(1);
-    this.renderer.domElement.dataset.aircraftType = isHelicopter(this.model)
-      ? 'helicopter'
-      : 'quadcopter';
+    this.renderer.domElement.dataset.aircraftType = this.aircraft.fixedCamera
+      ? 'fpv'
+      : isHelicopter(this.model)
+        ? 'helicopter'
+        : 'quadcopter';
     this.renderer.domElement.dataset.aircraftModel = this.model;
   }
   setAircraft(model: AircraftModel): void {
@@ -783,7 +785,8 @@ export class TrainingWorld {
     poseAircraft(this.aircraft, s, flightSeconds);
     const envelope = aircraftEnvelope(this.model);
     this.aircraft.gimbal.getWorldPosition(this.camera.position);
-    this.camera.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
+    if (this.aircraft.fixedCamera) this.aircraft.gimbal.getWorldQuaternion(this.camera.quaternion);
+    else this.camera.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
     this.camera.updateMatrixWorld();
     this.droneMarker.position.set(
       s.x,

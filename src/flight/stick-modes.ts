@@ -12,8 +12,7 @@ export const STICK_AXES: Record<FlightAxis, { label: string; positive: string; n
     right: { label: 'Roll', positive: 'Move right', negative: 'Move left' },
   };
 
-// DJI's controller layouts. The simulator uses climb and velocity commands
-// for throttle, pitch and roll; these are not motor or attitude commands.
+// DJI's controller layouts. The selected aircraft interprets the axes.
 export const STICK_MODES: Record<
   StickMode,
   Record<StickSide, { horizontal: FlightAxis; vertical: FlightAxis }>

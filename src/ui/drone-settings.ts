@@ -6,8 +6,24 @@ import {
   storeParameter,
   selectedAircraft,
   tunedAircraft,
+  type FlightParameter,
   type DroneSettings,
 } from '../flight/profiles';
+
+const FPV_FIELDS: Partial<Record<FlightParameter, { label: string; hint: string }>> = {
+  acceleration: {
+    label: 'Maximum upward acceleration',
+    hint: 'Extra lift at full throttle with the aircraft level.',
+  },
+  braking: {
+    label: 'Auto-landing braking',
+    hint: 'How quickly the drone comes to a stop after you press Land.',
+  },
+  yawRate: {
+    label: 'Yaw rate',
+    hint: 'How fast the drone rotates around its own yaw axis.',
+  },
+};
 
 export interface DroneSettingsOptions {
   settings: () => DroneSettings;
@@ -26,17 +42,29 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
     getElement('preset-description').textContent =
       preset?.description ?? `Custom flight and camera settings for the ${aircraft.name}.`;
     presetSelect.querySelector<HTMLOptionElement>('option[value="custom"]')!.textContent =
-      aircraft.aircraftType === 'helicopter' ? 'Custom helicopter' : 'Custom';
+      aircraft.aircraftType === 'helicopter'
+        ? 'Custom helicopter'
+        : aircraft.aircraftType === 'fpv'
+          ? 'Custom FPV quad'
+          : 'Custom';
     const source = getElement<HTMLAnchorElement>('preset-source');
     source.hidden = !preset?.source;
     if (preset?.source) source.href = preset.source;
     else source.removeAttribute('href');
   };
   const render = () => {
+    const fpv = aircraft.aircraftType === 'fpv';
     for (const field of FLIGHT_PARAMETERS) {
+      const { label, hint } = (fpv && FPV_FIELDS[field.key]) || field;
       const value = String(Number(displayParameter(field.key, draft[field.key]).toFixed(2)));
-      getElement<HTMLInputElement>(`parameter-${field.key}`).value = value;
-      getElement<HTMLInputElement>(`range-${field.key}`).value = value;
+      const number = getElement<HTMLInputElement>(`parameter-${field.key}`);
+      const range = getElement<HTMLInputElement>(`range-${field.key}`);
+      number.value = range.value = value;
+      number.setAttribute('aria-label', label);
+      range.setAttribute('aria-label', `${label} slider`);
+      getElement(`label-${field.key}`).textContent = label;
+      getElement(`hint-${field.key}`).textContent = hint;
+      number.closest<HTMLElement>('.parameter-field')!.hidden = fpv && field.key === 'gimbalRate';
     }
     presetSelect.value = tunedAircraft(aircraft, draft).presetId;
     describe();

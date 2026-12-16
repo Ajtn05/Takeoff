@@ -12,6 +12,7 @@ import { neutralControls } from '../shared/protocol';
 test('commercial profiles drive distinct speed limits and asymmetric climb and descent', () => {
   const bounds = { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, ceiling: 1000 };
   for (const preset of DRONE_PRESETS) {
+    if (preset.aircraftType === 'fpv') continue;
     const horizontal = initialState();
     horizontal.mode = 'flying';
     horizontal.y = 200;

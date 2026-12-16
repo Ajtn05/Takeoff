@@ -44,12 +44,19 @@ export function mount(app: HTMLElement): void {
   };
   const controller = requiredElement(app, '.controller');
   let stickMode = parseStickMode(readPreference('trainer-stick-mode'));
+  let fpv = false;
+  const fpvAxisLabels = {
+    ...STICK_AXES,
+    climb: { label: 'Throttle', positive: 'More power', negative: 'Less power' },
+    forward: { label: 'Pitch', positive: 'Nose down', negative: 'Nose up' },
+  };
   const renderStickMode = () => {
     getElement<HTMLSelectElement>('stick-mode').value = stickMode;
+    const labels = fpv ? fpvAxisLabels : STICK_AXES;
     for (const side of ['left', 'right'] as const) {
       const axes = STICK_MODES[stickMode][side];
-      const horizontal = STICK_AXES[axes.horizontal];
-      const vertical = STICK_AXES[axes.vertical];
+      const horizontal = labels[axes.horizontal];
+      const vertical = labels[axes.vertical];
       const stick = getElement(`${side}-stick`);
       setText(`${side}-axes`, `${vertical.label} · ${horizontal.label}`);
       stick.setAttribute(
@@ -184,7 +191,7 @@ export function mount(app: HTMLElement): void {
       !active || status?.mode === 'collided';
     getElement<HTMLButtonElement>('tilt-up').disabled = getElement<HTMLButtonElement>(
       'tilt-down',
-    ).disabled = !ready;
+    ).disabled = !ready || fpv;
     const gamePaused = !!status?.paused && status.mode !== 'grounded';
     const collided = status?.mode === 'collided';
     if (!gamePaused || !ready) resumeError = undefined;
@@ -266,6 +273,14 @@ export function mount(app: HTMLElement): void {
     }
     if (message.type === 'status') {
       status = message.status;
+      const nextFpv = status.flightMode === 'acro';
+      if (fpv !== nextFpv) {
+        fpv = nextFpv;
+        renderStickMode();
+        setText('controller-title', fpv ? 'FPV Acro controls' : 'Phone controller');
+        setText('phone-gimbal-label', fpv ? 'FIXED TILT' : 'GIMBAL');
+        getElement('gimbal-buttons').hidden = fpv;
+      }
       lastStatus = performance.now();
       setText('phone-altitude', `${status.altitude.toFixed(1)} m`);
       setText('phone-speed', `${status.speed.toFixed(1)} m/s`);
@@ -351,7 +366,7 @@ export function mount(app: HTMLElement): void {
   ] as const) {
     const button = getElement(id);
     button.onpointerdown = (event) => {
-      if (!ready) return;
+      if (!ready || fpv) return;
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
       holds.set(event.pointerId, value);

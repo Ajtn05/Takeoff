@@ -26,7 +26,7 @@ import { createHelicopter } from '../src/rendering/helicopter';
 const close = (a: number, b: number, tolerance = 0.0001) =>
   assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 
-test('each preset has a scale model, a stabilized camera and an independent saved identity', () => {
+test('each preset has a scale model, its own camera mount and an independent saved identity', () => {
   for (const preset of DRONE_PRESETS) {
     const id = preset.id;
     const edited = tunedAircraft(preset, { ...preset.profile, speed: 9 });
@@ -56,15 +56,12 @@ test('each preset has a scale model, a stabilized camera and an independent save
     poseAircraft(model, state, 0);
     assert.deepEqual(angle(), moving);
     const view = gimbal.getWorldQuaternion(new THREE.Quaternion());
-    close(
-      view.angleTo(
-        new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(1, 0, 0),
-          THREE.MathUtils.degToRad(-43),
-        ),
-      ),
-      0,
+    const tilt = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(1, 0, 0),
+      THREE.MathUtils.degToRad(-43),
     );
+    if (id === 'fpv') tilt.premultiply(body.quaternion);
+    close(view.angleTo(tilt), 0);
     if (!isHelicopter(id)) {
       assert.equal(propellers.length, 4);
       body.rotation.set(0, 0, 0);

@@ -8,8 +8,18 @@ export const DRONE_DIMENSIONS = {
   motorRadius: 0.015,
   rotorDiameter: 0.221,
 };
+export const FPV_CAMERA_ANGLE = 20;
 export const QUADS = {
   generic: { ...DRONE_DIMENSIONS, cameraForward: 0.105, cameraHeight: -0.025 },
+  fpv: {
+    length: 0.174,
+    width: 0.192,
+    height: 0.057,
+    motorRadius: 0.013,
+    rotorDiameter: 0.127,
+    cameraForward: 0.061,
+    cameraHeight: 0.006,
+  },
   'air-3': { ...DRONE_DIMENSIONS, cameraForward: 0.099, cameraHeight: -0.019 },
   'mini-4-pro': {
     length: 0.298 - 0.1524 + 0.022,
@@ -91,7 +101,7 @@ export const HELICOPTERS = {
 export type QuadModel = keyof typeof QUADS;
 export type HelicopterModel = keyof typeof HELICOPTERS;
 export type AircraftModel = QuadModel | HelicopterModel;
-export type AircraftType = 'quadcopter' | 'helicopter';
+export type AircraftType = 'quadcopter' | 'helicopter' | 'fpv';
 export const isHelicopter = (model: AircraftModel): model is HelicopterModel =>
   model in HELICOPTERS;
 
@@ -103,6 +113,7 @@ export interface AircraftEnvelope {
   cameraForward: number;
   cameraHeight: number;
   momentum?: FlightMomentum;
+  fpv?: true;
 }
 function clearance(model: AircraftModel): AircraftEnvelope {
   const dimensions = isHelicopter(model) ? HELICOPTERS[model] : QUADS[model];
@@ -129,10 +140,12 @@ function clearance(model: AircraftModel): AircraftEnvelope {
     restHeight: height / 2 + 0.0121,
     cameraForward,
     cameraHeight,
+    ...(model === 'fpv' && { fpv: true }),
   };
 }
 const envelopes = {
   generic: clearance('generic'),
+  fpv: clearance('fpv'),
   'air-3': clearance('air-3'),
   'mini-4-pro': clearance('mini-4-pro'),
   'mavic-3-classic': clearance('mavic-3-classic'),

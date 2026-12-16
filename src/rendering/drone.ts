@@ -42,7 +42,9 @@ function lens(parts: Parts, y: number, z: number, r: number) {
 }
 
 // Stabilized payload, modelled in millimetres about its pitch bearing.
-function camera(model: QuadModel) {
+type CameraDroneModel = Exclude<QuadModel, 'fpv'>;
+
+function camera(model: CameraDroneModel) {
   const gimbal = new THREE.Group();
   const parts = new Parts();
   const { cameraForward, cameraHeight } = QUADS[model];
@@ -75,7 +77,7 @@ function camera(model: QuadModel) {
   return gimbal;
 }
 
-function shell(model: QuadModel) {
+function shell(model: CameraDroneModel) {
   const [top, lower, accent] = finishes[model];
   const mini = model === 'mini-4-pro',
     mavic = model === 'mavic-3-classic';
@@ -235,7 +237,56 @@ function propeller(radius: number, motor: number, spin: number) {
   return hub;
 }
 
+function createFpvDrone() {
+  const body = new THREE.Group();
+  const frame = new THREE.Group();
+  const parts = new Parts();
+  const propellers: THREE.Mesh[] = [];
+  const { width, length, motorRadius, rotorDiameter, cameraForward, cameraHeight } = QUADS.fpv;
+  const motor = motorRadius * 1000;
+  const carbon = '#20242b';
+  const orange = '#ef732d';
+
+  for (const side of sides)
+    for (const end of sides) {
+      const x = side * (width * 500 - motor);
+      const z = end * (length * 500 - motor);
+      parts.box([Math.hypot(x, z) + 4, 5, 13], [x / 2, -12, z / 2], carbon, 2, [
+        0,
+        -Math.atan2(z, x),
+        0,
+      ]);
+      parts.tube([x, -15, z], [x, -9, z], motor, carbon);
+      parts.tube([x, -9, z], [x, 9, z], motor - 1, orange, motor - 1, 'metal');
+      parts.tube([x, 9, z], [x, 11, z], motor - 2, carbon);
+      const rotor = propeller(rotorDiameter * 500, motor, side * end);
+      rotor.position.set(x / 1000, 0.014, z / 1000);
+      body.add(rotor);
+      propellers.push(rotor);
+    }
+
+  parts.box([36, 4, 110], [0, -15, 0], carbon, 2);
+  parts.box([30, 19, 69], [0, -3, 4], '#343940', 3);
+  parts.box([36, 3, 110], [0, 8, 0], carbon, 1);
+  parts.box([32, 17, 63], [0, 19, 10], '#222c38', 4);
+  for (const z of [-7, 25]) parts.box([35, 19, 8], [0, 19, z], orange, 2);
+  for (const side of sides) parts.box([7, 12, 60], [side * 12, -22.5, 0], '#353a40', 3);
+  parts.box([23, 4, 3], [0, 0, 55], '#38ef88', 1, [0, 0, 0], 'light');
+  parts.build(frame);
+  frame.scale.setScalar(0.001);
+  body.add(frame);
+
+  const camera = new THREE.Group();
+  camera.position.set(0, cameraHeight, -cameraForward);
+  camera.scale.setScalar(0.001);
+  parts.box([23, 22, 16], [0, 0, 3], orange, 3);
+  lens(parts, 0, -6, 8);
+  parts.build(camera);
+  return completeAircraft(body, camera, propellers, true);
+}
+
 export function createDrone(model: QuadModel = 'generic') {
+  if (model === 'fpv') return createFpvDrone();
   const body = new THREE.Group(),
     propellers: THREE.Mesh[] = [];
   const frame = new THREE.Group();

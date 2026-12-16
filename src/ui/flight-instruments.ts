@@ -54,6 +54,7 @@ export function bindFlightInstruments(root: HTMLElement) {
   const resume = getElement<HTMLButtonElement>('resume');
   const capture = getElement<HTMLButtonElement>('capture');
   let controlSource: InstrumentReadings['source'] | undefined;
+  let fixedCamera: boolean | undefined;
   const updateShortcuts = (source: InstrumentReadings['source']) => {
     if (source === controlSource) return;
     controlSource = source;
@@ -69,11 +70,6 @@ export function bindFlightInstruments(root: HTMLElement) {
       if (hint) hint.hidden = onPhone;
     }
     capture.dataset.tooltip = onPhone ? 'Capture photo' : 'Capture photo · C';
-    gimbal.disabled = onPhone;
-    setText(
-      'gimbal-hint',
-      onPhone ? 'Use your phone to tilt the camera.' : 'Use R and F to tilt the camera.',
-    );
   };
   const framing = getElement('framing');
   const tape = getElement('compass-tape');
@@ -108,6 +104,21 @@ export function bindFlightInstruments(root: HTMLElement) {
     setText('home-distance', homeDistance.toFixed(0));
     if (gimbal.valueAsNumber !== Math.round(status.gimbal))
       gimbal.valueAsNumber = Math.round(status.gimbal);
+    const fpv = status.flightMode === 'acro';
+    if (fixedCamera !== fpv || source !== controlSource) {
+      fixedCamera = fpv;
+      gimbal.disabled = fpv || source === 'phone';
+      gimbal.hidden = fpv;
+      setText('gimbal-label', fpv ? 'Fixed camera tilt' : 'Camera tilt');
+      setText(
+        'gimbal-hint',
+        fpv
+          ? 'The camera tilts and rolls with the aircraft.'
+          : source === 'phone'
+            ? 'Use your phone to tilt the camera.'
+            : 'Use R and F to tilt the camera.',
+      );
+    }
     updateShortcuts(source);
     const { mode, paused } = status;
     const grounded = mode === 'grounded';

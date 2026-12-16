@@ -1,6 +1,7 @@
 import { neutralControls, type Controls, type Telemetry } from '../../shared/protocol';
 import { FLAT_GROUND, type GroundSampler } from '../maps/terrain';
-import { DRONE_ENVELOPE, DRONE_RADIUS, type AircraftEnvelope } from './aircraft';
+import { DRONE_ENVELOPE, DRONE_RADIUS, FPV_CAMERA_ANGLE, type AircraftEnvelope } from './aircraft';
+import { stepFpvMotion } from './fpv';
 export {
   DRONE_DIMENSIONS,
   DRONE_RADIUS,
@@ -113,7 +114,7 @@ export const initialState = (
   vz: 0,
   heading,
   yawVelocity: 0,
-  gimbal: -12,
+  gimbal: envelope.fpv ? FPV_CAMERA_ANGLE : -12,
   bank: 0,
   pitch: 0,
   mode: 'grounded',
@@ -355,8 +356,9 @@ function obstacleMatches(
 export function findObstacle(
   obstacles: Obstacle[],
   { x, y, z }: { x: number; y: number; z: number },
-  { radius, halfHeight, sections }: AircraftEnvelope,
+  { radius, halfHeight: levelHalfHeight, sections }: AircraftEnvelope,
   heading: number,
+  halfHeight = levelHalfHeight,
 ) {
   const dx = sections ? -Math.sin(heading) : 0;
   const dz = sections ? Math.cos(heading) : 0;
@@ -411,6 +413,91 @@ export function findObstacle(
   }
   return undefined;
 }
+function stepAssistedMotion(
+  s: DroneState,
+  controls: Controls,
+  dt: number,
+  profile: FlightProfile,
+  ground: GroundSampler,
+  envelope: AircraftEnvelope,
+): void {
+  const automatic = s.mode === 'taking-off' || s.mode === 'landing';
+  const input = automatic ? NEUTRAL_CONTROLS : controls;
+  const momentum = envelope.momentum;
+  const targetYaw = input.yaw * profile.yawRate;
+  s.yawVelocity = momentum
+    ? inertialApproach(
+        s.yawVelocity,
+        targetYaw,
+        momentum.yawAccel,
+        momentum.yawDamping,
+        momentum.yawSettle,
+        dt,
+      )
+    : approach(s.yawVelocity, targetYaw, Math.PI * 3 * dt);
+  s.heading = (s.heading + s.yawVelocity * dt + Math.PI * 2) % (Math.PI * 2);
+  const sinH = Math.sin(s.heading);
+  const cosH = Math.cos(s.heading);
+  const length = Math.max(1, Math.hypot(input.forward, input.right));
+  const fwd = (input.forward / length) * profile.speed;
+  const right = (input.right / length) * profile.speed;
+  const tx = sinH * fwd + cosH * right;
+  const tz = -cosH * fwd + sinH * right;
+  const dx = tx - s.vx;
+  const dz = tz - s.vz;
+  const distance = Math.hypot(dx, dz);
+  let rate: number;
+  if (momentum) {
+    const neutralHorizontal = tx === 0 && tz === 0;
+    const opposing = tx * s.vx + tz * s.vz < 0;
+    const coastCap = profile.braking * momentum.coastBraking;
+    if (neutralHorizontal) {
+      rate = Math.min(
+        coastCap,
+        momentum.linearDamping * distance + Math.min(momentum.linearSettle, coastCap),
+      );
+    } else if (opposing) {
+      rate = profile.braking;
+    } else if (tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz) {
+      rate = Math.min(
+        profile.braking,
+        Math.max(coastCap, momentum.linearDamping * distance + momentum.linearSettle),
+      );
+    } else {
+      rate = profile.acceleration;
+    }
+  } else {
+    rate = tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz ? profile.braking : profile.acceleration;
+  }
+  const scale = distance === 0 ? 0 : Math.min(1, (rate * dt) / distance);
+  s.vx += dx * scale;
+  s.vz += dz * scale;
+  let targetClimb = input.climb * (input.climb >= 0 ? profile.climbRate : profile.descentRate);
+  const rest = ground(s.x, s.z) + envelope.restHeight;
+  if (s.mode === 'taking-off')
+    targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
+  if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
+  s.vy =
+    momentum && !automatic
+      ? inertialApproach(
+          s.vy,
+          targetClimb,
+          Math.min(profile.acceleration, momentum.climbAccel),
+          momentum.climbDamping,
+          momentum.climbSettle,
+          dt,
+        )
+      : approach(s.vy, targetClimb, profile.acceleration * dt);
+}
+
+function updateGimbal(s: DroneState, controls: Controls, profile: FlightProfile, dt: number): void {
+  s.gimbal = clamp(
+    s.gimbal + controls.gimbal * profile.gimbalRate * dt,
+    profile.gimbalMin,
+    profile.gimbalMax,
+  );
+}
+
 const nextPosition = { x: 0, y: 0, z: 0 };
 export function stepFlight(
   s: DroneState,
@@ -424,11 +511,7 @@ export function stepFlight(
 ): void {
   if (dt <= 0 || dt > 0.05 || s.mode === 'collided') return;
   if (s.mode === 'grounded') {
-    s.gimbal = clamp(
-      s.gimbal + controls.gimbal * profile.gimbalRate * dt,
-      profile.gimbalMin,
-      profile.gimbalMax,
-    );
+    if (!envelope.fpv) updateGimbal(s, controls, profile, dt);
     return;
   }
   const subdivisions = Math.max(
@@ -440,88 +523,26 @@ export function stepFlight(
   );
   const stepDt = dt / subdivisions;
   for (let step = 0; step < subdivisions; step++) {
-    s.gimbal = clamp(
-      s.gimbal + controls.gimbal * profile.gimbalRate * stepDt,
-      profile.gimbalMin,
-      profile.gimbalMax,
-    );
+    if (!envelope.fpv) updateGimbal(s, controls, profile, stepDt);
     if (s.mode === 'grounded') return;
-    const automatic = s.mode === 'taking-off' || s.mode === 'landing';
-    const input = automatic ? NEUTRAL_CONTROLS : controls;
-    const momentum = envelope.momentum;
-    const targetYaw = input.yaw * profile.yawRate;
-    s.yawVelocity = momentum
-      ? inertialApproach(
-          s.yawVelocity,
-          targetYaw,
-          momentum.yawAccel,
-          momentum.yawDamping,
-          momentum.yawSettle,
-          stepDt,
-        )
-      : approach(s.yawVelocity, targetYaw, Math.PI * 3 * stepDt);
-    s.heading = (s.heading + s.yawVelocity * stepDt + Math.PI * 2) % (Math.PI * 2);
-    const sinH = Math.sin(s.heading);
-    const cosH = Math.cos(s.heading);
-    const length = Math.max(1, Math.hypot(input.forward, input.right));
-    const fwd = (input.forward / length) * profile.speed;
-    const right = (input.right / length) * profile.speed;
-    const tx = sinH * fwd + cosH * right;
-    const tz = -cosH * fwd + sinH * right;
     const prevVx = s.vx;
     const prevVz = s.vz;
-    const dx = tx - s.vx;
-    const dz = tz - s.vz;
-    const distance = Math.hypot(dx, dz);
-    let rate: number;
-    if (momentum) {
-      const neutralHorizontal = tx === 0 && tz === 0;
-      const opposing = tx * s.vx + tz * s.vz < 0;
-      const coastCap = profile.braking * momentum.coastBraking;
-      if (neutralHorizontal) {
-        rate = Math.min(
-          coastCap,
-          momentum.linearDamping * distance + Math.min(momentum.linearSettle, coastCap),
-        );
-      } else if (opposing) {
-        rate = profile.braking;
-      } else if (tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz) {
-        rate = Math.min(
-          profile.braking,
-          Math.max(coastCap, momentum.linearDamping * distance + momentum.linearSettle),
-        );
-      } else {
-        rate = profile.acceleration;
-      }
+    const manualFpv = envelope.fpv && s.mode === 'flying';
+    let halfHeight = envelope.halfHeight;
+    if (manualFpv) {
+      const up = stepFpvMotion(s, controls, profile, stepDt);
+      halfHeight =
+        halfHeight * Math.abs(up) + envelope.radius * Math.sqrt(Math.max(0, 1 - up * up));
     } else {
-      rate = tx * tx + tz * tz < s.vx * s.vx + s.vz * s.vz ? profile.braking : profile.acceleration;
+      stepAssistedMotion(s, controls, stepDt, profile, ground, envelope);
     }
-    const scale = distance === 0 ? 0 : Math.min(1, (rate * stepDt) / distance);
-    s.vx += dx * scale;
-    s.vz += dz * scale;
-    let targetClimb = input.climb * (input.climb >= 0 ? profile.climbRate : profile.descentRate);
-    const rest = ground(s.x, s.z) + envelope.restHeight;
-    if (s.mode === 'taking-off')
-      targetClimb = clamp(((s.takeoffY ?? rest + TAKEOFF_HEIGHT) - s.y) * 2, 0, 1.5);
-    if (s.mode === 'landing') targetClimb = -Math.min(1, (s.y - rest) * 2 + 0.15);
-    s.vy =
-      momentum && !automatic
-        ? inertialApproach(
-            s.vy,
-            targetClimb,
-            Math.min(profile.acceleration, momentum.climbAccel),
-            momentum.climbDamping,
-            momentum.climbSettle,
-            stepDt,
-          )
-        : approach(s.vy, targetClimb, profile.acceleration * stepDt);
     const nx = s.x + s.vx * stepDt;
     const ny = s.y + s.vy * stepDt;
     const nz = s.z + s.vz * stepDt;
     nextPosition.x = nx;
     nextPosition.y = ny;
     nextPosition.z = nz;
-    const hit = findObstacle(obstacles, nextPosition, envelope, s.heading);
+    const hit = findObstacle(obstacles, nextPosition, envelope, s.heading, halfHeight);
     const nextGround = ground(nx, nz);
     const nextRest = nextGround + envelope.restHeight;
     const boundary =
@@ -531,7 +552,10 @@ export function stepFlight(
       nz > bounds.maxZ ||
       ny - nextRest > bounds.ceiling ||
       (bounds.footprint && !pointInPolygon(nx, nz, bounds.footprint));
-    const groundHit = ny < nextRest && s.mode !== 'landing';
+    const groundClearance = manualFpv
+      ? Math.max(envelope.restHeight, halfHeight)
+      : envelope.restHeight;
+    const groundHit = ny < nextGround + groundClearance && s.mode !== 'landing';
     if (hit || boundary || groundHit) {
       s.mode = 'collided';
       s.collision = hit?.name ?? (groundHit ? 'ground' : 'practice boundary');
@@ -552,6 +576,15 @@ export function stepFlight(
       s.mode = 'grounded';
       continue;
     }
+    if (manualFpv) continue;
+    if (envelope.fpv) {
+      s.bank = approach(s.bank, 0, stepDt * Math.PI * 3);
+      s.pitch = approach(s.pitch, 0, stepDt * Math.PI * 3);
+      continue;
+    }
+    const sinH = Math.sin(s.heading);
+    const cosH = Math.cos(s.heading);
+    const momentum = envelope.momentum;
     if (momentum) {
       const ax = (s.vx - prevVx) / stepDt;
       const az = (s.vz - prevVz) / stepDt;

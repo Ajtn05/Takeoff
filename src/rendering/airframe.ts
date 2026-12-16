@@ -216,15 +216,17 @@ export interface Aircraft {
   body: THREE.Group;
   gimbal: THREE.Group;
   propellers: THREE.Mesh[];
+  fixedCamera: boolean;
 }
 export function completeAircraft(
   body: THREE.Group,
   gimbal: THREE.Group,
   propellers: THREE.Mesh[],
+  fixedCamera = false,
 ): Aircraft {
   body.add(gimbal);
   body.traverse((object) => object.layers.set(1));
-  return { body, gimbal, propellers };
+  return { body, gimbal, propellers, fixedCamera };
 }
 
 const tilt = new THREE.Quaternion();
@@ -234,7 +236,8 @@ export function poseAircraft(aircraft: Aircraft, state: DroneState, seconds: num
   const lean = propellers.length === 2 ? 0.32 : 1;
   body.rotation.set(state.pitch * lean, 0, state.bank * lean);
   tilt.setFromAxisAngle(right, THREE.MathUtils.degToRad(state.gimbal));
-  gimbal.quaternion.copy(body.quaternion).invert().multiply(tilt);
+  if (aircraft.fixedCamera) gimbal.quaternion.copy(tilt);
+  else gimbal.quaternion.copy(body.quaternion).invert().multiply(tilt);
   if (state.mode === 'grounded' || state.mode === 'collided') return;
   for (const rotor of propellers) {
     const axis = rotor.userData.spinAxis === 'x' ? 'x' : 'y';

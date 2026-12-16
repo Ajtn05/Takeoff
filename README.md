@@ -203,7 +203,9 @@ The phone's **Stick mode** menu follows the layouts in [DJI's remote controller 
 | Mode 2 · Default | Throttle             | Yaw                     | Pitch                 | Roll                     |
 | Mode 3           | Pitch                | Roll                    | Throttle              | Yaw                      |
 
-Throttle commands climb / descent, yaw turns the drone, pitch commands forward / backward movement, and roll commands sideways movement in this assisted-flight simulator. DJI's Mobile SDK mobile remote controller itself supports only Mode 2; Modes 1 and 3 here are simulator practice layouts.
+In assisted flight, throttle commands climb / descent, yaw turns the drone, pitch commands forward / backward movement, and roll commands sideways movement. DJI's Mobile SDK mobile remote controller itself supports only Mode 2; Modes 1 and 3 here are simulator practice layouts.
+
+In Practice, select **FPV quad · Acro** under **Drone parameters** to open the fixed onboard camera and fly with manual throttle. The right stick in Mode 2 commands pitch and roll rates. Centering it stops rotation while keeping the current attitude. Center throttle is trimmed to hover when level. On the keyboard, use **W / S** for throttle, **A / D** for yaw, and the arrow keys for pitch and roll. Take off and Land remain automatic.
 
 The action table below uses Mode 2.
 

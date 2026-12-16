@@ -88,6 +88,22 @@ export const DRONE_PRESETS = [
     profile: { ...GENERIC_PROFILE },
   },
   {
+    id: 'fpv',
+    name: 'FPV quad · Acro',
+    aircraftType: 'fpv',
+    description: 'Manual throttle, rate-controlled pitch and roll, and a fixed onboard camera.',
+    source: undefined,
+    profile: {
+      ...GENERIC_PROFILE,
+      speed: 40,
+      climbRate: 15,
+      descentRate: 15,
+      yawRate: Math.PI,
+      acceleration: 18,
+      fov: 85,
+    },
+  },
+  {
     id: 'mini-4-pro',
     name: 'DJI Mini 4 Pro',
     aircraftType: 'quadcopter',
@@ -240,7 +256,8 @@ export function parseDroneSettings(raw: string | null): DroneSettings {
     if (
       saved.aircraftType !== undefined &&
       saved.aircraftType !== 'quadcopter' &&
-      saved.aircraftType !== 'helicopter'
+      saved.aircraftType !== 'helicopter' &&
+      saved.aircraftType !== 'fpv'
     )
       return defaultDroneSettings();
     const aircraftType =

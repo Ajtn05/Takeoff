@@ -632,7 +632,7 @@
   font: 13px/1.5 var(--ui);
   color: var(--text);
 }
-.parameter-field label span {
+.parameter-field label span:not(.parameter-label) {
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;

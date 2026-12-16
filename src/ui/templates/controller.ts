@@ -18,7 +18,7 @@ export function controllerMarkup(): string {
     </div>`;
   return html`<main class="controller controls-disabled">
     <header class="controller-top">
-      <div class="controller-title">Phone controller</div>
+      <div id="controller-title" class="controller-title">Phone controller</div>
       <label class="stick-mode-choice"
         >STICK MODE
         <select id="stick-mode" aria-label="Stick mode">
@@ -34,13 +34,13 @@ export function controllerMarkup(): string {
       <span>ALT <strong id="phone-altitude">—</strong></span
       ><span>SPD <strong id="phone-speed">—</strong></span
       ><span>HDG <strong id="phone-heading">—</strong></span
-      ><span>GIMBAL <strong id="phone-gimbal">—</strong></span>
+      ><span><span id="phone-gimbal-label">GIMBAL</span> <strong id="phone-gimbal">—</strong></span>
     </div>
     <section class="stick-layout">
       ${stickColumn('left')}
       <div class="controller-center">
         <span class="section-label">Camera</span>
-        <div class="gimbal-buttons">
+        <div id="gimbal-buttons" class="gimbal-buttons">
           <button id="tilt-up" class="button" disabled aria-label="Tilt camera up">↑ Tilt</button
           ><button id="tilt-down" class="button" disabled aria-label="Tilt camera down">
             ↓ Tilt

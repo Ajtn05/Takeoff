@@ -180,5 +180,5 @@ export function bindWorkspace(root: HTMLElement) {
 
   narrow.addEventListener('change', updateRatio);
   apply();
-  return { updateViewName, switchCamera };
+  return { updateViewName, switchCamera, showCamera: () => selectLayout('camera') };
 }

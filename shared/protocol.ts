@@ -23,6 +23,7 @@ export const isNeutral = (controls: Controls): boolean =>
   Object.values(controls).every((value) => value === 0);
 export type Action = 'takeoff' | 'land' | 'capture' | 'resume';
 export interface Telemetry {
+  flightMode?: 'acro';
   altitude: number;
   heading: number;
   speed: number;
@@ -96,6 +97,7 @@ export function validControls(value: unknown): value is Controls {
 export function validTelemetry(value: unknown): value is Telemetry {
   return (
     isRecord(value) &&
+    (value.flightMode === undefined || value.flightMode === 'acro') &&
     [
       'altitude',
       'heading',

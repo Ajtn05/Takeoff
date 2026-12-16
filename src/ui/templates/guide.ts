@@ -115,9 +115,9 @@ npm start</pre>
           <h3>Flight controls</h3>
           <p>
             Movement follows the drone’s heading. When it faces you, its right appears to your left
-            in the observer view. Release movement keys or center the sticks to brake into a hover.
-            The table uses the default Mode 2. Follow the phone’s axis labels if you select another
-            stick mode.
+            in the observer view. In assisted flight, release movement keys or center the sticks to
+            brake into a hover. The table uses the default Mode 2. Follow the phone’s axis labels if
+            you select another stick mode.
           </p>
           <p class="guide-note">
             Press <kbd>V</kbd> to switch between the drone camera and your previous view.
@@ -177,6 +177,18 @@ npm start</pre>
               </tbody>
             </table>
           </div>
+          <h4>FPV Acro controls</h4>
+          <p>
+            Choose <strong>FPV quad · Acro</strong> in Drone parameters. In Mode 2, the left stick
+            controls throttle and yaw, and the right stick controls pitch and roll rates. On the
+            keyboard, use <kbd>W</kbd> / <kbd>S</kbd> for throttle, <kbd>A</kbd> / <kbd>D</kbd> for
+            yaw, and the arrow keys for pitch and roll.
+          </p>
+          <p>
+            Centering the right stick stops rotation. Use the opposite input to level the quad.
+            Center throttle supplies enough lift to hover when level. The camera is fixed to the
+            frame and follows its tilt and roll. Take off and Land are automatic.
+          </p>
           <p>
             Mode 2 puts Throttle and Yaw on the left and Pitch and Roll on the right. In
             <strong>Stick mode</strong>, choose Mode 1 to swap Throttle and Pitch, or Mode 3 to swap
@@ -196,10 +208,10 @@ npm start</pre>
           </div>
           <p>
             Open ${icon('menu')} Flight menu and select <strong>Drone parameters</strong> to adjust
-            speed, turn rate, acceleration, braking and camera response. Choose the trainer, a DJI
-            preset, Tracking helicopter (H125) or Sikorsky S-70 Black Hawk. Applying a different
-            aircraft returns you to the launch point. This browser saves your settings. For a
-            temporary speed cap, use <strong>Speed limit</strong> in Location.
+            speed, turn rate, acceleration, braking and camera response. Choose the trainer, an FPV
+            quad, a DJI preset, Tracking helicopter (H125) or Sikorsky S-70 Black Hawk. Applying a
+            different aircraft returns you to the launch point. This browser saves your settings.
+            For a temporary speed cap, use <strong>Speed limit</strong> in Location.
           </p>
         </section>
         <section

@@ -4,6 +4,7 @@ import '../styles/practice.css';
 import { FlightClock, MAX_FRAME_MS, STATUS_INTERVAL_MS } from '../flight/clock';
 import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
 import { KeyboardInput, RemoteInput } from '../flight/input';
+import { interpolateFpvAttitude } from '../flight/fpv';
 import {
   initialState,
   stepFlight,
@@ -129,7 +130,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   updateCameraSpecs();
   const launchState = () => {
     const launch = initialState(spot.pad, spot.heading, activeMap.ground, envelope());
-    if (spot.initialGimbal !== undefined) launch.gimbal = spot.initialGimbal;
+    if (!envelope().fpv && spot.initialGimbal !== undefined) launch.gimbal = spot.initialGimbal;
     return launch;
   };
   let state = launchState();
@@ -370,7 +371,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     profile.speed = Number((event.target as HTMLSelectElement).value);
   };
   getElement<HTMLInputElement>('gimbal').oninput = (event) => {
-    if (source === 'keyboard') {
+    if (source === 'keyboard' && !envelope().fpv) {
       state.gimbal = Number((event.target as HTMLInputElement).value);
       prevState.gimbal = state.gimbal;
     }
@@ -492,11 +493,14 @@ export async function mount(app: HTMLElement): Promise<void> {
       updateSpeedMenu();
       updateCameraSpecs();
       world.setAircraft(model);
-      if (modelChanged) resetFlight('Aircraft changed. Take off when ready.');
+      if (modelChanged) {
+        if (envelope().fpv) workspace.showCamera();
+        resetFlight('Aircraft changed. Take off when ready.');
+      }
       savePreference(PROFILE_STORAGE_KEY, JSON.stringify(settings));
       const name =
         DRONE_PRESETS.find((preset) => preset.id === settings.presetId)?.name ??
-        `Custom ${settings.aircraftType === 'helicopter' ? 'helicopter' : 'drone'}`;
+        `Custom ${settings.aircraftType === 'fpv' ? 'FPV quad' : settings.aircraftType === 'helicopter' ? 'helicopter' : 'drone'}`;
       toast(
         `${name} settings applied. ${modelChanged ? 'Take off when ready.' : 'Resume when ready.'}`,
       );
@@ -560,6 +564,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   const altitude = () =>
     Math.max(0, state.y - activeMap.ground(state.x, state.z) - envelope().restHeight);
   const telemetry = (): Telemetry => ({
+    ...(envelope().fpv && { flightMode: 'acro' }),
     altitude: altitude(),
     heading: (state.heading * 180) / Math.PI,
     speed: Math.hypot(state.vx, state.vz),
@@ -577,7 +582,9 @@ export async function mount(app: HTMLElement): Promise<void> {
     const elapsed = now - previous;
     previous = now;
     if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Resume when ready.');
-    if (!paused && source === 'phone' && !remote.available(now))
+    const currentEnvelope = envelope();
+    const phoneAvailable = currentEnvelope.fpv ? remote.fresh(now) : remote.available(now);
+    if (!paused && source === 'phone' && !phoneAvailable)
       pause('Waiting for phone input. Resume when the connection returns.', false);
     let trackingSeconds = 0;
     const controls = !paused
@@ -585,7 +592,6 @@ export async function mount(app: HTMLElement): Promise<void> {
         ? remote.read(now)
         : keyboard.read()
       : undefined;
-    const currentEnvelope = envelope();
     clock.advance(elapsed, paused, (seconds) => {
       Object.assign(prevState, state);
       stepBefore.x = state.x;
@@ -638,19 +644,22 @@ export async function mount(app: HTMLElement): Promise<void> {
     const alpha = activeFlight ? clock.alpha : 1;
     let displayState = state;
     if (activeFlight && alpha < 1) {
-      const dHeading =
-        ((state.heading - prevState.heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
       renderState.x = prevState.x + (state.x - prevState.x) * alpha;
       renderState.y = prevState.y + (state.y - prevState.y) * alpha;
       renderState.z = prevState.z + (state.z - prevState.z) * alpha;
       renderState.vx = state.vx;
       renderState.vy = state.vy;
       renderState.vz = state.vz;
-      renderState.heading = (prevState.heading + dHeading * alpha + Math.PI * 2) % (Math.PI * 2);
       renderState.yawVelocity = state.yawVelocity;
       renderState.gimbal = prevState.gimbal + (state.gimbal - prevState.gimbal) * alpha;
-      renderState.bank = prevState.bank + (state.bank - prevState.bank) * alpha;
-      renderState.pitch = prevState.pitch + (state.pitch - prevState.pitch) * alpha;
+      if (currentEnvelope.fpv) interpolateFpvAttitude(renderState, prevState, state, alpha);
+      else {
+        const dHeading =
+          ((state.heading - prevState.heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        renderState.heading = (prevState.heading + dHeading * alpha + Math.PI * 2) % (Math.PI * 2);
+        renderState.bank = prevState.bank + (state.bank - prevState.bank) * alpha;
+        renderState.pitch = prevState.pitch + (state.pitch - prevState.pitch) * alpha;
+      }
       renderState.mode = state.mode;
       renderState.collision = state.collision;
       displayState = renderState;

@@ -210,7 +210,9 @@ export const instrumentPanel = () =>
         <span>Distance from launch</span><strong><span id="home-distance">0</span> m</strong>
       </div>
       <div class="panel-field gimbal-control">
-        <label for="gimbal">Camera tilt <strong id="gimbal-value">−12°</strong></label>
+        <label for="gimbal"
+          ><span id="gimbal-label">Camera tilt</span> <strong id="gimbal-value">−12°</strong></label
+        >
         <input
           id="gimbal"
           type="range"

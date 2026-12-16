@@ -47,24 +47,32 @@ class Peer {
     throw new Error('Timed out waiting for a message');
   }
 }
-async function fixture() {
+async function fixture(controllerKey?: string) {
   const app = await createTrainerServer({ port: 0 });
   const port = (app.server.address() as { port: number }).port;
   const s = app.relay.create();
   const connect = async (
     role: 'host' | 'controller',
     token = role === 'host' ? s.hostToken : s.joinToken,
+    reconnectKey?: string,
   ) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`),
       peer = new Peer(socket);
     await new Promise<void>((accept) => socket.once('open', accept));
-    peer.send({ type: 'hello', role, sessionId: s.id, token, version: PROTOCOL_VERSION });
+    peer.send({
+      type: 'hello',
+      role,
+      sessionId: s.id,
+      token,
+      reconnectKey,
+      version: PROTOCOL_VERSION,
+    });
     return peer;
   };
   const host = await connect('host');
   await host.wait((m) => m.type === 'welcome');
   const heartbeat = setInterval(() => host.send({ type: 'status', status: telemetry }), 80);
-  const phone = await connect('controller');
+  const phone = await connect('controller', s.joinToken, controllerKey);
   const welcome = (await phone.wait((m) => m.type === 'welcome')) as Extract<
     ServerMessage,
     { type: 'welcome' }
@@ -112,6 +120,39 @@ test('relay admits one controller and rejects foreign tokens without affecting t
     assert.equal(badCode, 4001);
     assert.ok(f.s.controller);
     assert.ok(f.s.ready);
+  } finally {
+    await f.close();
+  }
+});
+test('replacing an open controller requires its private key and a valid pairing link', async () => {
+  const key = 'original-phone';
+  const f = await fixture(key);
+  try {
+    const oldSocket = f.s.controller;
+    for (const otherKey of [undefined, 'second-phone']) {
+      const other = await f.connect('controller', f.s.joinToken, otherKey);
+      await other.wait((m) => m.type === 'error' && m.code === 4003);
+    }
+    const invalid = await f.connect('controller', 'wrong-token', key);
+    await invalid.wait((m) => m.type === 'error' && m.code === 4001);
+    assert.equal(f.s.controller, oldSocket);
+    assert.equal(f.s.ready, true);
+    assert.equal(f.s.generation, f.generation);
+
+    const closed = new Promise<void>((resolve) => f.phone.socket.once('close', () => resolve()));
+    const replacement = await f.connect('controller', f.s.joinToken, key);
+    await replacement.wait((m) => m.type === 'welcome' && m.generation > f.generation);
+    await closed;
+    assert.notEqual(f.s.controller, oldSocket);
+    assert.equal(f.s.ready, false);
+    const generation = f.s.generation;
+    await f.host.wait((m) => m.type === 'connection' && m.generation === generation && !m.ready);
+    replacement.send({ type: 'resume', generation: f.generation, controls: neutralControls() });
+    replacement.send({ type: 'ping', id: 1 });
+    await replacement.wait((m) => m.type === 'pong');
+    assert.equal(f.s.ready, false);
+    replacement.send({ type: 'resume', generation, controls: neutralControls() });
+    await f.host.wait((m) => m.type === 'connection' && m.generation > generation && m.ready);
   } finally {
     await f.close();
   }

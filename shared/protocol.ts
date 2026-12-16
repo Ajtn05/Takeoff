@@ -41,6 +41,7 @@ export type ClientMessage =
       role: 'host' | 'controller';
       sessionId: string;
       token: string;
+      reconnectKey?: string;
       version: number;
     }
   | { type: 'resume'; generation: number; controls: Controls }
@@ -126,6 +127,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return ['host', 'controller'].includes(value.role as string) &&
         isShortString(value.sessionId, 64) &&
         isShortString(value.token, 128) &&
+        (value.reconnectKey === undefined || isShortString(value.reconnectKey, 64)) &&
         value.version === PROTOCOL_VERSION
         ? (value as ClientMessage)
         : null;

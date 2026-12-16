@@ -10,6 +10,66 @@ import {
   type ServerMessage,
 } from '../../shared/protocol';
 
+for (const peer of ['phone', 'laptop']) {
+  test(`a stalled ${peer} socket reconnects to the same flight even if the relay never sees it close`, async ({
+    page,
+    browser,
+  }) => {
+    const phone = await browser.newPage({
+      viewport: { width: 844, height: 390 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    try {
+      let stalled = false;
+      let connections = 0;
+      let stations = 0;
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/session') stations++;
+      });
+      const target = peer === 'phone' ? phone : page;
+      await target.routeWebSocket('**/ws', (socket) => {
+        const server = socket.connectToServer();
+        if (++connections !== 1) return;
+        // Simulate a one-way outage. Telemetry can still reach the phone, and the
+        // server-side socket stays open even after the client gives up on it.
+        socket.onClose(() => {});
+        if (peer === 'phone') {
+          socket.onMessage((raw) => {
+            if (!stalled) server.send(raw);
+          });
+        } else {
+          server.onMessage((raw) => {
+            if (!stalled) socket.send(raw);
+          });
+        }
+      });
+      await page.goto('/practice');
+      await openFlightDialog(page, 'Pair phone');
+      await expect(page.locator('#pair-url')).not.toHaveValue('');
+      await phone.goto(await page.locator('#pair-url').inputValue());
+      await page.locator('#close-pair').click();
+      await phone.locator('#enable').click();
+      await phone.locator('#phone-takeoff').click();
+      const flight = page.locator('#flight-status');
+      await expect(flight).toHaveAttribute('data-mode', 'flying', { timeout: 10_000 });
+      stalled = true;
+      await expect(flight).toHaveAttribute('data-paused', 'true');
+      await expect.poll(() => connections, { timeout: 12_000 }).toBe(2);
+      await expect(phone.locator('#phone-connection')).toHaveText('Controls paused');
+      await expect(page.locator('#connection-status')).toHaveText('Phone paired');
+      expect(stations).toBe(1);
+      await phone.locator('#enable').click();
+      await expect(phone.locator('#phone-resume')).toBeEnabled();
+      await expect(flight).toHaveAttribute('data-paused', 'true');
+      await phone.locator('#phone-resume').click();
+      await expect(flight).toHaveAttribute('data-paused', 'false');
+    } finally {
+      await phone.close();
+    }
+  });
+}
+
 for (const mode of ['practice', 'game']) {
   test(`${mode} tolerates brief input gaps, restores neutral controls, and lets the user cancel recovery`, async ({
     page,

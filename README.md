@@ -183,9 +183,11 @@ Allow the local Node server through the Mac firewall if prompted. Guest or class
 
 ### Pausing, resuming, and changing phones
 
-**Pause controls** on the phone disables its input and pauses the flight. The phone shows a **Game paused** prompt during an interrupted flight. To continue, center the sticks and select **Enable controls**, then **Resume game** on the phone. If the drone is grounded, select **Take off** on either device. You can also select **Resume** on the laptop for an airborne flight. Use this same sequence after a cable disconnect, connection loss, or either page being hidden. Return to the laptop page and close any open dialogs before resuming; a collision requires **Reset flight** on the laptop.
+**Pause controls** on the phone disables its input and pauses the flight. To continue after pausing or hiding either page, return to both pages and close any open laptop dialogs. Center the sticks and tap **Enable controls** on the phone. For an airborne flight, tap **Resume game** on the phone or **Resume** on the laptop. If the drone is grounded, select **Take off** on either device. After a collision, select **Reset flight** on the laptop first.
 
-Brief network delays temporarily center the sticks instead of disabling controls. Input older than 250 ms is ignored; a 2-second input gap or 3-second lapse in laptop status pauses the flight. Previously enabled controls reconnect automatically with centered sticks when communication returns. Tap **Resume game** to continue a paused flight. **Pause controls** cancels automatic recovery; explicit pauses, hidden pages, and disconnected sockets still require **Enable controls**.
+Brief network delays center the sticks. Takeoff ignores input older than 250 ms and pauses the flight after a 2-second input gap or a 3-second lapse in laptop status. If the connection stays open, previously enabled controls recover automatically with centered sticks. Tap **Resume game** to continue a paused flight. **Pause controls** cancels automatic recovery.
+
+If either browser loses its connection to the relay, keep both pages open. They retry automatically using the same pairing link while the session is valid. Once the phone reconnects, tap **Enable controls**, then **Resume game** for an airborne flight.
 
 Keep the phone awake. The controller requests a screen wake lock where supported; if it says **Set screen timeout manually**, adjust the phone's timeout. Plain HTTP over Wi-Fi cannot use this feature. **Fullscreen** on the phone hides browser controls where supported, and **Stick size** adjusts the touch areas.
 

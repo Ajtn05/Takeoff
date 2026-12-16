@@ -114,9 +114,6 @@ export function mount(app: HTMLElement): void {
   let status: Telemetry | undefined;
   let controls: Controls = neutralControls();
   let lastStatus = -Infinity;
-  let pingAt = 0;
-  let pingId = 0;
-  let rtt = 0;
   let resumeError: string | undefined;
   let wakeLock: WakeLockSentinel | undefined;
   const pending = new Map<
@@ -288,7 +285,7 @@ export function mount(app: HTMLElement): void {
       setText('phone-gimbal', `${Math.round(status.gimbal)}°`);
       setText(
         'phone-timing',
-        `RTT ${Math.round(rtt)} ms · receipt → frame ${Math.round(status.receiptToFrameMs)} ms`,
+        `RTT ${Math.round(socket.rtt)} ms · receipt → frame ${Math.round(status.receiptToFrameMs)} ms`,
       );
       if (ready)
         setText(
@@ -299,7 +296,6 @@ export function mount(app: HTMLElement): void {
         );
       updateButtons();
     }
-    if (message.type === 'pong' && message.id === pingId) rtt = performance.now() - pingAt;
     if (message.type === 'ack' && message.generation === generation && pending.has(message.id)) {
       const request = pending.get(message.id)!;
       if (request.action === 'resume') resumeError = message.ok ? undefined : message.message;
@@ -312,6 +308,8 @@ export function mount(app: HTMLElement): void {
   const socket = new TrainerSocket({ role: 'controller', sessionId, token }, receive, (message) => {
     restoreControls = restoring = false;
     welcomed = false;
+    status = undefined;
+    lastStatus = -Infinity;
     deactivate(message);
   });
   const requestWake = async () => {
@@ -421,10 +419,6 @@ export function mount(app: HTMLElement): void {
       request.at = now;
       request.tries++;
       socket.send({ type: 'action', generation: request.generation, id, action: request.action });
-    }
-    if (welcomed && now - pingAt > 1000) {
-      pingAt = now;
-      socket.send({ type: 'ping', id: ++pingId });
     }
   }, 1000 / 60);
   window.addEventListener(

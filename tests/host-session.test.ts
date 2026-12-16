@@ -89,7 +89,29 @@ test('mode changes reuse the same tab session and connection path without revoki
     f.sockets[0].messages.some((message) => message.type === 'revoke'),
     false,
   );
+  const first = f.sockets[0].messages[0];
+  const current = f.sockets[2].messages[0];
+  assert.ok(first.type === 'hello' && current.type === 'hello');
+  assert.ok(first.reconnectKey && current.reconnectKey);
   assert.deepEqual(f.sockets[2].messages, f.sockets[0].messages);
+});
+
+test('a duplicated tab cannot reclaim a live socket using the saved session', async (context) => {
+  const f = fixture(context);
+  const previous = f.createHost();
+  await previous.connect();
+  previous.close();
+  const first = f.createHost();
+  await first.connect();
+  f.sockets[1].dispatchEvent(new Event('open'));
+  const duplicate = f.createHost();
+  await duplicate.connect();
+  f.sockets[2].dispatchEvent(new Event('open'));
+  const original = f.sockets[1].messages[0];
+  const other = f.sockets[2].messages[0];
+  assert.ok(original.type === 'hello' && other.type === 'hello');
+  assert.equal(original.sessionId, other.sessionId);
+  assert.notEqual(original.reconnectKey, other.reconnectKey);
 });
 
 test('explicit renewal revokes the old phone and persists the replacement session', async (context) => {
@@ -134,9 +156,11 @@ test('expired saved pairing creates a new session', async (context) => {
   expired.expiresAt = Date.now() - 1;
   f.stored.set('takeoff-phone-session', JSON.stringify({ session: expired }));
   const host = f.createHost();
-  assert.equal(host.session, undefined);
+  const beforeConnect = host.session;
+  assert.equal(beforeConnect, undefined);
   await host.connect();
-  assert.notEqual(host.session?.sessionId, expired.sessionId);
+  assert.ok(host.session);
+  assert.notEqual(host.session.sessionId, expired.sessionId);
 });
 
 test('unavailable browser storage still allows pairing', async (context) => {

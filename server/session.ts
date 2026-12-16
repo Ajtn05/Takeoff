@@ -43,6 +43,7 @@ export interface Session {
 }
 export class SessionRelay {
   sessions = new Map<string, Session>();
+  private readonly reconnectKeys = new WeakMap<WebSocket, string>();
   private timer?: ReturnType<typeof setInterval>;
   constructor(private now = Date.now) {}
   private ensureTimer(): void {
@@ -180,15 +181,17 @@ export class SessionRelay {
   attach(socket: WebSocket): void {
     let session: Session | undefined;
     let role: 'host' | 'controller' | undefined;
-    const helloTimer = setTimeout(() => this.reject(socket, 4001, 'Handshake required'), 3000);
+    const helloTimer = setTimeout(() => this.reject(socket, 4000, 'Handshake timed out'), 3000);
     socket.on('error', () => socket.close());
     socket.on('pong', () => {
-      if (!session || !role) return;
+      if (!session || !role || session[role] !== socket) return;
       const now = this.now();
       if (role === 'host') session.hostSeenAt = now;
       else session.controllerSeenAt = now;
     });
     socket.on('message', (data, binary) => {
+      if (socket.readyState !== WebSocket.OPEN || (session && role && session[role] !== socket))
+        return;
       const message = binary ? null : parseClientMessage(data.toString());
       if (!message) {
         this.reject(socket, 4002, 'Invalid message');
@@ -220,7 +223,13 @@ export class SessionRelay {
         }
         const existing = candidate[message.role];
         if (existing) {
-          if (existing.readyState === WebSocket.OPEN) {
+          // The original transport may still look open after a network change. Only
+          // the same client may replace it, even if another device has the QR link.
+          const key = this.reconnectKeys.get(existing);
+          if (
+            existing.readyState === WebSocket.OPEN &&
+            !(key && message.reconnectKey && matches(message.reconnectKey, key))
+          ) {
             this.reject(
               socket,
               4003,
@@ -235,6 +244,7 @@ export class SessionRelay {
         const now = this.now();
         session = candidate;
         role = message.role;
+        if (message.reconnectKey) this.reconnectKeys.set(socket, message.reconnectKey);
         candidate[role] = socket;
         if (role === 'host') {
           candidate.lastHostAt = now;

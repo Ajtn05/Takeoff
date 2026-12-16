@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
+import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/core';
 import { PRACTICE_COURSES } from '../maps/practice';
-import { rallyPose } from '../maps/rally';
 import { SceneBuilder } from './scene-builder';
 import { buildPark } from './park-scene';
 import type { groundShade } from './campus-shade';
 import type { CampusTraffic } from './traffic';
-import { buildCampus } from './campus-scene';
-import { buildRally, buildSilverstone } from './circuit-scene';
 import { buildPracticeAids } from './practice-scene';
+
+type MapBuilder = (environment: TrainingEnvironment) => void;
 
 export class TrainingEnvironment extends SceneBuilder {
   subject = new THREE.Group();
@@ -27,6 +26,18 @@ export class TrainingEnvironment extends SceneBuilder {
   private treesEnabled = true;
   private builtMap?: TrainingMap;
   private selectedLandmark?: { group: THREE.Group; lod?: THREE.LOD };
+  private builders = new Map<TrainingMap['id'], MapBuilder>([['park', buildPark]]);
+  async preloadMap(id: TrainingMap['id']): Promise<void> {
+    if (this.builders.has(id)) return;
+    if (id === 'ateneo') {
+      const { buildCampus } = await import('./campus-scene');
+      this.builders.set('ateneo', buildCampus);
+    } else if (id === 'rally' || id === 'silverstone') {
+      const { buildRally, buildSilverstone } = await import('./circuit-scene');
+      this.builders.set('rally', buildRally);
+      this.builders.set('silverstone', buildSilverstone);
+    }
+  }
   get treesVisible(): boolean {
     return this.treesEnabled;
   }
@@ -92,6 +103,8 @@ export class TrainingEnvironment extends SceneBuilder {
       }
       return;
     }
+    const build = this.builders.get(map.id);
+    if (!build) throw new Error(`Scene builder not loaded for map: ${map.id}`);
     this.disposeSubtree(this.group);
     this.group.clear();
     this.aidsGroup.clear();
@@ -109,10 +122,7 @@ export class TrainingEnvironment extends SceneBuilder {
     this.rallyDust = undefined;
     this.rallyDistance = map.circuit ? NaN : 0;
     this.target.set(...spot.target);
-    if (map.id === 'ateneo') buildCampus(this);
-    else if (map.id === 'silverstone') buildSilverstone(this);
-    else if (map.id === 'rally') buildRally(this);
-    else buildPark(this);
+    build(this);
     this.selectLandmark(spot.featureId);
     this.group.add(this.aidsGroup);
     buildPracticeAids(this);
@@ -144,7 +154,7 @@ export class TrainingEnvironment extends SceneBuilder {
       // Render zero-sized dust at the start so its shader is ready before flight.
       const particle = this.dustParticle;
       for (let i = 0; i < 16; i++) {
-        const trail = rallyPose(Math.max(0, distance - 3 - i * 0.9));
+        const trail = circuit.pose(Math.max(0, distance - 3 - i * 0.9));
         const spread = (i % 2 ? -1 : 1) * (0.4 + i * 0.05);
         particle.position.set(
           trail.x + Math.cos(trail.heading) * spread,

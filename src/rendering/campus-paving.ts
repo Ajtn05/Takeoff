@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pointInPolygon, overlapsFootprint, type MapPoint } from '../flight/simulation';
 import {
   campusRoadWidth,
@@ -21,7 +20,7 @@ import type { RoadPose } from '../maps/traffic';
 import { GYM_PLANTERS } from '../maps/vegetation';
 import { distanceToSegmentSq } from '../maps/streets';
 import { POP_UP, POP_APRON, POP_BAYS, popUpFrame } from '../maps/katipunan-venues';
-import { terrainSurface } from './terrain';
+import { appendTerrainSurface, terrainSurface } from './terrain';
 
 const asphalt = '#656966',
   paint = '#e4e0cb';
@@ -159,16 +158,16 @@ function canopy(environment: TrainingEnvironment, walk: CoveredWalk) {
 }
 
 export function buildPaving(environment: TrainingEnvironment) {
-  const surfaces = new Map<string, { color: string; geometries: THREE.BufferGeometry[] }>();
+  const surfaces = new Map<string, { color: string; positions: number[]; uv: number[] }>();
   const pave: Pave = (points, color, lift) => {
     const [x, z] = points[0];
     const key = `${color}|${Math.floor(x / 360)},${Math.floor(z / 360)}`;
     let batch = surfaces.get(key);
     if (!batch) {
-      batch = { color, geometries: [] };
+      batch = { color, positions: [], uv: [] };
       surfaces.set(key, batch);
     }
-    batch.geometries.push(terrainSurface(points, environment.map, lift));
+    appendTerrainSurface(points, environment.map, lift, batch.positions, batch.uv);
   };
   const { ground, spots, data } = environment.map;
   const cars: RoadPose[] = [];
@@ -340,13 +339,16 @@ export function buildPaving(environment: TrainingEnvironment) {
       );
     }
   }
-  for (const { color, geometries: batch } of surfaces.values()) {
-    const surface = environment.mesh(mergeGeometries(batch), color, [0, 0, 0]);
+  for (const { color, positions, uv } of surfaces.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.computeVertexNormals();
+    const surface = environment.mesh(geometry, color, [0, 0, 0]);
     surface.castShadow = false;
     surface.userData.ground = true;
     // Paving sits 3–9 cm above terrain; terrain handles ground raycasting.
     surface.raycast = () => {};
-    batch.forEach((g) => g.dispose());
   }
   for (const walk of environment.map.walks!) canopy(environment, walk);
   return cars;

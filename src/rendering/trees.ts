@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { campusTextures } from './campus-textures';
-import type { AcaciaTree } from '../maps/vegetation';
+import type { AcaciaTree } from '../maps/tree-model';
 
 const _rayBox = new THREE.Box3();
 const _rayHit = new THREE.Vector3();
@@ -59,19 +59,37 @@ export function buildCampusTrees(
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
   const patches = new Map<string, AcaciaTree[]>();
+  const trunkPatches = new Map<string, AcaciaTree[]>();
   const palmPatches = new Map<string, AcaciaTree[]>();
   for (const tree of trees) {
-    // Larger spatial batches cut instanced draw calls while keeping frustum culling tight.
-    const size = tree.setting ? 352 : 218;
-    const key = size + ',' + Math.floor(tree.x / size) + ',' + Math.floor(tree.z / size);
-    const patch = patches.get(key) ?? [];
-    patch.push(tree);
-    patches.set(key, patch);
+    // Unify trunk batches on one 352 m grid so overlapping setting/non-setting
+    // trees share a single trunk draw call per neighborhood.
+    const tKey = Math.floor(tree.x / 352) + ',' + Math.floor(tree.z / 352);
+    let tPatch = trunkPatches.get(tKey);
+    if (!tPatch) {
+      tPatch = [];
+      trunkPatches.set(tKey, tPatch);
+    }
+    tPatch.push(tree);
     if (tree.form === 'palm') {
-      const pKey = Math.floor(tree.x / 352) + ',' + Math.floor(tree.z / 352);
-      const pPatch = palmPatches.get(pKey) ?? [];
+      // Palms are sparse; larger cells avoid tiny 1-5 instance draw calls.
+      const pKey = Math.floor(tree.x / 700) + ',' + Math.floor(tree.z / 700);
+      let pPatch = palmPatches.get(pKey);
+      if (!pPatch) {
+        pPatch = [];
+        palmPatches.set(pKey, pPatch);
+      }
       pPatch.push(tree);
-      palmPatches.set(pKey, pPatch);
+    } else {
+      // Larger spatial batches cut instanced draw calls while keeping frustum culling tight.
+      const size = tree.setting ? 352 : 218;
+      const key = size + ',' + Math.floor(tree.x / size) + ',' + Math.floor(tree.z / size);
+      let patch = patches.get(key);
+      if (!patch) {
+        patch = [];
+        patches.set(key, patch);
+      }
+      patch.push(tree);
     }
   }
   const limbGeometry = new THREE.CylinderGeometry(0.5, 1, 1, 5, 1, true);
@@ -133,42 +151,43 @@ export function buildCampusTrees(
   ].map(([r, g, b]) => new THREE.Color(r, g, b));
   const tint = new THREE.Color();
   // Local instance batches let rendering, shadows and camera rays skip distant groves.
-  for (const patch of patches.values()) {
+  for (const patch of trunkPatches.values()) {
     const limbs = patch.flatMap((tree) => tree.limbs.slice(0, 1));
     const stems = limbs.length;
     for (const tree of patch) if (tree.limbs.length > 1) limbs.push(...tree.limbs.slice(1));
-    if (limbs.length) {
-      const trunks = new THREE.InstancedMesh(limbGeometry, material('#625b46'), limbs.length);
-      limbs.forEach((limb, i) => {
-        direction.set(
-          limb.to[0] - limb.from[0],
-          limb.to[1] - limb.from[1],
-          limb.to[2] - limb.from[2],
-        );
-        const length = direction.length();
-        rotation.setFromUnitVectors(up, direction.normalize());
-        position.set(
-          (limb.from[0] + limb.to[0]) / 2,
-          (limb.from[1] + limb.to[1]) / 2,
-          (limb.from[2] + limb.to[2]) / 2,
-        );
-        // Overlap adjacent tapers at the elbow so an oblique branch does
-        // not leave a triangular gap when viewed from directly underneath.
-        scale.set(limb.bottomRadius, length + limb.bottomRadius * 0.94, limb.bottomRadius);
-        matrix.compose(position, rotation, scale);
-        trunks.setMatrixAt(i, matrix);
-      });
-      trunks.computeBoundingBox();
-      trunks.computeBoundingSphere();
-      trunks.raycast = raycastInstancedPatch;
-      trunks.name = 'Tree trunks and swept branches';
-      trunks.castShadow = true;
-      trunks.userData.tree = true;
-      trunks.receiveShadow = true;
-      if (stems < limbs.length) patchDetail(trunks, 'branch', stems);
-      forest.add(trunks);
-    }
-    const crowns = patch.filter((t) => t.form !== 'palm').flatMap((tree) => tree.crowns);
+    if (!limbs.length) continue;
+    const trunks = new THREE.InstancedMesh(limbGeometry, material('#625b46'), limbs.length);
+    limbs.forEach((limb, i) => {
+      direction.set(
+        limb.to[0] - limb.from[0],
+        limb.to[1] - limb.from[1],
+        limb.to[2] - limb.from[2],
+      );
+      const length = direction.length();
+      rotation.setFromUnitVectors(up, direction.normalize());
+      position.set(
+        (limb.from[0] + limb.to[0]) / 2,
+        (limb.from[1] + limb.to[1]) / 2,
+        (limb.from[2] + limb.to[2]) / 2,
+      );
+      // Overlap adjacent tapers at the elbow so an oblique branch does
+      // not leave a triangular gap when viewed from directly underneath.
+      scale.set(limb.bottomRadius, length + limb.bottomRadius * 0.94, limb.bottomRadius);
+      matrix.compose(position, rotation, scale);
+      trunks.setMatrixAt(i, matrix);
+    });
+    trunks.computeBoundingBox();
+    trunks.computeBoundingSphere();
+    trunks.raycast = raycastInstancedPatch;
+    trunks.name = 'Tree trunks and swept branches';
+    trunks.castShadow = true;
+    trunks.userData.tree = true;
+    trunks.receiveShadow = true;
+    if (stems < limbs.length) patchDetail(trunks, 'branch', stems);
+    forest.add(trunks);
+  }
+  for (const patch of patches.values()) {
+    const crowns = patch.flatMap((tree) => tree.crowns);
     if (crowns.length) {
       const rainTree = !patch[0].setting && !!textures.acacia;
       const canopy = new THREE.InstancedMesh(

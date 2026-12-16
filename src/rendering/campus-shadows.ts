@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CAMPUS_SUN } from './sky';
 import { noiseTile } from './noise';
+import { setReverseProjection } from './flight-renderer';
 
 // Soft patches of shade under a broken cloud layer, projected along
 // the same sun direction as the district shadow. Only direct sun varies.
@@ -18,9 +19,9 @@ function cloudTransmission() {
   return texture;
 }
 
-function depthTarget(width: number, height: number) {
+function depthTarget(width: number, height: number, reverse: boolean) {
   const depth = new THREE.DepthTexture(width, height);
-  depth.compareFunction = THREE.LessEqualCompare;
+  depth.compareFunction = reverse ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
   depth.minFilter = depth.magFilter = THREE.LinearFilter;
   return new THREE.WebGLRenderTarget(width, height, {
     depthTexture: depth,
@@ -63,11 +64,6 @@ export class CampusShadows {
     this.camera.position.copy(center).addScaledVector(CAMPUS_SUN, 1750);
     this.camera.lookAt(center);
     this.camera.updateMatrixWorld();
-    this.matrix
-      .makeScale(0.5, 0.5, 0.5)
-      .setPosition(0.5, 0.5, 0.5)
-      .multiply(this.camera.projectionMatrix)
-      .multiply(this.camera.matrixWorldInverse);
   }
 
   positionSun(sun: THREE.DirectionalLight, x: number, y: number, z: number) {
@@ -152,7 +148,11 @@ export class CampusShadows {
               local = min(local, moving);
             }
             if (edge < 0.41 || any(greaterThan(abs(districtUv.xy - 0.5), vec2(0.499)))) return local * transmission;
-            float distant = texture(districtDepth, districtUv - vec3(0.,0.,.00017));
+            #ifdef USE_REVERSED_DEPTH_BUFFER
+              float distant = texture(districtDepth, districtUv + vec3(0.,0.,.00017));
+            #else
+              float distant = texture(districtDepth, districtUv - vec3(0.,0.,.00017));
+            #endif
             return mix(local, distant, smoothstep(.41, .5, edge)) * transmission;
           }
         #endif
@@ -206,11 +206,21 @@ export class CampusShadows {
   bake(renderer: THREE.WebGLRenderer, group: THREE.Group, sun: THREE.DirectionalLight) {
     if ((!this.dirty && !this.localDirty) || !renderer.shadowMap.enabled) return;
     if (!this.target) {
+      const reverse = renderer.capabilities.reversedDepthBuffer === true;
+      if (reverse) {
+        setReverseProjection(this.camera);
+        setReverseProjection(sun.shadow.camera);
+      }
+      this.matrix
+        .makeScale(0.5, 0.5, reverse ? 1 : 0.5)
+        .setPosition(0.5, 0.5, reverse ? 0 : 0.5)
+        .multiply(this.camera.projectionMatrix)
+        .multiply(this.camera.matrixWorldInverse);
       const height = Math.min(renderer.capabilities.maxTextureSize, 4096);
-      this.target = depthTarget(Math.round(height * 0.75), height);
+      this.target = depthTarget(Math.round(height * 0.75), height, reverse);
       this.depth.value = this.target.depthTexture;
       this.sunlight.value = cloudTransmission();
-      this.local = depthTarget(sun.shadow.mapSize.x, sun.shadow.mapSize.y);
+      this.local = depthTarget(sun.shadow.mapSize.x, sun.shadow.mapSize.y, reverse);
       this.localDepth.value = this.local.depthTexture;
       this.prepare(group);
     }

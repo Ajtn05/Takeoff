@@ -1,3 +1,42 @@
+let encoderWorker: Worker | undefined;
+let workerFailed = false;
+let workerVerified = false;
+let nextJobId = 1;
+type EncodeResult = { id: number; blob: Blob } | { id: number; buffer: ArrayBuffer };
+const pendingJobs = new Map<number, (result: EncodeResult | undefined) => void>();
+
+function getEncoderWorker(): Worker | undefined {
+  if (workerFailed || typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined')
+    return undefined;
+  if (encoderWorker) return encoderWorker;
+  try {
+    const worker = new Worker(new URL('./photo-encoder.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    worker.onmessage = (event: MessageEvent<EncodeResult>) => {
+      const resolve = pendingJobs.get(event.data.id);
+      if (!resolve) return;
+      pendingJobs.delete(event.data.id);
+      if ('blob' in event.data) workerVerified = true;
+      resolve(event.data);
+    };
+    const failAll = () => {
+      workerFailed = true;
+      encoderWorker?.terminate();
+      encoderWorker = undefined;
+      for (const resolve of pendingJobs.values()) resolve(undefined);
+      pendingJobs.clear();
+    };
+    worker.onerror = failAll;
+    worker.onmessageerror = failAll;
+    encoderWorker = worker;
+    return worker;
+  } catch {
+    workerFailed = true;
+    return undefined;
+  }
+}
+
 // Every exposure owns its readback buffer. Two quick captures can finish
 // independently, even when the map or the live camera changes in between.
 export async function encodePhoto(pixels: Uint8Array<ArrayBuffer>, width: number, height: number) {
@@ -13,27 +52,32 @@ export async function encodePhoto(pixels: Uint8Array<ArrayBuffer>, width: number
     pixels.copyWithin(top, bottom, bottom + stride);
     pixels.set(row, bottom);
   }
-  const image = new ImageData(new Uint8ClampedArray(pixels.buffer), width, height);
-  if (typeof OffscreenCanvas !== 'undefined' && typeof Worker !== 'undefined') {
-    let worker: Worker | undefined;
-    try {
-      worker = new Worker(new URL('./photo-encoder.worker.ts', import.meta.url), {
-        type: 'module',
-      });
-      const job = worker;
-      const png = await new Promise<Blob | null>((resolve) => {
-        job.onmessage = (event: MessageEvent<Blob | null>) => resolve(event.data);
-        job.onerror = job.onmessageerror = () => resolve(null);
-        // Keep our copy for the fallback in case the worker cannot create a canvas.
-        job.postMessage(image);
-      });
-      if (png) return png;
-    } catch {
-      // Some browsers restrict background workers even when the API exists.
-    } finally {
-      worker?.terminate();
-    }
+  let buffer = pixels.buffer;
+  const worker = getEncoderWorker();
+  if (worker) {
+    const id = nextJobId++;
+    const canTransfer = workerVerified;
+    const result = await new Promise<EncodeResult | undefined>((resolve) => {
+      pendingJobs.set(id, resolve);
+      try {
+        const request = { id, width, height, buffer };
+        if (canTransfer) {
+          worker.postMessage(request, [buffer]);
+        } else {
+          // Keep our copy for the fallback on the first shot in case OffscreenCanvas fails.
+          worker.postMessage(request);
+        }
+      } catch {
+        pendingJobs.delete(id);
+        resolve(undefined);
+      }
+    });
+    if (result && 'blob' in result) return result.blob;
+    if (result) buffer = result.buffer;
   }
+  if (buffer.byteLength === 0)
+    throw new Error('Photo encoding was interrupted. Take another photo.');
+  const image = new ImageData(new Uint8ClampedArray(buffer), width, height);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;

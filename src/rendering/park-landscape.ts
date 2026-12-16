@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAcacia, type AcaciaTree } from '../maps/vegetation';
+import { createAcacia, type AcaciaTree } from '../maps/tree-model';
 import { FLAT_GROUND } from '../maps/terrain';
 import { campusTextures } from './campus-textures';
 import { LAWN } from './campus-surfaces';

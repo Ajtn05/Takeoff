@@ -25,14 +25,7 @@ import { launchSpot } from '../maps/launch';
 import { TrainingWorld, type ObserverMode } from '../rendering/world';
 import { loadCampusTextures, loadParkTextures } from '../rendering/campus-textures';
 import { bindFullscreen } from '../ui/fullscreen';
-import {
-  flightObstacles,
-  loadCampus,
-  PRACTICE_MAP,
-  RALLY_MAP,
-  SILVERSTONE_MAP,
-  type TrainingMap,
-} from '../maps/maps';
+import { flightObstacles, PRACTICE_MAP, type TrainingMap } from '../maps/core';
 import { bindWorkspace } from '../ui/workspace';
 import { setIconButton } from '../ui/icons';
 import { advanceCourse, PRACTICE_COURSES } from '../maps/practice';
@@ -92,8 +85,15 @@ export async function mount(app: HTMLElement): Promise<void> {
   syncObstacles(obstacles);
   let droneSettings = parseDroneSettings(readPreference(PROFILE_STORAGE_KEY));
   let model = selectedAircraft(droneSettings).id;
+  let savedAircraftUnavailable = false;
   const envelope = () => aircraftEnvelope(model);
-  world.setAircraft(model);
+  try {
+    await world.setAircraft(model);
+  } catch {
+    droneSettings = parseDroneSettings(null);
+    model = selectedAircraft(droneSettings).id;
+    savedAircraftUnavailable = true;
+  }
   const placeAircraft = (mapChanged = false) => {
     const original = activeMap.spots.find((site) => site.id === spot.id)!;
     const launch = launchSpot(activeMap, original, envelope(), obstacles);
@@ -177,6 +177,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   let renderedSequence = -1;
   const remote = new RemoteInput();
   const toast = bindToast(getElement('toast'));
+  if (savedAircraftUnavailable) toast('Saved aircraft could not load. Using the Takeoff trainer.');
   bindFullscreen(getElement<HTMLButtonElement>('simulator-fullscreen'), station, {
     onError: toast,
     onChange: (active) => {
@@ -425,14 +426,22 @@ export async function mount(app: HTMLElement): Promise<void> {
     pause('Loading practice location…');
     setMapTip('Loading practice location…');
     try {
-      activeMap =
-        select.value === 'ateneo'
-          ? (await Promise.all([loadCampus(), loadCampusTextures()]))[0]
-          : select.value === 'rally'
-            ? RALLY_MAP
-            : select.value === 'silverstone'
-              ? SILVERSTONE_MAP
-              : PRACTICE_MAP;
+      const targetId = select.value as TrainingMap['id'];
+      if (targetId === 'ateneo') {
+        [activeMap] = await Promise.all([
+          import('../maps/campus-loader').then(({ loadCampus }) => loadCampus()),
+          loadCampusTextures(treesVisible),
+          world.preloadMap('ateneo'),
+        ]);
+      } else if (targetId === 'rally' || targetId === 'silverstone') {
+        const [{ RALLY_MAP, SILVERSTONE_MAP }] = await Promise.all([
+          import('../maps/circuit-maps'),
+          world.preloadMap(targetId),
+        ]);
+        activeMap = targetId === 'rally' ? RALLY_MAP : SILVERSTONE_MAP;
+      } else {
+        activeMap = PRACTICE_MAP;
+      }
       spot = activeMap.spots[0];
       applyMap();
     } catch (error) {
@@ -484,15 +493,15 @@ export async function mount(app: HTMLElement): Promise<void> {
     settings: () => droneSettings,
     pause,
     pair: showPair,
-    apply: (settings: DroneSettings) => {
+    apply: async (settings: DroneSettings) => {
       const nextModel = selectedAircraft(settings).id;
       const modelChanged = nextModel !== model;
+      await world.setAircraft(nextModel);
       model = nextModel;
       droneSettings = settings;
       Object.assign(profile, settings.profile);
       updateSpeedMenu();
       updateCameraSpecs();
-      world.setAircraft(model);
       if (modelChanged) {
         if (envelope().fpv) workspace.showCamera();
         resetFlight('Aircraft changed. Take off when ready.');

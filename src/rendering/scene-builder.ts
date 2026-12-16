@@ -112,12 +112,15 @@ export class SceneBuilder {
     interface Entry {
       geometry: THREE.BufferGeometry;
       material: THREE.Material;
+      matrix: THREE.Matrix4;
+      identity: boolean;
     }
     interface Batch {
       familyKey: string | null;
       material: THREE.Material;
       multipleColors: boolean;
       hasMap: boolean;
+      hasColorAttr: boolean;
       castShadow: boolean;
       receiveShadow: boolean;
       ground: boolean;
@@ -125,7 +128,11 @@ export class SceneBuilder {
       entries: Entry[];
       allIndexed: boolean;
       anyIndexed: boolean;
+      fastMergeable: boolean;
     }
+    const identityMatrix = new THREE.Matrix4();
+    const vertex = new THREE.Vector3();
+
     const batches = new Map<string, Batch>();
     const materialIds = new Map<THREE.Material, number>();
     const kept: THREE.Object3D[] = [];
@@ -155,9 +162,8 @@ export class SceneBuilder {
         continue;
       }
       object.updateMatrix();
-      const shared = (geometryRefs.get(object.geometry) ?? 0) > 1;
-      const geometry = shared ? object.geometry.clone() : object.geometry;
-      geometry.applyMatrix4(object.matrix);
+      const geometry = object.geometry;
+      const identity = object.matrix.equals(identityMatrix);
       const hasColorAttr = geometry.getAttribute('color') !== undefined;
       const familyKey = hasColorAttr ? null : this.lambertFamilyKey(object.material);
       const hasMap = Boolean((object.material as THREE.MeshLambertMaterial).map);
@@ -175,8 +181,14 @@ export class SceneBuilder {
       let cellKey = '';
       if (cellSize > 0) {
         const pos = geometry.getAttribute('position');
-        const cx = pos.count > 0 ? pos.getX(0) : object.position.x;
-        const cz = pos.count > 0 ? pos.getZ(0) : object.position.z;
+        let cx = object.position.x;
+        let cz = object.position.z;
+        if (pos.count > 0) {
+          vertex.fromBufferAttribute(pos, 0).applyMatrix4(object.matrix);
+          // Match the coordinates stored by BufferGeometry.applyMatrix4().
+          cx = Math.fround(vertex.x);
+          cz = Math.fround(vertex.z);
+        }
         cellKey = `|${Math.floor(cx / cellSize)},${Math.floor(cz / cellSize)}`;
       }
       const ground = Boolean(object.userData.ground);
@@ -189,6 +201,7 @@ export class SceneBuilder {
           material: object.material,
           multipleColors: false,
           hasMap,
+          hasColorAttr,
           castShadow: object.castShadow,
           receiveShadow: object.receiveShadow,
           ground,
@@ -196,6 +209,7 @@ export class SceneBuilder {
           entries: [],
           allIndexed: true,
           anyIndexed: false,
+          fastMergeable: true,
         };
         batches.set(key, batch);
       } else if (batch.material !== object.material) {
@@ -204,40 +218,126 @@ export class SceneBuilder {
       const indexed = geometry.index !== null;
       batch.allIndexed &&= indexed;
       batch.anyIndexed ||= indexed;
-      batch.entries.push({ geometry, material: object.material });
+      if (batch.fastMergeable) {
+        batch.fastMergeable =
+          batch.hasColorAttr === hasColorAttr &&
+          Object.keys(geometry.morphAttributes).length === 0 &&
+          (!hasMap || geometry.hasAttribute('uv')) &&
+          Object.keys(geometry.attributes).every(
+            (name) =>
+              (name === 'position' || name === 'normal' || name === 'uv' || name === 'color') &&
+              geometry.getAttribute(name).itemSize === (name === 'uv' ? 2 : 3),
+          );
+      }
+      batch.entries.push({ geometry, material: object.material, matrix: object.matrix, identity });
       object.parent = null;
     }
     group.children = kept;
-    for (const [geometry, count] of geometryRefs) if (count > 1) geometry.dispose();
+    const normalMatrix = new THREE.Matrix3();
     const skipRay = () => {};
     for (const batch of batches.values()) {
       const useVertexColors = batch.familyKey !== null;
-      const source: THREE.BufferGeometry[] = [];
-      for (let i = 0; i < batch.entries.length; i++) {
-        let g = batch.entries[i].geometry;
-        if (batch.anyIndexed && !batch.allIndexed && g.index) {
-          const nonIndexed = g.toNonIndexed();
-          g.dispose();
-          g = nonIndexed;
-        }
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        if (!batch.hasMap && g.getAttribute('uv')) g.deleteAttribute('uv');
-        if (useVertexColors) {
-          const count = g.getAttribute('position').count;
-          const colors = new Float32Array(count * 3);
-          const c = (batch.entries[i].material as THREE.MeshLambertMaterial).color;
-          for (let j = 0; j < count; j++) {
-            const k = j * 3;
-            colors[k] = c.r;
-            colors[k + 1] = c.g;
-            colors[k + 2] = c.b;
+      let geometry: THREE.BufferGeometry;
+      if (batch.fastMergeable) {
+        const keepIndexed = batch.allIndexed;
+        const needColor = useVertexColors || batch.hasColorAttr;
+        let totalVerts = 0;
+        let totalIndices = 0;
+        for (let i = 0; i < batch.entries.length; i++) {
+          const g = batch.entries[i].geometry;
+          if (!g.getAttribute('normal')) g.computeVertexNormals();
+          if (keepIndexed) {
+            totalVerts += g.getAttribute('position').count;
+            totalIndices += g.index!.count;
+          } else {
+            totalVerts += g.index ? g.index.count : g.getAttribute('position').count;
           }
-          g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         }
-        source.push(g);
+        const outPos = new Float32Array(totalVerts * 3);
+        const outNorm = new Float32Array(totalVerts * 3);
+        const outUv = batch.hasMap ? new Float32Array(totalVerts * 2) : null;
+        const outColor = needColor ? new Float32Array(totalVerts * 3) : null;
+        const outIndex = keepIndexed
+          ? totalVerts > 65535
+            ? new Uint32Array(totalIndices)
+            : new Uint16Array(totalIndices)
+          : null;
+        let vertOffset = 0;
+        let indexOffset = 0;
+        for (let i = 0; i < batch.entries.length; i++) {
+          const entry = batch.entries[i];
+          const g = entry.geometry;
+          const position = g.getAttribute('position');
+          const normal = g.getAttribute('normal');
+          const uv = outUv ? g.getAttribute('uv') : undefined;
+          const color = batch.hasColorAttr ? g.getAttribute('color') : undefined;
+          const materialColor = useVertexColors
+            ? (entry.material as THREE.MeshLambertMaterial).color
+            : undefined;
+          const indices = g.index?.array;
+          const expanded = !keepIndexed && indices !== undefined;
+          const count = expanded ? indices.length : position.count;
+          if (outIndex && indices) {
+            for (const index of indices) outIndex[indexOffset++] = index + vertOffset;
+          }
+          if (!entry.identity) normalMatrix.getNormalMatrix(entry.matrix);
+          for (let j = 0; j < count; j++) {
+            const source = expanded ? indices[j] : j;
+            const out = (vertOffset + j) * 3;
+            vertex.fromBufferAttribute(position, source);
+            if (!entry.identity) vertex.applyMatrix4(entry.matrix);
+            vertex.toArray(outPos, out);
+            vertex.fromBufferAttribute(normal, source);
+            if (!entry.identity) vertex.applyNormalMatrix(normalMatrix);
+            vertex.toArray(outNorm, out);
+            if (outUv && uv) {
+              const offset = (vertOffset + j) * 2;
+              outUv[offset] = uv.getX(source);
+              outUv[offset + 1] = uv.getY(source);
+            }
+            if (outColor && materialColor) materialColor.toArray(outColor, out);
+            else if (outColor && color)
+              vertex.fromBufferAttribute(color, source).toArray(outColor, out);
+          }
+          vertOffset += count;
+        }
+        geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+        if (outUv) geometry.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+        if (outColor) geometry.setAttribute('color', new THREE.BufferAttribute(outColor, 3));
+        if (outIndex) geometry.setIndex(new THREE.BufferAttribute(outIndex, 1));
+      } else {
+        const source: THREE.BufferGeometry[] = [];
+        for (let i = 0; i < batch.entries.length; i++) {
+          const entry = batch.entries[i];
+          const shared = (geometryRefs.get(entry.geometry) ?? 0) > 1;
+          let g = shared ? entry.geometry.clone() : entry.geometry;
+          if (!entry.identity) g.applyMatrix4(entry.matrix);
+          if (batch.anyIndexed && !batch.allIndexed && g.index) {
+            const nonIndexed = g.toNonIndexed();
+            if (g !== entry.geometry) g.dispose();
+            g = nonIndexed;
+          }
+          if (!g.getAttribute('normal')) g.computeVertexNormals();
+          if (!batch.hasMap && g.getAttribute('uv')) g.deleteAttribute('uv');
+          if (useVertexColors) {
+            const count = g.getAttribute('position').count;
+            const colors = new Float32Array(count * 3);
+            const c = (entry.material as THREE.MeshLambertMaterial).color;
+            for (let j = 0; j < count; j++) {
+              const k = j * 3;
+              colors[k] = c.r;
+              colors[k + 1] = c.g;
+              colors[k + 2] = c.b;
+            }
+            g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+          }
+          source.push(g);
+        }
+        geometry = mergeGeometries(source);
+        for (const g of source) if (!geometryRefs.has(g)) g.dispose();
       }
-      const geometry = mergeGeometries(source);
-      for (let i = 0; i < source.length; i++) source[i].dispose();
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       const material = useVertexColors
@@ -250,5 +350,6 @@ export class SceneBuilder {
       if (batch.noRay) mesh.raycast = skipRay;
       group.add(mesh);
     }
+    for (const geometry of geometryRefs.keys()) geometry.dispose();
   }
 }

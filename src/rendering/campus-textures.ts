@@ -45,19 +45,32 @@ async function loadHorizon() {
   campusTextures.horizon = profile;
 }
 
+const inflight = new Map<Finish, Promise<void>>();
+
 async function loadFinish(key: Finish) {
   if (campusTextures[key]) return;
-  const texture = await new THREE.TextureLoader().loadAsync(sources[key].href);
-  texture.name = key;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const panorama = key === 'sky' || key.startsWith('street') || key.startsWith('garden');
-  texture.anisotropy = panorama ? 1 : 4;
-  const repeat = scale[key];
-  if (repeat) {
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(...repeat);
-  } else if (panorama) texture.wrapS = THREE.RepeatWrapping;
-  campusTextures[key] = texture;
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = new THREE.TextureLoader()
+      .loadAsync(sources[key].href)
+      .then((texture) => {
+        texture.name = key;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        const panorama = key === 'sky' || key.startsWith('street') || key.startsWith('garden');
+        texture.anisotropy = panorama ? 1 : 4;
+        const repeat = scale[key];
+        if (repeat) {
+          texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+          texture.repeat.set(...repeat);
+        } else if (panorama) texture.wrapS = THREE.RepeatWrapping;
+        campusTextures[key] = texture;
+      })
+      .finally(() => {
+        inflight.delete(key);
+      });
+    inflight.set(key, pending);
+  }
+  await pending;
 }
 
 export async function loadParkTextures() {
@@ -66,9 +79,13 @@ export async function loadParkTextures() {
   await Promise.allSettled(finishes.map(loadFinish));
 }
 
-export function loadCampusTextures(): Promise<void> {
+export function loadCampusTextures(treesVisible = true): Promise<void> {
   if (!loading) {
-    loading = Promise.all([loadHorizon(), ...(Object.keys(sources) as Finish[]).map(loadFinish)])
+    const skipped = new Set<Finish>(
+      treesVisible ? ['streetClear', 'gardenClear'] : ['street', 'garden'],
+    );
+    const finishes = (Object.keys(sources) as Finish[]).filter((key) => !skipped.has(key));
+    loading = Promise.all([loadHorizon(), ...finishes.map(loadFinish)])
       .then(() => {})
       .catch(() => {
         loading = undefined;
@@ -85,9 +102,24 @@ const probes = {
   garden: new THREE.Uniform<THREE.Texture | null>(null),
 };
 
-export function setCampusReflections(trees: boolean) {
-  probes.street.value = campusTextures[trees ? 'street' : 'streetClear'] ?? null;
-  probes.garden.value = campusTextures[trees ? 'garden' : 'gardenClear'] ?? null;
+let reflectionDesiredTrees = true;
+
+export function setCampusReflections(trees: boolean, onReady?: () => void) {
+  reflectionDesiredTrees = trees;
+  const streetKey: Finish = trees ? 'street' : 'streetClear';
+  const gardenKey: Finish = trees ? 'garden' : 'gardenClear';
+  const fallbackStreet: Finish = trees ? 'streetClear' : 'street';
+  const fallbackGarden: Finish = trees ? 'gardenClear' : 'garden';
+  probes.street.value = campusTextures[streetKey] ?? campusTextures[fallbackStreet] ?? null;
+  probes.garden.value = campusTextures[gardenKey] ?? campusTextures[fallbackGarden] ?? null;
+  if (!campusTextures[streetKey] || !campusTextures[gardenKey]) {
+    void Promise.allSettled([loadFinish(streetKey), loadFinish(gardenKey)]).then(() => {
+      if (reflectionDesiredTrees !== trees) return;
+      probes.street.value = campusTextures[streetKey] ?? probes.street.value;
+      probes.garden.value = campusTextures[gardenKey] ?? probes.garden.value;
+      onReady?.();
+    });
+  }
 }
 
 export function reflectCampus(

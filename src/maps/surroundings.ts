@@ -106,24 +106,61 @@ export function gradeRiver(grid: TerrainGrid, river: MapPoint[]) {
   // Keep every triangle touching water level. Outside it, ease into the
   // survey instead of cutting a one-cell cliff through the banks.
   const margin = grid.step * Math.SQRT2;
-  const west = Math.min(...river.map(([x]) => x)) - margin - 65;
-  const east = Math.max(...river.map(([x]) => x)) + margin + 65;
-  const bank = river.map((a, j) => ({ a, b: river[(j + 1) % river.length] }));
-  grid.heights.forEach((h, i) => {
-    const x = grid.minX + (i % grid.columns) * grid.step;
-    if (x < west || x > east) return;
-    const z = grid.minZ + Math.floor(i / grid.columns) * grid.step;
-    let distanceSq = Infinity;
-    if (pointInPolygon(x, z, river)) distanceSq = 0;
-    else
-      for (const { a, b } of bank) {
-        if (z < Math.min(a[1], b[1]) - margin - 65 || z > Math.max(a[1], b[1]) + margin + 65)
-          continue;
-        distanceSq = Math.min(distanceSq, distanceToSegmentSq(x, z, a, b));
-      }
-    if (distanceSq > (margin + 65) ** 2) return;
-    grid.heights[i] = 5.1 + (h - 5.1) * ease(Math.sqrt(distanceSq) - margin, 65);
+  const pad = margin + 65;
+  const padSq = pad * pad;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minZ = Infinity,
+    maxZ = -Infinity;
+  for (let i = 0; i < river.length; i++) {
+    const [rx, rz] = river[i];
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (rz < minZ) minZ = rz;
+    if (rz > maxZ) maxZ = rz;
+  }
+  const west = minX - pad;
+  const east = maxX + pad;
+  const north = minZ - pad;
+  const south = maxZ + pad;
+  const bank = river.map((a, j) => {
+    const b = river[(j + 1) % river.length];
+    return {
+      a,
+      b,
+      minX: (a[0] < b[0] ? a[0] : b[0]) - pad,
+      maxX: (a[0] > b[0] ? a[0] : b[0]) + pad,
+      minZ: (a[1] < b[1] ? a[1] : b[1]) - pad,
+      maxZ: (a[1] > b[1] ? a[1] : b[1]) + pad,
+    };
   });
+  const colStart = Math.max(0, Math.ceil((west - grid.minX) / grid.step));
+  const colEnd = Math.min(grid.columns - 1, Math.floor((east - grid.minX) / grid.step));
+  const rowStart = Math.max(0, Math.ceil((north - grid.minZ) / grid.step));
+  const rowEnd = Math.min(grid.rows - 1, Math.floor((south - grid.minZ) / grid.step));
+  const { heights, columns, step } = grid;
+  for (let row = rowStart; row <= rowEnd; row++) {
+    const z = grid.minZ + row * step;
+    const rowOffset = row * columns;
+    const inRiverZ = z >= minZ && z <= maxZ;
+    for (let col = colStart; col <= colEnd; col++) {
+      const x = grid.minX + col * step;
+      let distanceSq = Infinity;
+      if (inRiverZ && x >= minX && x <= maxX && pointInPolygon(x, z, river)) {
+        distanceSq = 0;
+      } else {
+        for (let bi = 0; bi < bank.length; bi++) {
+          const seg = bank[bi];
+          if (z < seg.minZ || z > seg.maxZ || x < seg.minX || x > seg.maxX) continue;
+          const d = distanceToSegmentSq(x, z, seg.a, seg.b);
+          if (d < distanceSq) distanceSq = d;
+        }
+      }
+      if (distanceSq > padSq) continue;
+      const i = rowOffset + col;
+      heights[i] = 5.1 + (heights[i] - 5.1) * ease(Math.sqrt(distanceSq) - margin, 65);
+    }
+  }
 }
 
 export const DECK_THICKNESS = 1.15;
@@ -156,7 +193,23 @@ function slab(name: string, span: RoadSpan, level: (p: MapPoint) => number, thic
 
 export function neighborhood(data: NeighborhoodData, ground: GroundSampler): Neighborhood {
   const paths = streetSpans(data.streets);
-  const roads = paths.filter((p) => !p.street.bridge).flatMap((p) => p.spans);
+  const roads = paths
+    .filter((p) => !p.street.bridge)
+    .flatMap((p) => p.spans)
+    .map((span) => {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minZ = Infinity,
+        maxZ = -Infinity;
+      for (let i = 0; i < span.length; i++) {
+        const [sx, sz] = span[i];
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sz < minZ) minZ = sz;
+        if (sz > maxZ) maxZ = sz;
+      }
+      return { span, minX, maxX, minZ, maxZ };
+    });
   const buildings = data.buildings.flatMap((lot) => cityBlocks(lot, ground));
   const decks: Deck[] = [],
     piers: Obstacle[] = [],
@@ -183,7 +236,18 @@ export function neighborhood(data: NeighborhoodData, ground: GroundSampler): Nei
   function pier(name: string, [x, z]: MapPoint, top: number, r: number) {
     const bottom = ground(x, z) - 0.4;
     if (top < bottom + 1.4) return;
-    if (roads.some((span) => overlapsFootprint(x, z, span, r * Math.SQRT2))) return;
+    const pad = r * Math.SQRT2;
+    for (let i = 0; i < roads.length; i++) {
+      const road = roads[i];
+      if (
+        x >= road.minX - pad &&
+        x <= road.maxX + pad &&
+        z >= road.minZ - pad &&
+        z <= road.maxZ + pad &&
+        overlapsFootprint(x, z, road.span, pad)
+      )
+        return;
+    }
     piers.push({
       name: name + ' pier',
       min: [x - r, bottom, z - r],

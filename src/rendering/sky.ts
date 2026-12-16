@@ -39,7 +39,11 @@ export function createSky(
       void main() {
         direction = position;
         vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-        gl_Position = clip.xyww;
+        #ifdef USE_REVERSED_DEPTH_BUFFER
+          gl_Position = vec4(clip.xy, 0.0, clip.w);
+        #else
+          gl_Position = clip.xyww;
+        #endif
       }
     `,
     fragmentShader: /* glsl */ `
@@ -122,7 +126,12 @@ export function campusSky(
       varying vec3 direction;
       void main() {
         direction = position;
-        gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
+        vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+        #ifdef USE_REVERSED_DEPTH_BUFFER
+          gl_Position = vec4(clip.xy, 0.0, clip.w);
+        #else
+          gl_Position = clip.xyww;
+        #endif
       }
     `,
     fragmentShader: /* glsl */ `

@@ -271,20 +271,30 @@ test('static shadows refresh after travel and tree changes, and release cleanly 
   forest.add(mesh);
   group.add(car, forest);
   const passes: number[] = [];
+  let target: THREE.WebGLRenderTarget | null = null;
+  const capabilities = { maxTextureSize: 4096, reversedDepthBuffer: false };
   const compile = material.onBeforeCompile,
     key = material.customProgramCacheKey;
   const renderer = {
-    capabilities: { maxTextureSize: 4096 },
+    capabilities,
     shadowMap: { enabled: true },
-    getRenderTarget: () => null,
-    setRenderTarget: () => {},
+    getRenderTarget: () => target,
+    setRenderTarget: (value: THREE.WebGLRenderTarget | null) => {
+      target = value;
+    },
     clear: () => {},
-    render: (casters: THREE.Scene) => {
+    render: (casters: THREE.Scene, camera: THREE.Camera) => {
       assert.ok(!casters.children.includes(car));
+      assert.equal(camera.reversedDepth, capabilities.reversedDepthBuffer);
+      assert.equal(
+        target?.depthTexture?.compareFunction,
+        capabilities.reversedDepthBuffer ? THREE.GreaterEqualCompare : THREE.LessEqualCompare,
+      );
       passes.push(casters.children.length);
     },
   } as unknown as THREE.WebGLRenderer;
   for (let visit = 0; visit < 2; visit++) {
+    capabilities.reversedDepthBuffer = visit === 1;
     passes.length = 0;
     forest.visible = true;
     shadows.positionSun(sun, 2, 45, 7);

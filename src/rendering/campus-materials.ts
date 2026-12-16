@@ -5,6 +5,33 @@ import { reflectCampus } from './campus-textures';
 
 export const CLASSROOM = '#557079';
 const foliageColors = new Set(['#325c36', '#416f3a', '#578341']);
+let sharedFoliageTexture: THREE.CanvasTexture | undefined;
+
+function foliageTexture(): THREE.CanvasTexture {
+  if (sharedFoliageTexture) return sharedFoliageTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#c4c4c4';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const x = ((((Math.sin(i * 127.1) * 43758.5453) % 1) + 1) % 1) * 256;
+    const y = ((((Math.sin(i * 311.7) * 19341.31) % 1) + 1) % 1) * 256;
+    const tone = 134 + (i % 121);
+    ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 2 + (i % 7), 1 + (i % 4), i * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  texture.repeat.set(3, 2);
+  sharedFoliageTexture = texture;
+  return texture;
+}
+
 export function campusMaterial(
   color: string,
 ): THREE.MeshStandardMaterial | THREE.MeshLambertMaterial {
@@ -35,39 +62,24 @@ export function campusMaterial(
   const foliage = foliageColors.has(color);
   const vents = color === '#869093';
   if (!foliage && !vents) return material;
+  if (foliage) {
+    material.emissive.set(color);
+    material.emissiveIntensity = 0.16;
+    material.map = foliageTexture();
+    return material;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  // Neutral procedural surfaces preserve the photographed palette without external assets.
-  ctx.fillStyle = '#b7b1a4';
-  ctx.fillRect(0, 0, 256, 256);
-  if (vents) {
-    ctx.clearRect(0, 0, 256, 256);
-    ctx.fillStyle = '#ffffff';
-    for (let j = 0; j < 10; j++) ctx.fillRect(4 + j * 23, 12, 16, 232);
-    material.alphaTest = 0.26;
-  } else if (foliage) {
-    ctx.fillStyle = '#c4c4c4';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1600; i++) {
-      const x = ((((Math.sin(i * 127.1) * 43758.5453) % 1) + 1) % 1) * 256;
-      const y = ((((Math.sin(i * 311.7) * 19341.31) % 1) + 1) % 1) * 256;
-      const tone = 134 + (i % 121);
-      ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
-      ctx.beginPath();
-      ctx.ellipse(x, y, 2 + (i % 7), 1 + (i % 4), i * 2.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    material.emissive.set(color);
-    material.emissiveIntensity = 0.16;
-  }
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.fillStyle = '#ffffff';
+  for (let j = 0; j < 10; j++) ctx.fillRect(4 + j * 23, 12, 16, 232);
+  material.alphaTest = 0.26;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(0.5, 0.5);
-  if (vents) texture.repeat.set(0.7, 1);
+  texture.repeat.set(0.7, 1);
   texture.anisotropy = 4;
-  if (foliage) texture.repeat.set(3, 2);
   material.map = texture;
   return material;
 }

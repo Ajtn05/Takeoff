@@ -1,13 +1,18 @@
 import { encodePhoto } from './photo';
 import { renderViewport, resizeRenderer } from './viewport';
+import {
+  createFlightRenderer,
+  FlightDisplay,
+  flightBuffer,
+  setReverseProjection,
+} from './flight-renderer';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GENERIC_PROFILE, type DroneState } from '../flight/simulation';
 import { aircraftEnvelope, isHelicopter, type AircraftModel } from '../flight/aircraft';
 import { poseAircraft, type Aircraft } from './airframe';
-import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/maps';
+import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/core';
 import { createDrone } from './drone';
-import { createHelicopter } from './helicopter';
 import { campusSky, CAMPUS_HAZE, createSky, HORIZON } from './sky';
 import { campusTextures, setCampusReflections } from './campus-textures';
 import { CAMPUS_SHADOW_RADIUS, CampusShadows } from './campus-shadows';
@@ -71,6 +76,7 @@ export class TrainingWorld {
   readonly renderer: THREE.WebGLRenderer;
   readonly drone = new THREE.Group();
   private aircraft!: Aircraft;
+  private createHelicopter?: typeof import('./helicopter').createHelicopter;
   private aidCamera = new THREE.PerspectiveCamera(GENERIC_PROFILE.fov, 16 / 9, 0.15, 12);
   private frustum = new THREE.CameraHelper(this.aidCamera);
   private directionPositions = new Float32Array(6);
@@ -98,6 +104,8 @@ export class TrainingWorld {
   private rayBox = new THREE.Box3();
   private rayBoxHit = new THREE.Vector3();
   private photoTarget?: THREE.WebGLRenderTarget;
+  private readonly display?: FlightDisplay;
+  private readonly displaySamples: number;
   private pixelRatio = Math.min(devicePixelRatio, 2);
   private environment = new TrainingEnvironment();
   private hasShadowPose = false;
@@ -108,6 +116,8 @@ export class TrainingWorld {
   private lastShadowPitch = 0;
   private lastShadowBank = 0;
   private lastShadowRally = 0;
+  private shadowThrottleElapsed = 0;
+  private trafficShadowDirty = false;
   private aidPosition = new THREE.Vector3(NaN, NaN, NaN);
   private aidRotation = new THREE.Quaternion();
   private hasFramingPose = false;
@@ -201,12 +211,14 @@ export class TrainingWorld {
     private cameraView: HTMLElement,
   ) {
     this.flightPanel = stage.parentElement!.querySelector<HTMLElement>('#flight-panel');
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: false,
-      logarithmicDepthBuffer: true,
-      powerPreference: 'high-performance',
-    });
+    const { renderer, samples } = createFlightRenderer();
+    this.renderer = renderer;
+    this.displaySamples = samples;
+    if (renderer.capabilities.reversedDepthBuffer) {
+      this.display = new FlightDisplay(samples);
+      setReverseProjection(this.observer);
+      setReverseProjection(this.camera);
+    }
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -280,12 +292,12 @@ export class TrainingWorld {
       near: 1,
       far: 100,
     });
-    sun.shadow.bias = -0.001;
+    sun.shadow.bias = this.display ? 0.001 : -0.001;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.scene.add(this.environment.group);
     this.setMap(PRACTICE_MAP, this.spot);
-    this.attachAircraft();
+    this.attachAircraft(createDrone('generic'));
     this.observer.layers.enable(1);
     this.observer.layers.enable(2);
     this.frustum.layers.set(2);
@@ -415,12 +427,18 @@ export class TrainingWorld {
   }
   private applySky(): void {
     const campus = this.map.id === 'ateneo';
-    if (campus) {
-      this.daylight ??= campusSky(this.renderer, campusTextures.sky!, campusTextures.horizon!);
+    if (campus && !this.daylight) {
+      const panorama = campusTextures.sky!;
+      this.daylight = campusSky(this.renderer, panorama, campusTextures.horizon!);
+      // Keep the decoded panorama for context restoration and free its GPU copy.
+      panorama.dispose();
     }
     this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
     this.scene.environment = campus ? this.daylight!.reflection.texture : null;
     this.scene.environmentIntensity = campus ? 0.54 : 1;
+  }
+  preloadMap(id: TrainingMap['id']): Promise<void> {
+    return this.environment.preloadMap(id);
   }
   setMap(map: TrainingMap, spot: PhotoSpot): void {
     const changed = this.map !== map;
@@ -436,7 +454,9 @@ export class TrainingWorld {
     this.resetTrail();
     const campus = map.id === 'ateneo';
     if (changed && campus) {
-      setCampusReflections(this.environment.treesVisible);
+      setCampusReflections(this.environment.treesVisible, () => {
+        this.dirty = true;
+      });
       this.districtShadows.dirty = true;
     }
     this.applySky();
@@ -446,7 +466,8 @@ export class TrainingWorld {
     this.hemisphere.groundColor.set(campus ? '#b4ab94' : map.id === 'park' ? '#aaa497' : '#647147');
     this.hemisphere.intensity = campus ? 1.45 : 1.4;
     const park = map.id === 'park';
-    this.sun.shadow.bias = campus ? -0.00012 : park ? -0.000035 : -0.001;
+    const bias = campus ? 0.00012 : park ? 0.000035 : 0.001;
+    this.sun.shadow.bias = this.display ? bias : -bias;
     this.sun.shadow.normalBias = campus ? 0.075 : park ? 0.004 : 0;
     this.sun.shadow.radius = campus ? 1.45 : 1;
     this.renderer.domElement.setAttribute(
@@ -476,6 +497,7 @@ export class TrainingWorld {
     this.lastState = undefined;
     this.clearFollowCustom(true);
     this.lastTrafficCam.set(NaN, NaN, NaN);
+    this.trafficShadowDirty = false;
     this.lastTrafficObs.set(NaN, NaN, NaN);
     this.layoutDirty = true;
     if (changed) {
@@ -656,10 +678,8 @@ export class TrainingWorld {
       this.dirty = true;
     }
   }
-  private attachAircraft() {
-    this.aircraft = isHelicopter(this.model)
-      ? createHelicopter(this.model)
-      : createDrone(this.model);
+  private attachAircraft(aircraft: Aircraft) {
+    this.aircraft = aircraft;
     this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
     this.drone.layers.set(1);
@@ -670,8 +690,15 @@ export class TrainingWorld {
         : 'quadcopter';
     this.renderer.domElement.dataset.aircraftModel = this.model;
   }
-  setAircraft(model: AircraftModel): void {
+  async setAircraft(model: AircraftModel): Promise<void> {
     if (model === this.model) return;
+    let aircraft: Aircraft;
+    if (isHelicopter(model)) {
+      this.createHelicopter ??= (await import('./helicopter')).createHelicopter;
+      aircraft = this.createHelicopter(model);
+    } else {
+      aircraft = createDrone(model);
+    }
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.aircraft.body.traverse((object) => {
@@ -690,7 +717,7 @@ export class TrainingWorld {
     this.clearFollowCustom(true);
     if (this.observerMode === 'closeup' || this.observerMode === 'follow')
       this.setObserverMode(this.observerMode);
-    this.attachAircraft();
+    this.attachAircraft(aircraft);
     if (this.map.id === 'ateneo') this.districtShadows.receiveAircraft(this.drone);
     this.hasShadowPose = false;
     this.hasFramingPose = false;
@@ -707,7 +734,11 @@ export class TrainingWorld {
   }
   setTreesVisible(visible: boolean): void {
     this.environment.setTreesVisible(visible);
-    if (this.map.id === 'ateneo') setCampusReflections(visible);
+    if (this.map.id === 'ateneo') {
+      setCampusReflections(visible, () => {
+        this.dirty = true;
+      });
+    }
     this.districtShadows.dirty = true;
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.hasFramingPose = false;
@@ -795,11 +826,10 @@ export class TrainingWorld {
     );
     this.positionSun(s.x, s.y, s.z);
     if (this.renderer.shadowMap.enabled) {
+      this.shadowThrottleElapsed += frameDt;
       const rallyDistance = this.environment.rallyDistance;
-      const rotorsSpinning = flightSeconds > 0 && isHelicopter(this.model);
-      const changed =
+      const poseChanged =
         !this.hasShadowPose ||
-        rotorsSpinning ||
         s.x !== this.lastShadowX ||
         s.y !== this.lastShadowY ||
         s.z !== this.lastShadowZ ||
@@ -807,8 +837,11 @@ export class TrainingWorld {
         s.pitch !== this.lastShadowPitch ||
         s.bank !== this.lastShadowBank ||
         rallyDistance !== this.lastShadowRally;
-      if (changed) {
+      const rotorsSpinning = flightSeconds > 0 && isHelicopter(this.model);
+      const rotorRefresh = rotorsSpinning && this.shadowThrottleElapsed >= 1 / 30;
+      if (poseChanged || rotorRefresh) {
         this.renderer.shadowMap.needsUpdate = true;
+        this.shadowThrottleElapsed = 0;
         this.hasShadowPose = true;
         this.lastShadowX = s.x;
         this.lastShadowY = s.y;
@@ -974,8 +1007,16 @@ export class TrainingWorld {
         this.lastTrafficCam.copy(this.camera.position);
         this.lastTrafficObs.copy(this.observer.position);
         this.dirty = true;
-        if (shadowsChanged && this.renderer.shadowMap.enabled)
-          this.renderer.shadowMap.needsUpdate = true;
+        this.trafficShadowDirty ||= shadowsChanged;
+      }
+      if (this.trafficShadowDirty && this.renderer.shadowMap.enabled) {
+        const shadow = this.renderer.shadowMap;
+        if (shadow.needsUpdate || this.shadowThrottleElapsed >= 1 / 30) {
+          shadow.needsUpdate = true;
+          this.trafficShadowDirty = false;
+          this.shadowThrottleElapsed = 0;
+          this.dirty = true;
+        }
       }
     }
     if (
@@ -1013,6 +1054,12 @@ export class TrainingWorld {
     this.renderer.setScissorTest(false);
     if (this.map.id === 'ateneo')
       this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
+    if (this.display) {
+      const canvas = this.renderer.domElement;
+      this.display.target.setSize(canvas.width, canvas.height);
+      this.renderer.setRenderTarget(this.display.target);
+      this.renderer.setScissorTest(false);
+    }
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();
     this.renderer.setScissorTest(true);
@@ -1046,6 +1093,7 @@ export class TrainingWorld {
       stageBounds,
       camRect,
     );
+    this.display?.present(this.renderer, this.cachedStageW, this.cachedStageH);
   }
   subjectInFrame(): boolean {
     if (
@@ -1068,7 +1116,7 @@ export class TrainingWorld {
     if (
       Math.abs(projected.x) > 0.85 ||
       Math.abs(projected.y) > 0.8 ||
-      projected.z < -1 ||
+      projected.z < (this.display ? 0 : -1) ||
       projected.z > 1
     )
       return false;
@@ -1091,13 +1139,11 @@ export class TrainingWorld {
       // Photos are final display output. In Three's WebGL renderer the
       // display-target flag selects the same tone mapping and sRGB programs
       // as the screen. RGBA8 avoids a second sRGB conversion by the GPU.
-      this.photoTarget = Object.assign(
-        new THREE.WebGLRenderTarget(1280, 720, {
-          internalFormat: 'RGBA8',
-          colorSpace: THREE.SRGBColorSpace,
-          samples: 4,
-        }),
-        { isXRRenderTarget: true },
+      this.photoTarget = flightBuffer(
+        1280,
+        720,
+        this.display ? this.displaySamples : 4,
+        !!this.display,
       );
     }
     return this.photoTarget;
@@ -1105,6 +1151,7 @@ export class TrainingWorld {
   async capture(): Promise<Blob> {
     const target = this.photoBuffer();
     const camera = this.camera.clone();
+    if (this.display) setReverseProjection(camera);
     camera.aspect = 16 / 9;
     camera.updateProjectionMatrix();
     camera.layers.set(0);

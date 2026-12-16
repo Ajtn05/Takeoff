@@ -32,6 +32,16 @@ export class RushWorld {
   });
   private accent = new THREE.MeshBasicMaterial({ color: '#5aafa0' });
   private initializedCamera = false;
+  private dirty = true;
+  private lastDistance = NaN;
+  private lastPoseX = NaN;
+  private lastPoseY = NaN;
+  private lastPoseZ = NaN;
+  private lastPoseHeading = NaN;
+  private lastPosePitch = NaN;
+  private lastPoseBank = NaN;
+  private lastPoseGimbal = NaN;
+  private lastPhase = '';
   private layoutDirty = true;
   private cachedStageW = 0;
   private cachedStageH = 0;
@@ -56,7 +66,9 @@ export class RushWorld {
     stage.prepend(this.renderer.domElement);
     const invalidateLayout = () => {
       this.layoutDirty = true;
+      this.dirty = true;
     };
+    this.renderer.domElement.addEventListener('webglcontextrestored', invalidateLayout);
     if (typeof ResizeObserver !== 'undefined') {
       const resizeObserver = new ResizeObserver(invalidateLayout);
       resizeObserver.observe(stage);
@@ -119,6 +131,7 @@ export class RushWorld {
         opacity: 0.4,
       }),
     );
+    this.flightLine.frustumCulled = false;
     this.scene.add(this.flightLine);
   }
   private box(
@@ -180,15 +193,44 @@ export class RushWorld {
   }
   resetCamera(): void {
     this.initializedCamera = false;
+    this.dirty = true;
   }
   update(run: RushRun, dt: number, time: number): void {
     const s = run.drone;
+    this.targetPosition.set(s.x * 0.65 + 0.6, Math.max(4.5, s.y + 1.8), s.z + 3.6);
+    const cameraConverged =
+      this.initializedCamera && this.camera.position.distanceToSquared(this.targetPosition) < 1e-6;
+    // Gate results advance with simulation time. Restarting resets the camera.
+    if (
+      cameraConverged &&
+      run.distance === this.lastDistance &&
+      time === this.previousTime &&
+      s.x === this.lastPoseX &&
+      s.y === this.lastPoseY &&
+      s.z === this.lastPoseZ &&
+      s.heading === this.lastPoseHeading &&
+      s.pitch === this.lastPosePitch &&
+      s.bank === this.lastPoseBank &&
+      s.gimbal === this.lastPoseGimbal &&
+      run.phase === this.lastPhase
+    ) {
+      return;
+    }
+    this.dirty = true;
+    this.lastPoseX = s.x;
+    this.lastPoseY = s.y;
+    this.lastPoseZ = s.z;
+    this.lastPoseHeading = s.heading;
+    this.lastPosePitch = s.pitch;
+    this.lastPoseBank = s.bank;
+    this.lastPoseGimbal = s.gimbal;
+    this.lastPhase = run.phase;
+
     this.drone.position.set(s.x, s.y, s.z);
     this.drone.rotation.y = -s.heading;
     poseAircraft(this.aircraft, s, (time - this.previousTime) / 1000);
     this.previousTime = time;
     // Chase position follows the aircraft; the forward view stays on the approaching course during yaw exercises.
-    this.targetPosition.set(s.x * 0.65 + 0.6, Math.max(4.5, s.y + 1.8), s.z + 3.6);
     if (!this.initializedCamera) {
       this.camera.position.copy(this.targetPosition);
       this.initializedCamera = true;
@@ -196,29 +238,32 @@ export class RushWorld {
     this.camera.lookAt(s.x * 0.7, s.y + 0.4, s.z - 14);
     this.aircraft.gimbal.getWorldPosition(this.fpv.position);
     this.fpv.rotation.set(THREE.MathUtils.degToRad(s.gimbal), -s.heading, 0, 'YXZ');
-    const dummy = this.instanceDummy;
-    dummy.rotation.set(0, 0, 0);
-    for (let i = 0; i < this.sceneryData.length; i++) {
-      const { side, x, h, z } = this.sceneryData[i];
-      const gz = ((((run.distance + z + 300) % 352) + 352) % 352) - 300;
-      dummy.position.set(x, h / 2, gz);
-      dummy.scale.set(6, h, 7);
-      dummy.updateMatrix();
-      this.sceneryBuildings.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(x - side * 3.02, h / 2, gz + 3.55);
-      dummy.scale.set(0.07, h * 0.8, 0.1);
-      dummy.updateMatrix();
-      this.sceneryAccents.setMatrixAt(i, dummy.matrix);
+    if (run.distance !== this.lastDistance) {
+      this.lastDistance = run.distance;
+      const dummy = this.instanceDummy;
+      dummy.rotation.set(0, 0, 0);
+      for (let i = 0; i < this.sceneryData.length; i++) {
+        const { side, x, h, z } = this.sceneryData[i];
+        const gz = ((((run.distance + z + 300) % 352) + 352) % 352) - 300;
+        dummy.position.set(x, h / 2, gz);
+        dummy.scale.set(6, h, 7);
+        dummy.updateMatrix();
+        this.sceneryBuildings.setMatrixAt(i, dummy.matrix);
+        dummy.position.set(x - side * 3.02, h / 2, gz + 3.55);
+        dummy.scale.set(0.07, h * 0.8, 0.1);
+        dummy.updateMatrix();
+        this.sceneryAccents.setMatrixAt(i, dummy.matrix);
+      }
+      this.sceneryBuildings.instanceMatrix.needsUpdate = true;
+      this.sceneryAccents.instanceMatrix.needsUpdate = true;
+      dummy.scale.set(0.1, 0.03, 2.6);
+      for (let i = 0; i < 42; i++) {
+        dummy.position.set(0, 0, ((run.distance + i * 8) % 336) - 300);
+        dummy.updateMatrix();
+        this.stripes.setMatrixAt(i, dummy.matrix);
+      }
+      this.stripes.instanceMatrix.needsUpdate = true;
     }
-    this.sceneryBuildings.instanceMatrix.needsUpdate = true;
-    this.sceneryAccents.instanceMatrix.needsUpdate = true;
-    dummy.scale.set(0.1, 0.03, 2.6);
-    for (let i = 0; i < 42; i++) {
-      dummy.position.set(0, 0, ((run.distance + i * 8) % 336) - 300);
-      dummy.updateMatrix();
-      this.stripes.setMatrixAt(i, dummy.matrix);
-    }
-    this.stripes.instanceMatrix.needsUpdate = true;
     const next = nextRushGate(run);
     for (const [id, group] of this.gates) {
       if (run.gates.some((gate) => gate.id === id)) continue;
@@ -259,7 +304,6 @@ export class RushWorld {
       points.setXYZ(0, s.x, s.y, s.z - 0.4);
       points.setXYZ(1, next.maneuver.x, next.maneuver.y, gateZ(run, next));
       points.needsUpdate = true;
-      this.flightLine.geometry.computeBoundingSphere();
       const distances = this.flightLine.geometry.getAttribute(
         'lineDistance',
       ) as THREE.BufferAttribute;
@@ -272,6 +316,8 @@ export class RushWorld {
     }
   }
   render(): void {
+    if (!this.dirty && !this.layoutDirty && this.cachedStageRect) return;
+    this.dirty = false;
     if (this.layoutDirty || !this.cachedStageRect) {
       this.layoutDirty = false;
       this.cachedStageW = this.stage.clientWidth;

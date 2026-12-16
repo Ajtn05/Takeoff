@@ -1,4 +1,4 @@
-import { PRACTICE_MAP } from '../../maps/maps';
+import { PRACTICE_MAP } from '../../maps/core';
 import { icon, type IconName } from '../icons';
 import { VIEW_LAYOUTS } from '../layouts';
 import { html } from '../markup';

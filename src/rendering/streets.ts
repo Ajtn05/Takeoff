@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pointInPolygon, type MapPoint } from '../flight/simulation';
 import { STATIONS, VENUE_BEDS } from '../maps/katipunan-venues';
 import { roadSpans, type RoadSpan } from '../maps/campus-roads';
@@ -10,7 +9,7 @@ import type { Vertex } from '../maps/building-geometry';
 import { triangleMesh } from './architectural-detail';
 import { lettering } from './campus-facades';
 import { RIVER } from './campus-surfaces';
-import { terrainSurface } from './terrain';
+import { appendTerrainSurface } from './terrain';
 import type { TrainingEnvironment } from './training-environment';
 
 const asphalt = '#656966',
@@ -20,20 +19,25 @@ const asphalt = '#656966',
 
 // Resolve tyre wear in lane coordinates on the same clipped triangles as
 // the pavement. Changes in lane count taper with the mitered road edges.
-function roadCoordinates(geometry: THREE.BufferGeometry, span: RoadSpan, street: Street) {
+function appendRoadCoordinates(
+  positions: number[],
+  startIndex: number,
+  coords: number[],
+  span: RoadSpan,
+  street: Street,
+) {
   const [a, b, c, d] = span;
-  const pos = geometry.getAttribute('position');
-  const coords: number[] = [];
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i),
-      z = pos.getZ(i);
-    const t = (2 * z - a[1] - d[1]) / (b[1] + c[1] - a[1] - d[1]);
-    const left = a[0] + t * (b[0] - a[0]),
-      right = d[0] + t * (c[0] - d[0]);
+  const invDenom = 1 / (b[1] + c[1] - a[1] - d[1]);
+  const laneScale = (street.width * street.lanes!) / motorWidth(street);
+  for (let i = startIndex; i < positions.length; i += 3) {
+    const x = positions[i];
+    const z = positions[i + 2];
+    const t = (2 * z - a[1] - d[1]) * invDenom;
+    const left = a[0] + t * (b[0] - a[0]);
+    const right = d[0] + t * (c[0] - d[0]);
     const ratio = (x - left) / (right - left);
-    coords.push((ratio * street.width * street.lanes!) / motorWidth(street), ratio);
+    coords.push(ratio * laneScale, ratio);
   }
-  geometry.setAttribute('lane', new THREE.Float32BufferAttribute(coords, 2));
 }
 
 function avenueMaterial(south: boolean) {
@@ -67,15 +71,26 @@ function avenueMaterial(south: boolean) {
 export function buildStreets(env: TrainingEnvironment) {
   const { data, paths } = env.map.surroundings!;
   const streetTrees = env.map.trees!.filter((t) => t.setting === 'street');
-  const batches = new Map<string, { color: string; geometries: THREE.BufferGeometry[] }>();
+  const batches = new Map<
+    string,
+    { color: string; positions: number[]; uv: number[]; lane?: number[] }
+  >();
   function pave(points: MapPoint[], color: string, height: number, thickness = 0) {
     const [x, z] = points[0];
     const key = color + Math.floor(x / 360) + ',' + Math.floor(z / 360);
-    const cell = batches.get(key) ?? { color, geometries: [] };
-    const geometry = terrainSurface(points, env.map, height, thickness);
-    cell.geometries.push(geometry);
-    batches.set(key, cell);
-    return geometry;
+    let cell = batches.get(key);
+    if (!cell) {
+      cell = {
+        color,
+        positions: [],
+        uv: [],
+        lane: color === 'southbound' || color === 'northbound' ? [] : undefined,
+      };
+      batches.set(key, cell);
+    }
+    const start = cell.positions.length;
+    appendTerrainSurface(points, env.map, height, cell.positions, cell.uv, thickness);
+    return { cell, start };
   }
   for (const lot of data.buildings) {
     if (lot.forecourt) pave(lot.forecourt, '#b6b1a2', 0.042);
@@ -109,8 +124,8 @@ export function buildStreets(env: TrainingEnvironment) {
     const color = avenue ? (south ? 'southbound' : 'northbound') : asphalt;
     let distance = 0;
     for (const [i, span] of spans.entries()) {
-      const surface = pave(span, color, arterial ? 0.088 : 0.068);
-      if (avenue) roadCoordinates(surface, span, street);
+      const { cell, start } = pave(span, color, arterial ? 0.088 : 0.068);
+      if (avenue) appendRoadCoordinates(cell.positions, start, cell.lane!, span, street);
       if (!arterial) continue;
       if (avenue && cycleLane) {
         // Concrete forecourt between the southbound curb and the shopfronts.
@@ -218,9 +233,14 @@ export function buildStreets(env: TrainingEnvironment) {
   pave(data.river, RIVER, 0.035);
   const northbound = avenueMaterial(false),
     southbound = avenueMaterial(true);
-  for (const { color, geometries } of batches.values()) {
+  for (const { color, positions, uv, lane } of batches.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if (lane) geometry.setAttribute('lane', new THREE.Float32BufferAttribute(lane, 2));
+    geometry.computeVertexNormals();
     const avenue = color === 'southbound' || color === 'northbound';
-    const mesh = env.mesh(mergeGeometries(geometries), avenue ? asphalt : color, [0, 0, 0]);
+    const mesh = env.mesh(geometry, avenue ? asphalt : color, [0, 0, 0]);
     if (avenue) {
       mesh.material = color === 'southbound' ? southbound : northbound;
       mesh.userData.ownedMaterial = true;
@@ -229,7 +249,6 @@ export function buildStreets(env: TrainingEnvironment) {
     mesh.userData.ground = true;
     mesh.castShadow = false;
     mesh.raycast = () => {};
-    for (const g of geometries) g.dispose();
   }
   buildBridges(env);
 }

@@ -28,7 +28,7 @@ const FPV_FIELDS: Partial<Record<FlightParameter, { label: string; hint: string 
 export interface DroneSettingsOptions {
   settings: () => DroneSettings;
   pause: (reason: string) => void;
-  apply: (settings: DroneSettings) => void;
+  apply: (settings: DroneSettings) => Promise<void>;
 }
 
 export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptions): void {
@@ -111,11 +111,25 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
     aircraft = DRONE_PRESETS[0];
     render();
   };
-  getElement<HTMLFormElement>('drone-form').onsubmit = (event) => {
+  const form = getElement<HTMLFormElement>('drone-form');
+  const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const close = getElement<HTMLButtonElement>('close-drone');
+  const cancel = getElement<HTMLButtonElement>('cancel-drone');
+  drone.addEventListener('cancel', (event) => {
+    if (submit.disabled) event.preventDefault();
+  });
+  form.onsubmit = async (event) => {
     event.preventDefault();
-    if (!getElement<HTMLFormElement>('drone-form').reportValidity()) return;
+    if (submit.disabled || !form.reportValidity()) return;
     readDraft();
-    options.apply(tunedAircraft(aircraft, { ...draft }));
-    drone.close();
+    submit.disabled = close.disabled = cancel.disabled = true;
+    try {
+      await options.apply(tunedAircraft(aircraft, { ...draft }));
+      drone.close();
+    } catch {
+      getElement('preset-description').textContent = 'Aircraft could not be loaded. Try again.';
+    } finally {
+      submit.disabled = close.disabled = cancel.disabled = false;
+    }
   };
 }

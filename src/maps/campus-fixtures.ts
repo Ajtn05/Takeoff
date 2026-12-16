@@ -156,23 +156,151 @@ export function campusFixtures(
     );
   }
   const streets = data.features.filter((f) => f.kind === 'road' && !f.area);
-  const entries = streets.flatMap((f) =>
-    f.points.slice(1).map((b, i) => ({
-      a: f.points[i],
-      b,
-      r: campusRoadWidth(f) / 2,
-    })),
-  );
+  interface RoadEntry {
+    a: MapPoint;
+    b: MapPoint;
+    r: number;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  }
+  const roadGrid = new Map<number, RoadEntry[]>();
+  const ROAD_CELL = 48;
+  const MAX_ROAD_MARGIN = 2.5;
+  const gridKey = (cx: number, cz: number) => ((cx + 4096) << 14) | (cz + 4096);
+  const addRoadEntry = (a: MapPoint, b: MapPoint, r: number) => {
+    const pad = r + MAX_ROAD_MARGIN;
+    const minX = (a[0] < b[0] ? a[0] : b[0]) - pad;
+    const maxX = (a[0] > b[0] ? a[0] : b[0]) + pad;
+    const minZ = (a[1] < b[1] ? a[1] : b[1]) - pad;
+    const maxZ = (a[1] > b[1] ? a[1] : b[1]) + pad;
+    const entry: RoadEntry = { a, b, r, minX, maxX, minZ, maxZ };
+    const c0 = Math.floor(minX / ROAD_CELL);
+    const c1 = Math.floor(maxX / ROAD_CELL);
+    const r0 = Math.floor(minZ / ROAD_CELL);
+    const r1 = Math.floor(maxZ / ROAD_CELL);
+    for (let cx = c0; cx <= c1; cx++) {
+      for (let cz = r0; cz <= r1; cz++) {
+        const key = gridKey(cx, cz);
+        let bucket = roadGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          roadGrid.set(key, bucket);
+        }
+        bucket.push(entry);
+      }
+    }
+  };
+  for (const f of streets) {
+    const r = campusRoadWidth(f) / 2;
+    for (let i = 1; i < f.points.length; i++) addRoadEntry(f.points[i - 1], f.points[i], r);
+  }
   for (const { street: s } of city.paths) {
     if (s.avenue || s.bridge) continue;
-    for (let i = 1; i < s.points.length; i++)
-      entries.push({ a: s.points[i - 1], b: s.points[i], r: s.width / 2 });
+    const r = s.width / 2;
+    for (let i = 1; i < s.points.length; i++) addRoadEntry(s.points[i - 1], s.points[i], r);
   }
-  const blocked = (x: number, z: number, margin: number) =>
-    entries.some(({ a, b, r }) => distanceToSegmentSq(x, z, a, b) < (r + margin) ** 2) ||
-    city.decks.some((d) => !d.street && overlapsFootprint(x, z, d.obstacle.footprint!, margin)) ||
-    shelters.some((s) => overlapsFootprint(x, z, s.footprint, margin + 0.45)) ||
-    spots.some(({ pad }) => (pad.x - x) ** 2 + (pad.z - z) ** 2 < 25);
+  const footbridgeDecks = city.decks
+    .filter((d) => !d.street)
+    .map((d) => {
+      const fp = d.obstacle.footprint!;
+      let minX = Infinity,
+        maxX = -Infinity,
+        minZ = Infinity,
+        maxZ = -Infinity;
+      for (const [px, pz] of fp) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      return { fp, minX, maxX, minZ, maxZ };
+    });
+  const boundedShelters = shelters.map((s) => {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const [px, pz] of s.footprint) {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    }
+    return { fp: s.footprint, minX, maxX, minZ, maxZ };
+  });
+  const treeGrid = new Map<number, AcaciaTree[]>();
+  const TREE_CELL = 16;
+  for (const t of trees) {
+    const key = gridKey(Math.floor(t.x / TREE_CELL), Math.floor(t.z / TREE_CELL));
+    let bucket = treeGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      treeGrid.set(key, bucket);
+    }
+    bucket.push(t);
+  }
+  const nearTree = (x: number, z: number) => {
+    const c0 = Math.floor((x - 1.5) / TREE_CELL);
+    const c1 = Math.floor((x + 1.5) / TREE_CELL);
+    const r0 = Math.floor((z - 1.5) / TREE_CELL);
+    const r1 = Math.floor((z + 1.5) / TREE_CELL);
+    for (let cx = c0; cx <= c1; cx++) {
+      for (let cz = r0; cz <= r1; cz++) {
+        const bucket = treeGrid.get(gridKey(cx, cz));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const t = bucket[i];
+          const dx = t.x - x;
+          const dz = t.z - z;
+          if (dx * dx + dz * dz < 2.25) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const blocked = (x: number, z: number, margin: number) => {
+    const roadBucket = roadGrid.get(gridKey(Math.floor(x / ROAD_CELL), Math.floor(z / ROAD_CELL)));
+    if (roadBucket) {
+      for (let i = 0; i < roadBucket.length; i++) {
+        const e = roadBucket[i];
+        if (x < e.minX || x > e.maxX || z < e.minZ || z > e.maxZ) continue;
+        const limit = e.r + margin;
+        if (distanceToSegmentSq(x, z, e.a, e.b) < limit * limit) return true;
+      }
+    }
+    for (let i = 0; i < footbridgeDecks.length; i++) {
+      const d = footbridgeDecks[i];
+      if (
+        x >= d.minX - margin &&
+        x <= d.maxX + margin &&
+        z >= d.minZ - margin &&
+        z <= d.maxZ + margin &&
+        overlapsFootprint(x, z, d.fp, margin)
+      )
+        return true;
+    }
+    const sm = margin + 0.45;
+    for (let i = 0; i < boundedShelters.length; i++) {
+      const s = boundedShelters[i];
+      if (
+        x >= s.minX - sm &&
+        x <= s.maxX + sm &&
+        z >= s.minZ - sm &&
+        z <= s.maxZ + sm &&
+        overlapsFootprint(x, z, s.fp, sm)
+      )
+        return true;
+    }
+    for (let i = 0; i < spots.length; i++) {
+      const pad = spots[i].pad;
+      const dx = pad.x - x;
+      const dz = pad.z - z;
+      if (dx * dx + dz * dz < 25) return true;
+    }
+    return false;
+  };
 
   function pole(point: MapPoint, yaw: number, type: Pole['type'], height: number) {
     const [x, z] = point,
@@ -181,7 +309,7 @@ export function campusFixtures(
     if (
       !stadium &&
       (blocked(x, z, 0.32) ||
-        trees.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 2.25) ||
+        nearTree(x, z) ||
         poles.some((p) => (p.point[0] - x) ** 2 + (p.point[1] - z) ** 2 < 15 ** 2))
     )
       return;
@@ -286,6 +414,27 @@ export function campusFixtures(
     if (i % 7 === 0 && row.right[0] - row.left[0] > 1.1)
       pole(between(row.left, row.right, 0.5), Math.PI / 2, 'median', 11.8);
 
+  const boundedBuildings = data.features
+    .filter((f) => f.kind === 'building')
+    .map((f) => {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minZ = Infinity,
+        maxZ = -Infinity;
+      for (const [px, pz] of f.points) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      return {
+        points: f.points,
+        minX: minX - 1.5,
+        maxX: maxX + 1.5,
+        minZ: minZ - 1.5,
+        maxZ: maxZ + 1.5,
+      };
+    });
   for (const f of streets) {
     if (isWalk(f) || !f.name || campusRoadWidth(f) < 4.5) continue;
     for (const [a, b, c, d] of roadSpans(f.points, campusRoadWidth(f))) {
@@ -294,10 +443,22 @@ export function campusFixtures(
         const l = between(a, b, t / length),
           r = between(d, c, t / length);
         const p = between(r, l, -0.95 / campusRoadWidth(f));
-        if (
-          data.features.some((f) => f.kind === 'building' && overlapsFootprint(...p, f.points, 1.5))
-        )
-          continue;
+        const [px, pz] = p;
+        let hitsBuilding = false;
+        for (let bi = 0; bi < boundedBuildings.length; bi++) {
+          const b = boundedBuildings[bi];
+          if (
+            px >= b.minX &&
+            px <= b.maxX &&
+            pz >= b.minZ &&
+            pz <= b.maxZ &&
+            overlapsFootprint(px, pz, b.points, 1.5)
+          ) {
+            hitsBuilding = true;
+            break;
+          }
+        }
+        if (hitsBuilding) continue;
         pole(p, Math.atan2(l[0] - r[0], l[1] - r[1]), 'campus', 6.2);
       }
     }

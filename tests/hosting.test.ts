@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import { createTrainerServer } from '../server/app';
 import { rankLanAddresses } from '../server/pairing-info';
 import { SessionRelay, ABANDONED_SESSION_TTL_MS } from '../server/session';
+import { serveStaticFiles } from '../server/static-files';
 import {
   PROTOCOL_VERSION,
   neutralControls,
@@ -230,5 +234,58 @@ test('public WebSockets authenticate independent stations and reject a foreign w
     });
   } finally {
     await app.close();
+  }
+});
+
+test('static files support brotli/gzip compression and ETag 304 revalidation', async () => {
+  const path = '/data/ateneo-campus.json';
+  const root = resolve('public');
+  const server = createServer((req, res) => void serveStaticFiles(req, res, path, root));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}${path}`;
+  try {
+    const brRes = await fetch(url, {
+      headers: { 'Accept-Encoding': 'gzip, br' },
+    });
+    assert.equal(brRes.status, 200);
+    assert.equal(brRes.headers.get('content-encoding'), 'br');
+    assert.match(brRes.headers.get('vary') ?? '', /Accept-Encoding/i);
+    const etag = brRes.headers.get('etag');
+    assert.ok(etag);
+    const data = (await brRes.json()) as { features: unknown[] };
+    assert.ok(Array.isArray(data.features) && data.features.length > 0);
+
+    const gzRes = await fetch(url, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(gzRes.status, 200);
+    assert.equal(gzRes.headers.get('content-encoding'), 'gzip');
+    await gzRes.arrayBuffer();
+    const preferred = await fetch(url, {
+      method: 'HEAD',
+      headers: { 'Accept-Encoding': 'br;q=0.1, gzip;q=0.9' },
+    });
+    assert.equal(preferred.headers.get('content-encoding'), 'gzip');
+    assert.equal(preferred.headers.get('content-length'), gzRes.headers.get('content-length'));
+    assert.equal(await preferred.text(), '');
+    const uncompressed = await fetch(url, {
+      method: 'HEAD',
+      headers: { 'Accept-Encoding': 'br;q=0, gzip;q=0' },
+    });
+    assert.equal(uncompressed.status, 200);
+    assert.equal(uncompressed.headers.get('content-encoding'), null);
+    const cachedRes = await fetch(url, {
+      headers: { 'If-None-Match': `"other", ${etag.replace(/^W\//, '')}` },
+    });
+    assert.equal(cachedRes.status, 304);
+    const anyVersion = await fetch(url, {
+      headers: { 'If-None-Match': '*' },
+    });
+    assert.equal(anyVersion.status, 304);
+  } finally {
+    const closed = once(server, 'close');
+    server.close();
+    await closed;
   }
 });

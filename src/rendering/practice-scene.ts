@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PRACTICE_COURSES } from '../maps/practice';
-import { translationMarker } from '../maps/maps';
+import { translationMarker } from '../maps/core';
 import { landingPad } from './landing-pad';
 import { terrainSurface } from './terrain';
 

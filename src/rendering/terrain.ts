@@ -209,102 +209,262 @@ export function terrainTiles(map: TrainingMap): THREE.BufferGeometry[] {
   });
 }
 
+// Scratch buffers for Sutherland-Hodgman polygon clipping (flat [x0, z0, x1, z1, ...]).
+const clipBufA = new Float64Array(64);
+const clipBufB = new Float64Array(64);
+
+function clipTriangleToCell(
+  p0x: number,
+  p0z: number,
+  p1x: number,
+  p1z: number,
+  p2x: number,
+  p2z: number,
+  t0x: number,
+  t0z: number,
+  t1x: number,
+  t1z: number,
+  t2x: number,
+  t2z: number,
+): number {
+  const sign = Math.sign((t1x - t0x) * (t2z - t0z) - (t1z - t0z) * (t2x - t0x));
+  let src = clipBufA;
+  let dst = clipBufB;
+  src[0] = p0x;
+  src[1] = p0z;
+  src[2] = p1x;
+  src[3] = p1z;
+  src[4] = p2x;
+  src[5] = p2z;
+  let count = 3;
+
+  for (let edge = 0; edge < 3 && count > 0; edge++) {
+    const ax = edge === 0 ? t0x : edge === 1 ? t1x : t2x;
+    const az = edge === 0 ? t0z : edge === 1 ? t1z : t2z;
+    const bx = edge === 0 ? t1x : edge === 1 ? t2x : t0x;
+    const bz = edge === 0 ? t1z : edge === 1 ? t2z : t0z;
+    const ex = bx - ax;
+    const ez = bz - az;
+    let outCount = 0;
+    for (let i = 0; i < count; i++) {
+      const px = src[i * 2];
+      const pz = src[i * 2 + 1];
+      const next = i + 1 === count ? 0 : i + 1;
+      const qx = src[next * 2];
+      const qz = src[next * 2 + 1];
+      const dp = sign * (ex * (pz - az) - ez * (px - ax));
+      const dq = sign * (ex * (qz - az) - ez * (qx - ax));
+      const pIn = dp >= -1e-7;
+      const qIn = dq >= -1e-7;
+      if (pIn) {
+        dst[outCount * 2] = px;
+        dst[outCount * 2 + 1] = pz;
+        outCount++;
+      }
+      if (pIn !== qIn) {
+        const t = dp / (dp - dq);
+        dst[outCount * 2] = px + t * (qx - px);
+        dst[outCount * 2 + 1] = pz + t * (qz - pz);
+        outCount++;
+      }
+    }
+    const tmp = src;
+    src = dst;
+    dst = tmp;
+    count = outCount;
+  }
+  if (src !== clipBufA) {
+    for (let i = 0; i < count * 2; i++) clipBufA[i] = src[i];
+  }
+  return count;
+}
+
+function isConvexQuad(points: MapPoint[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = points[i];
+    const b = points[(i + 1) & 3];
+    const c = points[(i + 2) & 3];
+    const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cr) < 1e-10) return false;
+    if (sign === 0) sign = cr > 0 ? 1 : -1;
+    else if ((cr > 0 ? 1 : -1) !== sign) return false;
+  }
+  return true;
+}
+
+export function appendTerrainSurface(
+  points: MapPoint[],
+  map: TrainingMap,
+  lift: number,
+  positions: number[],
+  uv: number[],
+  thickness = 0,
+): void {
+  const grid = map.terrain!;
+  const ground = map.ground;
+  const invStep = 1 / grid.step;
+  const maxColLimit = grid.columns - 2;
+  const maxRowLimit = grid.rows - 2;
+  const topOffset = lift + thickness;
+
+  const pushVertex = (x: number, z: number, offset: number) => {
+    positions.push(x, ground(x, z) + offset, z);
+    // Keep surfaces in world metres, including where a road meets a bridge.
+    uv.push(x, z);
+  };
+
+  const emitTri = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) => {
+    const cr = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    if (Math.abs(cr) < 1e-8) return;
+    const v0x = cr > 0 ? cx : ax;
+    const v0z = cr > 0 ? cz : az;
+    const v2x = cr > 0 ? ax : cx;
+    const v2z = cr > 0 ? az : cz;
+    pushVertex(v0x, v0z, topOffset);
+    pushVertex(bx, bz, topOffset);
+    pushVertex(v2x, v2z, topOffset);
+    if (!thickness) return;
+    // Covered paths use the same clipped terrain triangles for the soffit
+    // and roof. Close only the outer edges, leaving no internal walls.
+    pushVertex(v2x, v2z, lift);
+    pushVertex(bx, bz, lift);
+    pushVertex(v0x, v0z, lift);
+    const vx = [v0x, bx, v2x];
+    const vz = [v0z, bz, v2z];
+    const n = points.length;
+    for (let j = 0; j < 3; j++) {
+      const px = vx[j],
+        pz = vz[j];
+      const next = j === 2 ? 0 : j + 1;
+      const qx = vx[next],
+        qz = vz[next];
+      let boundary = false;
+      for (let k = 0; k < n; k++) {
+        const a = points[k];
+        const b = points[k + 1 === n ? 0 : k + 1];
+        const ex = b[0] - a[0];
+        const ez = b[1] - a[1];
+        if (
+          Math.abs(ex * (pz - a[1]) - ez * (px - a[0])) < 1e-6 &&
+          Math.abs(ex * (qz - a[1]) - ez * (qx - a[0])) < 1e-6
+        ) {
+          boundary = true;
+          break;
+        }
+      }
+      if (!boundary) continue;
+      pushVertex(qx, qz, topOffset);
+      pushVertex(px, pz, topOffset);
+      pushVertex(px, pz, lift);
+      pushVertex(qx, qz, topOffset);
+      pushVertex(px, pz, lift);
+      pushVertex(qx, qz, lift);
+    }
+  };
+
+  const processTriangle = (p0: MapPoint, p1: MapPoint, p2: MapPoint) => {
+    const p0x = p0[0],
+      p0z = p0[1];
+    const p1x = p1[0],
+      p1z = p1[1];
+    const p2x = p2[0],
+      p2z = p2[1];
+    const minX = Math.min(p0x, p1x, p2x);
+    const maxX = Math.max(p0x, p1x, p2x);
+    const minZ = Math.min(p0z, p1z, p2z);
+    const maxZ = Math.max(p0z, p1z, p2z);
+    const rawMinCol = Math.floor((minX - grid.minX) * invStep);
+    const rawMaxCol = Math.floor((maxX - grid.minX) * invStep);
+    const rawMinRow = Math.floor((minZ - grid.minZ) * invStep);
+    const rawMaxRow = Math.floor((maxZ - grid.minZ) * invStep);
+    const minCol = rawMinCol < 0 ? 0 : rawMinCol;
+    const maxCol = rawMaxCol > maxColLimit ? maxColLimit : rawMaxCol;
+    const minRow = rawMinRow < 0 ? 0 : rawMinRow;
+    const maxRow = rawMaxRow > maxRowLimit ? maxRowLimit : rawMaxRow;
+    if (minCol > maxCol || minRow > maxRow) return;
+
+    // Fast path: triangle lies completely inside a single terrain grid triangle (no clipping).
+    if (
+      rawMinCol === rawMaxCol &&
+      rawMinRow === rawMaxRow &&
+      rawMinCol >= 0 &&
+      rawMinCol <= maxColLimit &&
+      rawMinRow >= 0 &&
+      rawMinRow <= maxRowLimit
+    ) {
+      const cellX = grid.minX + rawMinCol * grid.step;
+      const cellZ = grid.minZ + rawMinRow * grid.step;
+      const d0 = p0x - cellX - (p0z - cellZ);
+      const d1 = p1x - cellX - (p1z - cellZ);
+      const d2 = p2x - cellX - (p2z - cellZ);
+      if ((d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0)) {
+        emitTri(p0x, p0z, p1x, p1z, p2x, p2z);
+        return;
+      }
+    }
+
+    const step = grid.step;
+    for (let row = minRow; row <= maxRow; row++) {
+      const z = grid.minZ + row * step;
+      const z1 = z + step;
+      for (let col = minCol; col <= maxCol; col++) {
+        const x = grid.minX + col * step;
+        const x1 = x + step;
+        // Cell triangle 1: [a(x,z), d(x1,z1), b(x1,z)]
+        let count = clipTriangleToCell(p0x, p0z, p1x, p1z, p2x, p2z, x, z, x1, z1, x1, z);
+        for (let i = 1; i + 1 < count; i++) {
+          emitTri(
+            clipBufA[0],
+            clipBufA[1],
+            clipBufA[i * 2],
+            clipBufA[i * 2 + 1],
+            clipBufA[(i + 1) * 2],
+            clipBufA[(i + 1) * 2 + 1],
+          );
+        }
+        // Cell triangle 2: [a(x,z), c(x,z1), d(x1,z1)]
+        count = clipTriangleToCell(p0x, p0z, p1x, p1z, p2x, p2z, x, z, x, z1, x1, z1);
+        for (let i = 1; i + 1 < count; i++) {
+          emitTri(
+            clipBufA[0],
+            clipBufA[1],
+            clipBufA[i * 2],
+            clipBufA[i * 2 + 1],
+            clipBufA[(i + 1) * 2],
+            clipBufA[(i + 1) * 2 + 1],
+          );
+        }
+      }
+    }
+  };
+
+  if (points.length === 3) {
+    processTriangle(points[0], points[1], points[2]);
+  } else if (points.length === 4 && isConvexQuad(points)) {
+    processTriangle(points[0], points[1], points[2]);
+    processTriangle(points[0], points[2], points[3]);
+  } else {
+    const faces = THREE.ShapeUtils.triangulateShape(
+      points.map(([x, z]) => new THREE.Vector2(x, z)),
+      [],
+    );
+    for (let i = 0; i < faces.length; i++) {
+      const face = faces[i];
+      processTriangle(points[face[0]], points[face[1]], points[face[2]]);
+    }
+  }
+}
+
 export function terrainSurface(
   points: MapPoint[],
   map: TrainingMap,
   lift: number,
   thickness = 0,
 ): THREE.BufferGeometry {
-  const grid = map.terrain!;
   const positions: number[] = [];
   const uv: number[] = [];
-  const cross = (a: MapPoint, b: MapPoint, p: MapPoint) =>
-    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-  const vertex = ([x, z]: MapPoint, offset: number) => {
-    positions.push(x, map.ground(x, z) + offset, z);
-    // Keep surfaces in world metres, including where a road meets a bridge.
-    uv.push(x, z);
-  };
-  const clip = (polygon: MapPoint[], triangle: MapPoint[]): MapPoint[] => {
-    const sign = Math.sign(cross(triangle[0], triangle[1], triangle[2]));
-    for (let edge = 0; edge < 3 && polygon.length; edge++) {
-      const a = triangle[edge];
-      const b = triangle[(edge + 1) % 3];
-      const output: MapPoint[] = [];
-      for (let i = 0; i < polygon.length; i++) {
-        const p = polygon[i];
-        const q = polygon[(i + 1) % polygon.length];
-        const dp = sign * cross(a, b, p);
-        const dq = sign * cross(a, b, q);
-        if (dp >= -1e-7) output.push(p);
-        if (dp >= -1e-7 !== dq >= -1e-7) {
-          const t = dp / (dp - dq);
-          output.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
-        }
-      }
-      polygon = output;
-    }
-    return polygon;
-  };
-  for (const face of THREE.ShapeUtils.triangulateShape(
-    points.map(([x, z]) => new THREE.Vector2(x, z)),
-    [],
-  )) {
-    const p0 = points[face[0]];
-    const p1 = points[face[1]];
-    const p2 = points[face[2]];
-    const triangle: MapPoint[] = [p0, p1, p2];
-    const minCol = Math.max(0, Math.floor((Math.min(p0[0], p1[0], p2[0]) - grid.minX) / grid.step));
-    const maxCol = Math.min(
-      grid.columns - 2,
-      Math.floor((Math.max(p0[0], p1[0], p2[0]) - grid.minX) / grid.step),
-    );
-    const minRow = Math.max(0, Math.floor((Math.min(p0[1], p1[1], p2[1]) - grid.minZ) / grid.step));
-    const maxRow = Math.min(
-      grid.rows - 2,
-      Math.floor((Math.max(p0[1], p1[1], p2[1]) - grid.minZ) / grid.step),
-    );
-    for (let row = minRow; row <= maxRow; row++)
-      for (let col = minCol; col <= maxCol; col++) {
-        const x = grid.minX + col * grid.step;
-        const z = grid.minZ + row * grid.step;
-        const a: MapPoint = [x, z];
-        const b: MapPoint = [x + grid.step, z];
-        const c: MapPoint = [x, z + grid.step];
-        const d: MapPoint = [x + grid.step, z + grid.step];
-        for (const cell of [
-          [a, d, b],
-          [a, c, d],
-        ]) {
-          const polygon = clip(triangle, cell);
-          for (let i = 1; i + 1 < polygon.length; i++) {
-            const vertices = [polygon[0], polygon[i], polygon[i + 1]];
-            if (Math.abs(cross(...(vertices as [MapPoint, MapPoint, MapPoint]))) < 1e-8) continue;
-            if (cross(...(vertices as [MapPoint, MapPoint, MapPoint])) > 0) vertices.reverse();
-            for (const p of vertices) vertex(p, lift + thickness);
-            if (!thickness) continue;
-            // Covered paths use the same clipped terrain triangles for the soffit
-            // and roof. Close only the outer edges, leaving no internal walls.
-            for (let j = 2; j >= 0; j--) vertex(vertices[j], lift);
-            for (let j = 0; j < 3; j++) {
-              const p = vertices[j],
-                q = vertices[(j + 1) % 3];
-              const boundary = points.some((a, k) => {
-                const b = points[(k + 1) % points.length];
-                return Math.abs(cross(a, b, p)) < 1e-6 && Math.abs(cross(a, b, q)) < 1e-6;
-              });
-              if (!boundary) continue;
-              vertex(q, lift + thickness);
-              vertex(p, lift + thickness);
-              vertex(p, lift);
-              vertex(q, lift + thickness);
-              vertex(p, lift);
-              vertex(q, lift);
-            }
-          }
-        }
-      }
-  }
+  appendTerrainSurface(points, map, lift, positions, uv, thickness);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));

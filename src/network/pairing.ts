@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import type { ClientMessage, ServerMessage, SessionInfo } from '../../shared/protocol';
 import { HostSession } from './host-session';
 import { elementLookup } from '../ui/dom';
@@ -69,6 +68,8 @@ export class PhonePairing {
   private host: HostSession;
   private getElement: ReturnType<typeof elementLookup>;
   private linkVersion = 0;
+  private qrUrl = '';
+  private renderedQrUrl = '';
 
   constructor(
     root: HTMLElement,
@@ -104,6 +105,7 @@ export class PhonePairing {
   show(): void {
     this.options.pause(this.options.copy.openReason);
     this.getElement<HTMLDialogElement>('pair-dialog').showModal();
+    void this.renderQr();
   }
 
   send(message: ClientMessage): void {
@@ -176,15 +178,36 @@ export class PhonePairing {
     remoteLink.href = `takeoff://pair?url=${encodeURIComponent(url)}`;
     remoteLink.hidden = path === 'usb';
     this.getElement('usb-setup').hidden = path !== 'usb';
-    await QRCode.toCanvas(this.getElement<HTMLCanvasElement>('qr'), url, {
-      width: 208,
-      margin: 2,
-      color: { dark: '#152c31', light: '#ffffff' },
-    });
-    if (version !== this.linkVersion) return;
-    this.getElement('qr').hidden = false;
+    this.qrUrl = url;
+    this.getElement('qr').hidden = this.renderedQrUrl !== url;
     this.getElement<HTMLButtonElement>('copy-pair-url').disabled = false;
     this.getElement('pair-instructions').textContent = this.options.copy.instructions[path];
+    if (this.getElement<HTMLDialogElement>('pair-dialog').open) await this.renderQr(version);
+  }
+
+  private async renderQr(version = this.linkVersion): Promise<void> {
+    const url = this.qrUrl;
+    if (!url) return;
+    if (this.renderedQrUrl === url) {
+      this.getElement('qr').hidden = false;
+      return;
+    }
+    try {
+      const { default: QRCode } = await import('qrcode');
+      if (version !== this.linkVersion) return;
+      await QRCode.toCanvas(this.getElement<HTMLCanvasElement>('qr'), url, {
+        width: 208,
+        margin: 2,
+        color: { dark: '#152c31', light: '#ffffff' },
+      });
+    } catch {
+      if (version === this.linkVersion)
+        this.options.toast('QR code could not load. Copy the phone link to pair.');
+      return;
+    }
+    if (version !== this.linkVersion || this.qrUrl !== url) return;
+    this.renderedQrUrl = url;
+    this.getElement('qr').hidden = false;
   }
 
   private receive(message: ServerMessage): void {
@@ -200,6 +223,8 @@ export class PhonePairing {
 
   private async updateSession(session?: SessionInfo): Promise<void> {
     this.linkVersion++;
+    this.qrUrl = '';
+    this.renderedQrUrl = '';
     const path = this.getElement<HTMLSelectElement>('connection-path');
     path.replaceChildren();
     path.disabled = true;

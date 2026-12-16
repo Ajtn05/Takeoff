@@ -404,16 +404,23 @@ test('overhead wire collisions follow the sag and leave room between runs', () =
   }
 });
 
-test('commercial frontages include the bookstore, four mounted campaigns and eight shop interiors', () => {
+test('commercial frontages include the landmark signs, four mounted campaigns and twelve shop interiors', () => {
   const { panels, geometry, signs } = avenueGeometry(
     map.surroundings!.buildings.filter((b) => b.detail),
   );
-  for (const name of ['National Book Store', 'Army Navy', 'Center for Culinary Arts'])
+  for (const name of [
+    'National Book Store',
+    'Army Navy',
+    'Blackbox',
+    'The Pop Up',
+    'U.P. Town Center',
+    'Center for Culinary Arts',
+  ])
     assert.ok(
       signs.some((s) => s.text === name),
       name,
     );
-  for (const finish of ['billboards', 'shops', 'retail']) {
+  for (const finish of ['billboards', 'shops', 'retail', 'venues']) {
     const faces = panels.filter((p) => p.finish === finish);
     assert.deepEqual(new Set(faces.map((p) => p.tile)), new Set([0, 1, 2, 3]));
     for (const {

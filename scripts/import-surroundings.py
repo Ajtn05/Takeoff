@@ -28,6 +28,19 @@ UPPER_FLOORS = {
 # Way 92613949 is the entire property, including the outdoor parking.
 BLUE = 1066990142
 BLUE_PROPERTY = 92613949
+# These are open structures, not buildings filled down to the pavement.
+# Estimated ridge or canopy heights in metres. Keep the original roof plans.
+VENUE_ROOFS = {
+    117041546: 6.1,  # Shell, tagged roof=retail
+    117041547: 6.3,  # Petron La Vista
+    283053237: 6.0,  # Petron by the flyover
+    290848355: 11.6,  # The Pop Up, beside Xavierville Avenue
+    416850599: 12.8,  # U.P. Town Center Events Center
+    416850621: 6.4,   # South drop-off
+    814067582: 5.1,   # Katipunan entrance
+}
+UPTC_WEST = 416850629
+UPTC_PROPERTY = 51260262
 # Crossings from north to south. Follow each mapped staircase out to
 # its sidewalk node, including the service branch into Regis Center.
 FOOTBRIDGES = {
@@ -131,7 +144,7 @@ def main():
                     or tags.get('natural') == 'water' or tags.get('amenity') == 'parking')
         if key in skip or key == BLUE_PROPERTY:
             continue
-        if not ('building' in tags or key == BLUE or road in WIDTHS or woodland or clearing):
+        if not ('building' in tags or key in VENUE_ROOFS or key == BLUE or road in WIDTHS or woodland or clearing):
             continue
         points = outline(key)
         if not any(WEST <= x <= EAST and NORTH <= z <= SOUTH for x, z in points):
@@ -167,6 +180,8 @@ def main():
             buildings.append({'id': key, 'name': ways[BLUE_PROPERTY]['tags']['name'],
                               'points': points[:-1], 'forecourt': outline(BLUE_PROPERTY)[:-1],
                               'height': 132.2, 'levels': 41})
+        elif key in VENUE_ROOFS:
+            buildings.append({'id': key, 'points': points[:-1], 'height': VENUE_ROOFS[key]})
         elif tags.get('building', 'no') not in ('no', 'roof'):
             area = abs(sum(x*v - z*u for (x, z), (u, v) in zip(points, points[1:]))) / 2
             if area < 28:
@@ -185,6 +200,8 @@ def main():
                     item['name'] = tags['name']
                 if 'building:levels' in tags:
                     item['levels'] = int(levels)
+            if key == UPTC_WEST:
+                item['forecourt'] = outline(UPTC_PROPERTY)[:-1]
             if key in UPPER_FLOORS:
                 item['parts'] = [
                     {'points': outline(ref)[:-1], 'height': float(ways[ref]['tags']['height']),

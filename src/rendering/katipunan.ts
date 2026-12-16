@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { pointInPolygon } from '../flight/simulation';
-import { facadeFrame, type Vertex } from '../maps/building-geometry';
+import { facadeFrame } from '../maps/building-geometry';
 import { BLUE_FRONT, type CityBlock, type Design } from '../maps/katipunan';
-import { addFrontages, towerMaterial, WINDOW_GRID, type Frontage } from './avenue-finishes';
+import { addFrontages, towerMaterial, type Frontage } from './avenue-finishes';
+import { avenueBatch } from './avenue-geometry';
+import { drawShopFront, roadSign } from './katipunan-shops';
+import { drawVenue } from './katipunan-venues';
 import { lettering } from './campus-facades';
 import type { TrainingEnvironment } from './training-environment';
 
@@ -29,86 +32,32 @@ const elevations: Record<Design, [string, string, string, number]> = {
   oneKatipunan: ['#eadfce', '#354959', '#f1ebdc', 3.1],
   arton: ['#ece9e2', '#8e8881', '#c5bfb3', 3.55],
   arcade: ['#e7dbc6', '#8a5344', '#f7edd7', 3.7],
-  mall: ['#eee5d2', '#886b51', '#be9b6d', 4],
 };
-const fascia: Record<string, string> = {
-  Starbucks: '#185946',
-  "Shakey's": '#a52725',
-  BPI: '#a52725',
-  Metrobank: '#1e5180',
-  'National Book Store': '#c22921',
-  'Army Navy': '#494e45',
-  'Center for Culinary Arts': '#374858',
-};
-
-interface Sign {
-  text: string;
-  width: number;
-  height: number;
-  position: Vertex;
-  yaw: number;
-}
-
 // One mesh per stretch of the avenue. Use the same world-space polygons
 // as collision, including the soffit above the Blue drop-off.
 export function avenueGeometry(blocks: CityBlock[]) {
-  const positions: number[] = [],
-    colors: number[] = [],
-    uv: number[] = [],
-    indices: number[] = [];
-  const signs: Sign[] = [];
-  const panels: Frontage[] = [];
-  const shade = new THREE.Color();
-  function vertex(p: Vertex, u = -1, v = 0) {
-    positions.push(...p);
-    colors.push(shade.r, shade.g, shade.b);
-    uv.push(u, v);
-  }
-  function quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex, color: string, bays = 0, floors = 0) {
-    shade.set(color);
-    const start = positions.length / 3;
-    if (bays && !floors) {
-      // Give each ribbon its own range so the blind pattern stays
-      // constant across a pane, even on floors of different heights.
-      const row = 2 * Math.floor(a[1]);
-      vertex(a, -2, row);
-      vertex(b, -2 - bays, row);
-      vertex(c, -2 - bays, row + 1);
-      vertex(d, -2, row + 1);
-    } else if (bays) {
-      vertex(a, 0, 0);
-      vertex(b, bays / WINDOW_GRID, 0);
-      vertex(c, bays / WINDOW_GRID, floors / WINDOW_GRID);
-      vertex(d, 0, floors / WINDOW_GRID);
-    } else {
-      vertex(a);
-      vertex(b);
-      vertex(c);
-      vertex(d);
-    }
-    indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
-  }
+  const batch = avenueBatch();
+  const { quad, cap } = batch;
   for (const block of blocks) {
-    const { design, kind, base, floors } = block.detail!;
+    const detail = block.detail!;
+    if ('way' in detail) {
+      drawVenue(batch, block, detail);
+      continue;
+    }
+    const { design, kind, floors: levels, fronts } = detail;
+    if (kind === 'post' || kind === 'sign') {
+      roadSign(batch, block);
+      continue;
+    }
+    const main = fronts && Object.values(fronts)[0];
     const [wall, accent, trim, pitch] = elevations[design];
     const high = block.max[1],
       low = block.min[1];
     const plan = block.footprint!;
-    const faces = THREE.ShapeUtils.triangulateShape(
-      plan.map((p) => new THREE.Vector2(...p)),
-      [],
-    );
-    const cap = (y: number, color: string, under = false) => {
-      const start = positions.length / 3;
-      shade.set(color);
-      for (const [x, z] of plan) vertex([x, y, z]);
-      for (const [a, b, c] of faces)
-        indices.push(start + a, start + (under ? b : c), start + (under ? c : b));
-    };
-    const roof = design === 'arcade' ? high - 0.21 : high;
-    cap(roof, kind === 'podium' ? '#b9b6a9' : '#c0c2bc');
+    const roof = design === 'arcade' && main?.ground[0][1] !== 'church' ? high - 0.21 : high;
+    cap(plan, roof, kind === 'podium' ? '#b9b6a9' : '#c0c2bc');
     if (design === 'blue' && kind === 'podium') {
-      cap(low, '#bbbdb5', true);
+      cap(plan, low, '#bbbdb5', true);
       // The pool and planted court occupy the notch between the two
       // residential wings. Tile bands run diagonally across the water.
       const garden = (
@@ -143,58 +92,14 @@ export function avenueGeometry(blocks: CityBlock[]) {
       const a = plan[i],
         b = plan[(i + 1) % plan.length];
       const frame = reverse ? facadeFrame(b, a) : facadeFrame(a, b);
-      const { span, yaw } = frame;
-      const left = -span / 2,
-        right = span / 2;
-      const at = (x: number, y: number, d = 0) => frame.vertex(x, y, -d);
-      const face = (
-        x: number,
-        y: number,
-        w: number,
-        h: number,
-        color: string,
-        d = 0,
-        bays = 0,
-        n = 0,
-      ) => {
-        quad(at(x, y, d), at(x + w, y, d), at(x + w, y + h, d), at(x, y + h, d), color, bays, n);
-      };
-      // Open backs lie against the facade. Return the four exposed sides.
-      const relief = (x: number, y: number, w: number, h: number, depth: number, color: string) => {
-        face(x, y, w, h, color, depth);
-        const X = x + w,
-          Y = y + h;
-        quad(at(x, y), at(x, y, depth), at(x, Y, depth), at(x, Y), color);
-        quad(at(X, y, depth), at(X, y), at(X, Y), at(X, Y, depth), color);
-        quad(at(x, Y, depth), at(X, Y, depth), at(X, Y), at(x, Y), color);
-        quad(at(x, y), at(X, y), at(X, y, depth), at(x, y, depth), color);
-      };
-      const sign = (text: string, y: number, w: number, h: number, d: number) => {
-        signs.push({
-          text,
-          position: at(0, y, d),
-          width: Math.min(w, span * 0.92),
-          height: h,
-          yaw,
-        });
-      };
-      const display = (
-        finish: Frontage['finish'],
-        tile: number,
-        x: number,
-        y: number,
-        w: number,
-        h: number,
-        d: number,
-        mirror = false,
-      ) => {
-        panels.push({
-          finish,
-          tile,
-          mirror,
-          corners: [at(x, y, d), at(x + w, y, d), at(x + w, y + h, d), at(x, y + h, d)],
-        });
-      };
+      const elevation = batch.wall(frame);
+      const { span, yaw, left, right, at, face, relief, sign, display, band } = elevation;
+      const front = fronts?.[i];
+      const datum = front?.base ?? detail.base;
+      const storey = (high - datum) / Math.max(1, levels);
+      const occupied = front ? drawShopFront(batch, elevation, front, datum, storey, levels) : 0;
+      const base = datum + occupied * storey,
+        floors = levels - occupied;
       const billboard = (tile: number, center: number, y: number, w: number, depth: number) => {
         const h = w / 1.56;
         const x = center - w / 2;
@@ -211,12 +116,20 @@ export function avenueGeometry(blocks: CityBlock[]) {
       const paired =
         design === 'blue' && kind === 'tower' && (span > 18 || i === 11 || i === 13 || i === 15);
       const bays = paired
-          ? 2 * Math.round(span / (2 * pitch))
-          : Math.max(1, Math.round(span / pitch)),
-        storey = (high - base) / Math.max(1, floors);
-      const band = (y: number, h: number, d: number, color: string) =>
-        relief(left, y, span, h, d, color);
-      if (low < base) face(left, low, span, base - low, '#a49d8f');
+        ? 2 * Math.round(span / (2 * pitch))
+        : Math.max(1, Math.round(span / pitch));
+      if (low < datum) face(left, low, span, datum - low, '#a49d8f');
+      if (!front && main?.ground[0][1] === 'church') {
+        face(left, datum, span, high - datum, '#e6d2af');
+        const count = Math.floor(span / 2.6);
+        for (let j = 0; j < count; j++) {
+          const x = left + ((j + 0.5) * span) / count;
+          relief(x - 0.55, datum + 2, 1.1, high - datum - 3.4, 0.19, '#834931');
+          face(x - 0.38, datum + 2.1, 0.76, high - datum - 3.6, '#486375', 0.21);
+        }
+        band(high - 0.42, 0.42, 0.54, '#864931');
+        continue;
+      }
       if (kind === 'crown' || span < 2.4) {
         face(
           left,
@@ -239,18 +152,22 @@ export function avenueGeometry(blocks: CityBlock[]) {
           dark = design === 'lorenzo' || design === 'regis';
         const facesRoad = Math.sin(yaw) > 0.64 || (design === 'blue' && i === 7);
         const bookStore = block.name === 'National Book Store';
-        const shopColor = fascia[block.name] ?? accent;
+        const shopColor = bookStore
+          ? '#c22921'
+          : main?.ground.length === 1
+            ? main.ground[0][2]
+            : accent;
         const baysPerShop = dark ? 3 : 2;
         const n = Math.max(1, Math.round(span / (dark ? 2.1 : shops ? 3.8 : 5.1)));
-        face(left, base, span, high - base, dark ? accent : wall);
+        if (floors) face(left, base, span, high - base, dark ? accent : wall);
         for (let j = 0; j < floors; j++) {
           const y = base + j * storey;
-          const glass = shops || (j === 0 && low < base);
+          const glass = shops || (j === 0 && !front && low < datum);
           const h = storey * (glass ? 0.76 : 0.43);
           const sill = y + (glass ? 0.12 : storey * 0.32);
           const panes = Math.ceil(span / 1.8);
           face(left, sill, span, h, glass ? '#375765' : '#333e45', 0.035, glass ? panes : 0);
-          if (j === 0 && glass && span > 4 && (facesRoad || Math.cos(yaw) > 0.65)) {
+          if (!front && j === 0 && glass && span > 4 && (facesRoad || Math.cos(yaw) > 0.65)) {
             for (let k = 0; k < n; k += baysPerShop) {
               const x = left + (k * span) / n;
               const w = (Math.min(baysPerShop, n - k) * span) / n;
@@ -260,9 +177,9 @@ export function avenueGeometry(blocks: CityBlock[]) {
               if (bookStore) {
                 finish = 'retail';
                 tile = bay % 2;
-              } else if (block.name === 'Army Navy' || block.name === 'Center for Culinary Arts') {
+              } else if (block.name === 'Center for Culinary Arts') {
                 finish = 'retail';
-                tile = block.name === 'Army Navy' ? 2 : 3;
+                tile = 3;
               } else if (block.name === 'Starbucks' || block.name === 'Beanleaf Katipunan')
                 tile = 0;
               else if (block.name === "Shakey's") {
@@ -296,7 +213,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
           band(y + storey - 0.21, 0.21, glass ? 0.48 : 0.19, dark ? '#78858b' : trim);
         }
 
-        for (let j = 0; j < n; j++) {
+        for (let j = 0; floors && j < n; j++) {
           const w = dark ? 0.34 : 0.28;
           relief(
             left + (j * span) / n,
@@ -309,7 +226,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
         }
         // Road-facing garage screens, projecting canopies and equipment
         // on the parapets add depth without changing the mapped masses.
-        if (facesRoad && span > 7 && (shops || low < base)) {
+        if (!front && facesRoad && span > 7 && (shops || low < datum)) {
           relief(left, base + storey * 0.7, span, 0.18, 1.65, shopColor);
           for (let k = 0; k <= n; k += baysPerShop) {
             const u = left + 0.17 + (k * (span - 0.34)) / n;
@@ -328,24 +245,24 @@ export function avenueGeometry(blocks: CityBlock[]) {
             const x = left + (span * (k + 0.4)) / 23;
             relief(
               x,
-              base + storey,
+              datum + storey,
               0.35,
-              high - base - storey,
+              high - datum - storey,
               0.62,
               k % 4 === 0 ? '#e3e0dc' : '#757b87',
             );
           }
           billboard(0, 5.6, high - 14.5, 19.3, 0.96);
         }
-        if (design === 'regis' && i === 4) billboard(3, -8, base + 7.6, 16, 0.81);
-        if (design === 'xavierville' && i === 1) billboard(0, -6, base + 9.3, 18.5, 0.8);
-        if (design === 'pointe' && i === 4 && low < base) billboard(2, 0, base + 4.8, 12, 0.72);
-        if (block.name === 'Alcal Building' && i === 1) billboard(3, 1, base + 3.94, 12.6, 0.8);
+        if (design === 'regis' && i === 4) billboard(3, -8, datum + 10.7, 16, 0.81);
+        if (design === 'xavierville' && i === 1) billboard(0, -6, datum + 9.3, 18.5, 0.8);
+        if (design === 'pointe' && i === 4 && low < datum) billboard(2, 0, datum + 4.8, 12, 0.72);
+        if (block.name === 'Alcal Building' && i === 1) billboard(3, 1, datum + 3.94, 12.6, 0.8);
         if (design === 'blue' && !shops && i === 1) {
           band(base, 1.28, 0.34, accent);
           sign('Blue Residences', base + 0.64, 16, 1.25, 0.38);
         }
-        if (shops && span > 8) {
+        if (shops && !front && span > 8) {
           const h = Math.min(1.1, storey * 0.29);
           band(base + storey - h, h, 0.55, shopColor);
           band(high - 0.25, 0.25, 0.48, '#c3c0b4');
@@ -356,20 +273,9 @@ export function avenueGeometry(blocks: CityBlock[]) {
             sign(block.name, high - 0.816, 18, 1.47, 0.668);
             for (const u of [left, right - 0.76])
               relief(u, base, 0.76, high - base, 0.66, shopColor);
-          } else if (
-            (design === 'blue' && i === 7) ||
-            (design === 'regis' && i === 4) ||
-            (design === 'arcade' && Math.sin(yaw) > 0.7 && block.name !== 'Loyola Heights building')
-          )
-            sign(
-              design === 'blue' ? 'Blue Residences' : block.name,
-              base + storey - h / 2,
-              14,
-              h,
-              0.59,
-            );
+          }
         }
-        if (shops && design === 'arcade') {
+        if (shops && design === 'arcade' && main?.ground[0][1] !== 'church') {
           // Coping and the inward return of the parapet are visible when
           // looking down from above the first row of shops.
           quad(
@@ -472,10 +378,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
         // A rooftop board on the low shops in front of Prince David.
         // The two posts and rear bracing are visible from campus flyovers.
         if (
-          (block.name === 'Loyola Heights building' &&
-            i === 8 &&
-            block.max[2] > 260 &&
-            block.max[2] < 270) ||
+          (block.name === "Seattle's Best Coffee" && i === 8) ||
           (block.name === 'FBR Arcade' && i === 4) ||
           (block.name === "Shakey's" && i === 1)
         ) {
@@ -689,13 +592,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
       band(high - 0.28, 0.28, 0.16, trim);
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return { geometry, signs, panels };
+  return batch.finish();
 }
 
 export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
@@ -716,7 +613,16 @@ export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
     mesh.userData.ownedMaterial = true;
     env.group.add(mesh);
     for (const s of signs)
-      lettering(s.text, s.width, s.height, s.position, s.yaw, (g, c, p) => env.mesh(g, c, p), true);
+      lettering(
+        s.text,
+        s.width,
+        s.height,
+        s.position,
+        s.yaw,
+        (g, c, p) => env.mesh(g, c, p),
+        true,
+        s.style,
+      );
   }
   addFrontages(allPanels, env.group);
 }

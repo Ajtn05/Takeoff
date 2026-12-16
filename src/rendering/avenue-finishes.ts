@@ -146,13 +146,13 @@ export interface Frontage {
   corners: [Vertex, Vertex, Vertex, Vertex];
   tile: number;
   mirror: boolean;
-  finish: 'shops' | 'retail' | 'billboards';
+  finish: 'shops' | 'retail' | 'venues' | 'billboards';
 }
 
 // Shopfronts and ad campaigns are each packed in a 2 by 2 atlas. An inset
 // keeps the next print out of the filter footprint at grazing angles.
 export function addFrontages(frontages: Frontage[], parent: THREE.Group) {
-  for (const finish of ['shops', 'retail', 'billboards'] as const) {
+  for (const finish of ['shops', 'retail', 'venues', 'billboards'] as const) {
     const positions: number[] = [],
       uv: number[] = [],
       indices: number[] = [];

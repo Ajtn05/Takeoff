@@ -20,6 +20,7 @@ import { buildingParts, GESU_PLAZA, GYM_APRON } from '../maps/landmarks';
 import type { RoadPose } from '../maps/traffic';
 import { GYM_PLANTERS } from '../maps/vegetation';
 import { distanceToSegmentSq } from '../maps/streets';
+import { POP_UP, POP_APRON, POP_BAYS, popUpFrame } from '../maps/katipunan-venues';
 import { terrainSurface } from './terrain';
 
 const asphalt = '#656966',
@@ -309,6 +310,36 @@ export function buildPaving(environment: TrainingEnvironment) {
     );
   }
   shopParking(environment, pave, park);
+  const city = environment.map.surroundings!.data;
+  const popUp = city.buildings.find((b) => b.id === POP_UP);
+  if (popUp) {
+    const frame = popUpFrame(popUp.points);
+    // The parking lot south of the hall is OSM way 197152379. Preserve
+    // the access drives when filling the marked stalls along its edges.
+    const lot = city.clearings.find((p) => pointInPolygon(...frame.point(0, -10), p));
+    if (lot) {
+      for (const street of city.streets) {
+        if (!street.points.some((p) => pointInPolygon(...p, lot))) continue;
+        for (let j = 1; j < street.points.length; j++)
+          roads.push({ a: street.points[j - 1], b: street.points[j], r: street.width / 2 + 0.7 });
+      }
+      parking(lot, pave, park);
+    }
+    pave(POP_APRON, '#c4bcac', 0.045);
+    // Expansion joints in the concrete slab follow the portal frames.
+    for (let i = -POP_BAYS; i <= POP_BAYS; i++) {
+      const u = (i * frame.span) / (2 * POP_BAYS);
+      pave(roadSpans([frame.point(u, 0), frame.point(u, frame.depth)], 0.036)[0], '#978e80', 0.055);
+    }
+    for (let i = 0; i <= 10; i++) {
+      const v = (frame.depth * i) / 10;
+      pave(
+        roadSpans([frame.point(-frame.span / 2, v), frame.point(frame.span / 2, v)], 0.036)[0],
+        '#978e80',
+        0.055,
+      );
+    }
+  }
   for (const { color, geometries: batch } of surfaces.values()) {
     const surface = environment.mesh(mergeGeometries(batch), color, [0, 0, 0]);
     surface.castShadow = false;

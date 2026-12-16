@@ -1,4 +1,4 @@
-import type { MapPoint } from '../flight/simulation';
+import type { MapPoint, Obstacle } from '../flight/simulation';
 
 export type Facade =
   | 'gesu'
@@ -65,6 +65,17 @@ export interface BuildingPart {
   underside?: number;
   /** A thin sloping roof with the underside following the roof triangles. */
   thickness?: number;
+}
+
+export function solid(footprint: MapPoint[], bottom: number, top: number, name: string): Obstacle {
+  const xs = footprint.map((p) => p[0]),
+    zs = footprint.map((p) => p[1]);
+  return {
+    name,
+    footprint,
+    min: [Math.min(...xs), bottom, Math.min(...zs)],
+    max: [Math.max(...xs), top, Math.max(...zs)],
+  };
 }
 
 export function footprintCenter(points: MapPoint[]): MapPoint {

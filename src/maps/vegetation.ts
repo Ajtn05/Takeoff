@@ -11,6 +11,7 @@ import {
 } from './campus-roads';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
 import { BLUE_FRONT } from './katipunan';
+import { POP_APRON, STATIONS, VENUE_BEDS } from './katipunan-venues';
 import type { CampusData } from './maps';
 import type { CampusFixtures } from './campus-fixtures';
 import {
@@ -538,6 +539,8 @@ export function neighborhoodTrees(
   const grid = new PlantingGrid(),
     trees: AcaciaTree[] = [];
   grid.add(campus.boundary, 2);
+  grid.add(POP_APRON, 1.3);
+  for (const station of Object.values(STATIONS)) grid.add(station.apron, 1);
   grid.add(data.river, 3.5);
   for (const lot of data.buildings) if (lot.forecourt) grid.add(lot.forecourt, 1);
   for (const b of buildings) grid.add(b.footprint!, 4.7);
@@ -713,6 +716,23 @@ export function roadsidePlanting(
         },
       ],
     });
+  }
+  // Keep the entrance axes clear while framing them with palms. All
+  // foliage, including the low hedges, follows the campus tree switch.
+  for (const b of city.buildings) if (b.detail?.kind === 'marker') trunks.add(b.footprint!, 4);
+  for (const [a, b, width] of VENUE_BEDS) {
+    const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const count = Math.floor(length / 1.17);
+    for (let i = 0; i < count; i++) {
+      const [x, z] = between(a, b, (i + 0.5) / count);
+      shrub(x, z, width * 0.47, 0.75 + noise(z) * 0.62, 0.36);
+    }
+    const palms = Math.max(1, Math.floor(length / 11));
+    for (let i = 0; i < palms; i++) {
+      const [x, z] = between(a, b, (i + 0.45) / palms);
+      if (!reserved.blocked(x, z) && !trunks.blocked(x, z))
+        plants.push(broadleaf(x, z, ground, 'garden', 'palm'));
+    }
   }
   for (const { street, spans } of city.paths) {
     if (

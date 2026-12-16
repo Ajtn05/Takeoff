@@ -22,6 +22,22 @@ Look east across the trees for **Moro Lorenzo Field**. Six floodlight towers sta
 
 ![Pitch, track, goal nets and floodlights](images/ateneo-moro-lorenzo.webp)
 
+## Along Katipunan Avenue
+
+South of **Blue Eagle Gym**, look west of the flyover for **The Pop Up** beside Xavierville Avenue. Approach from the parking area and follow the aisle to the right of the island kiosks. The [mapped roof](https://www.openstreetmap.org/way/290848355) arches over the full hall. Its underside, posts, upper walkways, tables and strings of pennants all affect flight. [Photos of the hall](https://thebeat.asia/manila/nomads/neighborhood-guide/katipunan/to-do/the-pop-up-katipunan) and [the food stalls](https://awesome.blog/2018/10/pepper-tree-indian.html) guided the steelwork and rounded white kiosk windows. The stall layout and labels are illustrative.
+
+![The Pop Up entrance with an open aisle between the kiosks](images/ateneo-pop-up.webp)
+
+Near **Gate 2.5**, follow the red National Book Store frontage north to **Army Navy**. Look one floor up for **Blackbox** and the round sign above the side stairs, and another floor up for **Crescent Bar** with its gold moon emblem, arched windows and return stair landing. [The Beat’s photos and listing](https://thebeat.asia/manila/nomads/neighborhood-guide/katipunan/drink/blackbox-katipunan) informed Blackbox's upstairs location, sign, violet ceiling lights and illuminated bottle shelves. The street-facing windows, stairs and floor heights are estimates. All three floors have separate collision surfaces. Along the avenue, mapped storefronts, roadside signs and the Shell and Petron canopies mark nearby restaurants, banks, cafes and shops.
+
+![Blackbox above Army Navy, beside the bookstore](images/ateneo-blackbox.webp)
+
+Farther north, **U.P. Town Center** is on the east side of Katipunan. From the [south drop-off](https://www.openstreetmap.org/way/416850621), look between the wings for two levels of shopfronts, orange and blue frames, and the [Events Center roof](https://www.openstreetmap.org/way/416850599). The [site outline](https://www.openstreetmap.org/way/51260262), [street frontage](https://bloomledspaces.ph/products/ooh-at-u-p-town-center-katipunan-ave), [shaded galleries](https://thebatslife.blogspot.com/2016/07/up-town-center-katipunan-quezon-city.html) and [roadside sign](https://papemelroti.com/blogs/blogspot/a-splash-of-shops) guided the model. The northern wings extend beyond the practice boundary.
+
+![U.P. Town Center’s patterned facade and covered drop-off along Katipunan](images/ateneo-town-center.webp)
+
+The [venue models](../src/maps/katipunan-venues.ts) use mapped outlines with estimated heights, tenant positions and finishes. The ground under the mall concourse and the Pop Up hall is level so the pavement meets the shops and stairs. Window displays use shared interior images. Small details such as mullions and roof seams are decorative.
+
 ## At the waiting sheds
 
 From **Blue Eagle Gym**, follow the drive north to the junction with Father Masterson Drive. The blue-and-white shuttle is parked just west of the shelter. The open sides, row seats, handrails and blue trim follow [photographs of the Ateneo e-jeep and its charging area](https://thehilltopwatcher.weebly.com/blog/the-ateneo-e-jeep-part-1). The pull-in is an estimate. Each waiting shed has a level boarding area. At the gym, three steps meet the sloping pavement beneath the stop sign.
@@ -68,7 +84,7 @@ The following sources are available under [Poly Haven's CC0 license](https://pol
 
 ### Generated textures and prompt briefs
 
-Six textures were created with the built-in image generation tool and converted to WebP. The following briefs summarize the prompts. The renderer adds reflections, shadows and distance filtering.
+Seven textures were created with the built-in image generation tool and converted to WebP. The following briefs summarize the prompts. The renderer adds reflections, shadows and distance filtering.
 
 - [Billboards](../src/rendering/textures/billboards.webp) — Four edge-to-edge outdoor advertising designs in an equal 2 × 2 grid, straight on. Use a blue high-rise campaign for “Live Up High”, fried chicken and rice on red for “Sarap!”, amber iced coffee for “Kape Tayo!” and a tropical beach for “Tara, Palawan!”.
 - [Broadleaf crown](../src/rendering/textures/canopy.webp) — A dense, round, isolated tropical canopy with a feathery silhouette. Show individual sunlit lime tips, shaded forest-green lower leaves and transparent gaps. Keep the trunk and background out of frame.
@@ -76,3 +92,11 @@ Six textures were created with the built-in image generation tool and converted 
 - [Palm](../src/rendering/textures/palm.webp) — A single isolated green pinnate palm frond, horizontally framed on transparency. Put the stem at the left and keep the entire spine, fine arching leaflets and pointed tip visible.
 - [Shop interiors](../src/rendering/textures/shops.webp) — Four realistic street-facing interiors seen sharply through thin aluminum window frames, straight on, in a 2 × 2 grid. Include a coffee shop, convenience store, red-booth restaurant and warm modern lobby.
 - [Bookstore and dining](../src/rendering/textures/retail.webp) — Four unoccupied retail interiors in a 2 × 2 grid on a wide 2:1 canvas. Show a bookshop with red display islands, a second bay with stationery and checkout, a burger diner with green booths and a culinary teaching kitchen with stainless steel work islands. Keep glass reflections faint and omit signs and borders.
+- [Katipunan venues](../src/rendering/textures/venues.webp) — A cocktail bar, street food stall, milk tea kiosk and clothing shop in a single 2 × 2 grid. The scene adds the glass and signage.
+
+<details>
+<summary>Full prompt for the Katipunan venue interiors</summary>
+
+Create a single wide 2:1 photorealistic texture atlas for a 3D flight simulator. Divide the image precisely at the horizontal and vertical midlines into four equal wide rectangles with no gaps or borders. Each quadrant is a different unoccupied Metro Manila shop interior, seen straight on at eye level from immediately outside a floor-to-ceiling window. Fill every rectangle with the view inside, from floor to ceiling. Keep verticals straight and horizontal lines level. Omit exterior walls, pavement, signs, text, people, window frames and reflections. Top left is a dim black cocktail bar with a long black counter, chrome stools, two large backlit white U-shaped bottle niches with warm peach edges, smoked mirrors, and narrow violet ceiling lights. Top right is a lively Filipino street food kiosk with stainless steel prep equipment, amber pendant lights, a small wood counter and red tiles. Bottom left is a cozy pandan-green milk tea kiosk with a counter, drink cups, neatly stacked supplies and a hanging plant. Bottom right is a well-lit contemporary clothing boutique with light oak shelves, folded clothes and hanging garments. Use realistic materials, natural shadows, and crisp architectural detail.
+
+</details>

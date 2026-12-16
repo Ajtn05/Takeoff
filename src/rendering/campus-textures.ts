@@ -13,6 +13,7 @@ const sources = {
   billboards: new URL('./textures/billboards.webp', import.meta.url),
   shops: new URL('./textures/shops.webp', import.meta.url),
   retail: new URL('./textures/retail.webp', import.meta.url),
+  venues: new URL('./textures/venues.webp', import.meta.url),
   grass: new URL('./textures/grass_ground.webp', import.meta.url),
   bark: new URL('./textures/bark_brown_02.webp', import.meta.url),
   asphalt: new URL('./textures/aerial_asphalt_01.webp', import.meta.url),

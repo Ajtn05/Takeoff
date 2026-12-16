@@ -10,6 +10,21 @@ import {
   type MapPoint,
 } from '../src/flight/simulation';
 import { BLUE_FRONT, BLUE_RESIDENCES } from '../src/maps/katipunan';
+import {
+  ARMY_NAVY,
+  EVENTS_CENTER,
+  MALL_ENTRANCE,
+  PETRON_FLYOVER,
+  PETRON_LA_VISTA,
+  POP_UP,
+  popUpFrame,
+  SHELL,
+  SOUTH_DROP_OFF,
+  UPTC_CINEMA,
+  UPTC_EAST,
+  UPTC_NORTH,
+  UPTC_WEST,
+} from '../src/maps/katipunan-venues';
 import { loadCampus, type TrainingMap } from '../src/maps/maps';
 import { footprintCenter } from '../src/maps/building-geometry';
 import { between, markings } from '../src/maps/streets';
@@ -30,6 +45,156 @@ before(async () => {
 });
 const hit = ([x, z]: MapPoint, y: number, trees = true) =>
   findObstacle(trees ? map.obstacles : map.obstaclesWithoutTrees!, { x, y, z }, DRONE_ENVELOPE, 0);
+
+const venue = (way: number) =>
+  map.surroundings!.buildings.filter((b) => b.detail && 'way' in b.detail && b.detail.way === way);
+
+test('Crescent Bar sits over Blackbox and Army Navy with side stairs and an open sidewalk beneath the awning', () => {
+  const blocks = venue(ARMY_NAVY);
+  const diner = blocks.find((b) => b.detail!.kind === 'shops')!;
+  const bar = blocks.find((b) => b.detail!.kind === 'bar')!;
+  const crescent = blocks.find((b) => b.detail!.kind === 'crescent')!;
+  const canopy = blocks.find((b) => b.detail!.kind === 'canopy')!;
+  const stairs = blocks.find((b) => b.detail!.kind === 'stairs')!;
+  const blade = blocks.find((b) => b.detail!.kind === 'blade')!;
+  assert.equal(hit(footprintCenter(blade.footprint!), (blade.min[1] + blade.max[1]) / 2), blade);
+  assert.equal(diner.footprint, bar.footprint);
+  assert.equal(bar.footprint, crescent.footprint);
+  assert.equal(diner.max[1], bar.min[1]);
+  assert.equal(bar.max[1], crescent.min[1]);
+  assert.equal(stairs.max[1], bar.min[1]);
+  const center = footprintCenter(diner.footprint!);
+  const walk = footprintCenter(canopy.footprint!);
+  const step = footprintCenter(stairs.footprint!);
+  for (const trees of [true, false]) {
+    assert.equal(hit(center, diner.detail!.base + 1.5, trees)?.name, 'Army Navy');
+    assert.equal(hit(center, bar.min[1] + 1.5, trees)?.name, 'Blackbox');
+    assert.equal(hit(center, crescent.min[1] + 1.5, trees)?.name, 'Crescent Bar');
+    assert.equal(hit(center, crescent.max[1] + 1, trees), undefined);
+    assert.equal(hit(walk, diner.detail!.base + 2, trees), undefined);
+    assert.equal(hit(walk, canopy.max[1] - 0.1, trees), canopy);
+    assert.equal(hit(step, stairs.topAt!(...step) - 0.1, trees), stairs);
+    assert.equal(hit(step, stairs.topAt!(...step) - 1, trees), undefined);
+  }
+  const { geometry, signs, panels } = avenueGeometry(blocks);
+  assert.ok(signs.find((s) => s.text === 'Crescent Bar')!.position[1] > bar.max[1]);
+  assert.ok(signs.find((s) => s.text === 'Blackbox')!.position[1] > bar.min[1]);
+  assert.ok(signs.find((s) => s.text === 'Army Navy')!.position[1] < bar.min[1]);
+  assert.ok(
+    panels.some((p) => p.finish === 'venues' && p.tile === 0 && p.corners[0][1] > bar.min[1]),
+  );
+  geometry.dispose();
+});
+
+test('Katipunan fuel stations have open canopies and pump islands that clear the service roads', () => {
+  const roads = map.surroundings!.paths.flatMap((p) => p.spans);
+  for (const way of [SHELL, PETRON_LA_VISTA, PETRON_FLYOVER]) {
+    const blocks = venue(way);
+    const canopy = blocks.find((b) => b.detail!.kind === 'canopy')!;
+    const pumps = blocks.filter((b) => b.detail!.kind === 'pump');
+    assert.ok(pumps.length >= 3);
+    for (const pump of pumps) {
+      const center = footprintCenter(pump.footprint!);
+      assert.ok(pump.footprint!.every((pt) => pointInPolygon(...pt, canopy.footprint!)));
+      assert.ok(
+        !pump.footprint!.some((pt) => roads.some((r) => overlapsFootprint(...pt, r, 0.15))),
+      );
+      assert.equal(hit(center, pump.detail!.base + 1), pump);
+      assert.equal(hit(center, canopy.max[1] - 0.1), canopy);
+    }
+    const { geometry, signs } = avenueGeometry(blocks);
+    assert.ok(signs.some((s) => s.text === canopy.name));
+    geometry.dispose();
+  }
+});
+
+test('Katipunan storefronts and roadside signs render named establishments along the avenue', () => {
+  const avenue = map.surroundings!.buildings.filter((b) => b.detail);
+  const { geometry, signs } = avenueGeometry(avenue);
+  const names = new Set(signs.map((s) => s.text));
+  for (const expected of [
+    'Crescent Bar',
+    'Blackbox',
+    'Army Navy',
+    'Jollibee',
+    "McDonald's",
+    'Starbucks',
+    'Flaming Wings',
+    'Santa Maria della Strada',
+    'Shell',
+    'Petron',
+  ]) {
+    assert.ok(names.has(expected), expected);
+  }
+  geometry.dispose();
+});
+
+test('The Pop Up has a flyable centre aisle and an arched roof that matches collision', () => {
+  const blocks = venue(POP_UP);
+  const hall = blocks.find((b) => b.detail!.kind === 'hall')!;
+  const frame = popUpFrame(hall.footprint!);
+  for (let u = -48; u <= 48; u++) {
+    const p = frame.point(u, 15.5);
+    for (const trees of [true, false])
+      assert.equal(hit(p, map.ground(...p) + 2.2, trees), undefined);
+  }
+  for (const kind of ['column', 'kiosk', 'table', 'bunting', 'gallery', 'railing']) {
+    const block = blocks.find((b) => b.detail!.kind === kind)!;
+    const p = footprintCenter(block.footprint!);
+    const y = block.topAt ? block.topAt(...p) - 0.1 : (block.min[1] + block.max[1]) / 2;
+    assert.equal(hit(p, y), block, kind);
+  }
+  const { geometry } = avenueGeometry([hall]);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  const ridge = hall.topAt!(...frame.point(2.1, 14));
+  for (const depth of [3, 14, 26]) {
+    const p = frame.point(2.1, depth);
+    const y = hall.topAt!(...p);
+    if (depth !== 14) assert.ok(y < ridge - 1.5);
+    const ray = new THREE.Raycaster(
+      new THREE.Vector3(p[0], 120, p[1]),
+      new THREE.Vector3(0, -1, 0),
+    );
+    assert.ok(Math.abs(ray.intersectObject(mesh)[0].point.y - y) < 0.08);
+    assert.equal(hit(p, y - 0.85), undefined);
+    assert.equal(hit(p, y - 0.12), hall);
+    assert.equal(hit(p, y + 0.25), undefined);
+  }
+  geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('U.P. Town Center wings share a level concourse and the canopy posts clear the roads', () => {
+  const roads = map.surroundings!.paths.flatMap((p) => p.spans);
+  const base = venue(UPTC_WEST).find((b) => b.detail!.kind === 'shops')!.detail!.base;
+  for (const way of [UPTC_WEST, UPTC_EAST, UPTC_NORTH, UPTC_CINEMA]) {
+    const blocks = venue(way);
+    const wing = blocks.find((b) => b.detail!.kind === 'shops')!;
+    assert.equal(wing.name, 'U.P. Town Center');
+    if (way === UPTC_WEST || way === UPTC_EAST) {
+      assert.equal(wing.detail!.base, base);
+      const gallery = blocks.find((b) => b.detail!.kind === 'gallery')!;
+      const p = footprintCenter(gallery.footprint!);
+      assert.equal(hit(p, base + 2), undefined);
+      assert.equal(hit(p, gallery.max[1] - 0.1), gallery);
+    }
+  }
+  for (const way of [SOUTH_DROP_OFF, MALL_ENTRANCE, EVENTS_CENTER]) {
+    const blocks = venue(way);
+    const canopy = blocks.find((b) => b.detail!.kind === 'canopy')!;
+    const p = footprintCenter(canopy.footprint!);
+    assert.equal(hit(p, canopy.min[1] - 1.2), undefined);
+    assert.equal(hit(p, canopy.max[1] - 0.1), canopy);
+    const posts = blocks.filter((b) => b.detail!.kind === 'column');
+    assert.ok(posts.length);
+    for (const post of posts) {
+      const center = footprintCenter(post.footprint!);
+      assert.ok(pointInPolygon(...center, canopy.footprint!));
+      assert.ok(!roads.some((span) => overlapsFootprint(...center, span, 0.25)));
+      assert.equal(hit(center, base + 2), post);
+    }
+  }
+});
 
 test('Blue retains the 41-level outline, pool terrace, open drop-off and stepped roof', () => {
   const city = map.surroundings!;

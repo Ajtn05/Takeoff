@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pointInPolygon, type MapPoint } from '../flight/simulation';
+import { STATIONS, VENUE_BEDS } from '../maps/katipunan-venues';
 import { roadSpans, type RoadSpan } from '../maps/campus-roads';
 import { avenueMedian, between, markings, motorWidth, strip } from '../maps/streets';
 import type { Street } from '../maps/surroundings';
@@ -79,6 +80,11 @@ export function buildStreets(env: TrainingEnvironment) {
   for (const lot of data.buildings) {
     if (lot.forecourt) pave(lot.forecourt, '#b6b1a2', 0.042);
   }
+  for (const station of Object.values(STATIONS)) pave(station.apron, '#aaa9a1', 0.044);
+  for (const [a, b, width] of VENUE_BEDS) {
+    pave(roadSpans([a, b], width)[0], '#a3775e', 0.036, 0.32);
+    pave(roadSpans([between(a, b, 0.02), between(b, a, 0.02)], width - 0.26)[0], '#624738', 0.367);
+  }
   // Shared nodes on separate OSM ways can have different end tangents.
   // Join the pavement there and leave openings in the shoulder markings.
   const junctions = new Map<
@@ -108,7 +114,7 @@ export function buildStreets(env: TrainingEnvironment) {
       if (!arterial) continue;
       if (avenue && cycleLane) {
         // Concrete forecourt between the southbound curb and the shopfronts.
-        if (south && span[0][1] > -595 && span[0][1] < 535) {
+        if (south && span[0][1] > -790 && span[0][1] < 655) {
           const forecourt = strip(span, 1, 1 + 22 / width);
           pave(forecourt, '#938e85', 0.036);
           for (const { x, z } of streetTrees) {

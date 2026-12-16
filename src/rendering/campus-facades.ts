@@ -35,10 +35,19 @@ interface SignSlot {
 const signPages = { opaque: [] as SignAtlasPage[], cutout: [] as SignAtlasPage[] };
 const signSlots = new Map<string, SignSlot>();
 
-function allocateSignSlot(text: string, width: number, height: number, onBrick: boolean): SignSlot {
+export type SignStyle =
+  'town' | 'townMarker' | 'army' | 'blackbox' | 'popUp' | 'crescent' | 'shop' | 'cafe' | 'dark';
+
+function allocateSignSlot(
+  text: string,
+  width: number,
+  height: number,
+  onBrick: boolean,
+  style?: SignStyle,
+): SignSlot {
   const upper = text.toUpperCase();
   const aspectBucket = Math.round((height / Math.max(0.01, width)) * 200);
-  const key = `${onBrick ? 1 : 0}|${aspectBucket}|${upper}`;
+  const key = `${onBrick ? 1 : 0}|${aspectBucket}|${style ?? ''}|${upper}`;
   const existing = signSlots.get(key);
   if (existing) return existing;
 
@@ -77,11 +86,35 @@ function allocateSignSlot(text: string, width: number, height: number, onBrick: 
     ctx.fillStyle = cream;
     ctx.fillRect(x0, y0, SLOT_WIDTH, SLOT_HEIGHT);
   }
-  ctx.fillStyle = onBrick ? cream : '#373b3b';
-  ctx.font = '600 ' + Math.floor(drawH * 0.56) + 'px sans-serif';
+  ctx.fillStyle = style ? '#fffdf2' : onBrick ? cream : '#373b3b';
+  const fontSize = Math.floor(drawH * (style ? 0.89 : 0.56));
+  ctx.font =
+    style === 'army' ? `bold ${fontSize}px serif` : `${style ? 700 : 600} ${fontSize}px sans-serif`;
+  if (style === 'crescent') {
+    ctx.fillStyle = '#ffe7aa';
+    ctx.font = `bold ${fontSize}px serif`;
+  } else if (style === 'cafe') ctx.font = `italic bold ${fontSize}px serif`;
+  else if (style === 'dark') ctx.fillStyle = '#252837';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(upper, dx + drawW / 2, dy + drawH / 2, Math.max(1, drawW - 12));
+  const town = style === 'town' || style === 'townMarker';
+  const label =
+    town || style === 'shop' || style === 'cafe' || style === 'dark'
+      ? text
+      : style === 'blackbox'
+        ? [...upper].join(' ')
+        : upper;
+  const cx = dx + drawW / 2,
+    cy = dy + drawH / 2,
+    maxWidth = Math.max(1, drawW - 12);
+  if (style === 'townMarker') {
+    // Metal letters against open sky and foliage need a dark return.
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#252432';
+    ctx.strokeText(label, cx, cy + 1, maxWidth);
+    ctx.fillStyle = '#dbdce2';
+  }
+  ctx.fillText(label, cx, cy, maxWidth);
   page.texture.needsUpdate = true;
 
   // CanvasTexture uses flipY=true, so canvas top (dy) maps to v1 and bottom (dy+drawH) to v0.
@@ -104,9 +137,10 @@ export function lettering(
   yaw: number,
   draw: DrawMesh,
   onBrick = false,
+  style?: SignStyle,
 ) {
   if (typeof document === 'undefined') return;
-  const slot = allocateSignSlot(text, width, height, onBrick);
+  const slot = allocateSignSlot(text, width, height, onBrick, style);
   const geometry = new THREE.PlaneGeometry(width, height);
   const uv = geometry.getAttribute('uv');
   uv.setXY(0, slot.u0, slot.v1);

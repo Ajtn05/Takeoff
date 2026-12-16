@@ -46,6 +46,7 @@ import {
   type NeighborhoodData,
 } from './surroundings';
 import { gradeCampus } from './campus-grading';
+import { gradeVenues } from './katipunan-venues';
 import { eagleObstacle } from './blue-eagle';
 import { coveredWalks, walkObstacles, type CoveredWalk } from './campus-roads';
 import { campusFixtures, type CampusFixtures } from './campus-fixtures';
@@ -239,6 +240,7 @@ export async function loadCampus(): Promise<TrainingMap> {
   gradeCampus(survey, data.features);
   const terrain = smoothTerrain(survey);
   gradeRiver(terrain, neighborhoodData.river);
+  gradeVenues(terrain, neighborhoodData.buildings);
   const ground: GroundSampler = (x, z) => terrainHeight(terrain, x, z);
   const surroundings = neighborhood(neighborhoodData, ground);
   const xs = FLIGHT_AREA.map(([x]) => x);

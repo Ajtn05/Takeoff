@@ -185,9 +185,15 @@ npm start</pre>
             yaw, and the arrow keys for pitch and roll.
           </p>
           <p>
-            Centering the right stick stops rotation. Use the opposite input to level the quad.
-            Center throttle supplies enough lift to hover when level. The camera is fixed to the
-            frame and follows its tilt and roll. Take off and Land are automatic.
+            Acro rates respond gently near center and reach 600°/s at full pitch or roll stick.
+            Center the stick to stop rotating, then use opposite input to level the quad. Air drag
+            slows the quad gradually, so allow room to carry momentum through turns.
+          </p>
+          <p>
+            The throttle curve runs from motor idle through a level hover at center to full power.
+            The fixed camera tilts and rolls with the frame. Take off and Land are automatic. During
+            brief phone signal gaps, the simulator holds the FPV quad in place until fresh input
+            returns.
           </p>
           <p>
             Mode 2 puts Throttle and Yaw on the left and Pitch and Roll on the right. In

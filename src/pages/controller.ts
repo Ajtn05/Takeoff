@@ -292,7 +292,7 @@ export function mount(app: HTMLElement): void {
       lastStatus = performance.now();
       setText('phone-altitude', `${status.altitude.toFixed(1)} m`);
       setText('phone-speed', `${status.speed.toFixed(1)} m/s`);
-      setText('phone-heading', `${Math.round(status.heading)}°`);
+      setText('phone-heading', `${((Math.round(status.heading) % 360) + 360) % 360}°`);
       setText('phone-gimbal', `${Math.round(status.gimbal)}°`);
       setText(
         'phone-timing',

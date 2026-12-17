@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { readFpvAttitude } from '../flight/fpv';
 import type { DroneState } from '../flight/simulation';
 
 export type Point = [number, number, number];
@@ -233,15 +234,22 @@ const tilt = new THREE.Quaternion();
 const right = new THREE.Vector3(1, 0, 0);
 export function poseAircraft(aircraft: Aircraft, state: DroneState, seconds: number) {
   const { body, gimbal, propellers } = aircraft;
-  const lean = propellers.length === 2 ? 0.32 : 1;
-  body.rotation.set(state.pitch * lean, 0, state.bank * lean);
+  if (aircraft.fixedCamera) readFpvAttitude(state, body.quaternion);
+  else {
+    const lean = propellers.length === 2 ? 0.32 : 1;
+    body.rotation.set(state.pitch * lean, 0, state.bank * lean);
+  }
   tilt.setFromAxisAngle(right, THREE.MathUtils.degToRad(state.gimbal));
   if (aircraft.fixedCamera) gimbal.quaternion.copy(tilt);
   else gimbal.quaternion.copy(body.quaternion).invert().multiply(tilt);
-  if (state.mode === 'grounded' || state.mode === 'collided') return;
+  if (seconds === 0 || state.mode === 'grounded' || state.mode === 'collided') return;
+  const rpmScale =
+    aircraft.fixedCamera && state.fpvMotor !== undefined
+      ? THREE.MathUtils.clamp(0.25 + 0.75 * state.fpvMotor, 0.25, 2.2)
+      : 1;
   for (const rotor of propellers) {
     const axis = rotor.userData.spinAxis === 'x' ? 'x' : 'y';
     rotor.rotation[axis] =
-      (rotor.rotation[axis] + seconds * rotor.userData.radiansPerSecond) % (2 * Math.PI);
+      (rotor.rotation[axis] + seconds * rpmScale * rotor.userData.radiansPerSecond) % (2 * Math.PI);
   }
 }

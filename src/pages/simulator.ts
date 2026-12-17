@@ -2,7 +2,12 @@ import { bindFlightInstruments } from '../ui/flight-instruments';
 import { bindFlightHud } from '../ui/flight-hud';
 import '../styles/practice.css';
 import { displayStalled, FlightClock, STATUS_INTERVAL_MS } from '../flight/clock';
-import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
+import {
+  neutralControls,
+  type Action,
+  type ServerMessage,
+  type Telemetry,
+} from '../../shared/protocol';
 import { KeyboardInput, RemoteInput } from '../flight/input';
 import { interpolateFpvAttitude } from '../flight/fpv';
 import {
@@ -45,6 +50,12 @@ import {
   type RallySession,
 } from '../maps/rally';
 import '../styles/workspace.css';
+
+// Give taps a fine response near center. Releasing or reversing a key clears
+// the ramp immediately, leaving just the quad's own rotational inertia.
+function fpvKeyAxis(previous: number, key: number, dt: number): number {
+  return key * Math.min(0.75, Math.max(0, previous * key) + (0.75 * dt) / 0.09);
+}
 
 export async function mount(app: HTMLElement): Promise<void> {
   app.innerHTML = '<div class="flight-loading" role="status">Loading flight…</div>';
@@ -176,6 +187,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   let receiptToFrameMs = 0;
   let renderedSequence = -1;
   const remote = new RemoteInput();
+  const fpvKeys = neutralControls();
   const toast = bindToast(getElement('toast'));
   if (savedAircraftUnavailable) toast('Saved aircraft could not load. Using the Takeoff trainer.');
   bindFullscreen(getElement<HTMLButtonElement>('simulator-fullscreen'), station, {
@@ -193,6 +205,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     paused = true;
     reason = message;
     keyboard.clear();
+    fpvKeys.forward = fpvKeys.right = 0;
     if (notify && remote.ready) {
       remote.ready = false;
       pairing?.send({ type: 'suspend', reason: message });
@@ -621,9 +634,19 @@ export async function mount(app: HTMLElement): Promise<void> {
           circuit!.carName,
         );
       }
+      let input = controls!;
+      if (source === 'keyboard' && currentEnvelope.fpv && wasFlying) {
+        fpvKeys.forward = fpvKeyAxis(fpvKeys.forward, input.forward, seconds);
+        fpvKeys.right = fpvKeyAxis(fpvKeys.right, input.right, seconds);
+        fpvKeys.climb = input.climb;
+        fpvKeys.yaw = input.yaw;
+        input = fpvKeys;
+      } else {
+        fpvKeys.forward = fpvKeys.right = 0;
+      }
       stepFlight(
         state,
-        controls!,
+        input,
         seconds,
         profile,
         rally ? rallyObstacles : obstacles,
@@ -657,13 +680,10 @@ export async function mount(app: HTMLElement): Promise<void> {
     const alpha = activeFlight ? clock.alpha : 1;
     let displayState = state;
     if (activeFlight && alpha < 1) {
+      Object.assign(renderState, state);
       renderState.x = prevState.x + (state.x - prevState.x) * alpha;
       renderState.y = prevState.y + (state.y - prevState.y) * alpha;
       renderState.z = prevState.z + (state.z - prevState.z) * alpha;
-      renderState.vx = state.vx;
-      renderState.vy = state.vy;
-      renderState.vz = state.vz;
-      renderState.yawVelocity = state.yawVelocity;
       renderState.gimbal = prevState.gimbal + (state.gimbal - prevState.gimbal) * alpha;
       if (currentEnvelope.fpv) interpolateFpvAttitude(renderState, prevState, state, alpha);
       else {
@@ -673,10 +693,8 @@ export async function mount(app: HTMLElement): Promise<void> {
         renderState.bank = prevState.bank + (state.bank - prevState.bank) * alpha;
         renderState.pitch = prevState.pitch + (state.pitch - prevState.pitch) * alpha;
       }
-      renderState.mode = state.mode;
-      renderState.collision = state.collision;
       displayState = renderState;
-    } else if (paused) {
+    } else if (paused || holdFpv) {
       Object.assign(prevState, state);
       if (rally) prevRallyDistance = rally.distance;
     }

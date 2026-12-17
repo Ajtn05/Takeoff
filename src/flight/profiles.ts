@@ -77,6 +77,21 @@ export const FLIGHT_PARAMETERS = [
 ] as const;
 export type FlightParameter = (typeof FLIGHT_PARAMETERS)[number]['key'];
 
+const FPV_MAX: Partial<Record<FlightParameter, number>> = {
+  climbRate: 60,
+  descentRate: 60,
+  yawRate: 720,
+  acceleration: 70,
+};
+
+export function parameterBounds(
+  field: (typeof FLIGHT_PARAMETERS)[number],
+  aircraftType: AircraftType,
+) {
+  const max = aircraftType === 'fpv' ? (FPV_MAX[field.key] ?? field.max) : field.max;
+  return { min: field.min, max };
+}
+
 // DJI speeds are published limits; handling rates and tracking speed are simulator estimates.
 export const DRONE_PRESETS = [
   {
@@ -91,15 +106,16 @@ export const DRONE_PRESETS = [
     id: 'fpv',
     name: 'FPV quad · Acro',
     aircraftType: 'fpv',
-    description: 'Manual throttle, rate-controlled pitch and roll, and a fixed onboard camera.',
+    description: 'Manual throttle, 5-inch Acro rate control, and a fixed onboard camera.',
     source: undefined,
     profile: {
       ...GENERIC_PROFILE,
-      speed: 40,
-      climbRate: 15,
-      descentRate: 15,
-      yawRate: Math.PI,
-      acceleration: 18,
+      speed: 42,
+      climbRate: 38,
+      descentRate: 45,
+      yawRate: Math.PI * 2,
+      acceleration: 54,
+      braking: 8,
       fov: 85,
     },
   },
@@ -240,19 +256,6 @@ export function parseDroneSettings(raw: string | null): DroneSettings {
   try {
     const saved = JSON.parse(raw ?? 'null') as DroneSettings | null;
     if (!saved?.profile) return defaultDroneSettings();
-    const profile = { ...GENERIC_PROFILE };
-    for (const field of FLIGHT_PARAMETERS) {
-      const value = saved.profile[field.key];
-      const display = displayParameter(field.key, value);
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(display) ||
-        display < field.min ||
-        display > field.max
-      )
-        return defaultDroneSettings();
-      profile[field.key] = value;
-    }
     if (
       saved.aircraftType !== undefined &&
       saved.aircraftType !== 'quadcopter' &&
@@ -260,10 +263,26 @@ export function parseDroneSettings(raw: string | null): DroneSettings {
       saved.aircraftType !== 'fpv'
     )
       return defaultDroneSettings();
+    const inferredId = saved.presetId !== 'custom' ? saved.presetId : saved.modelId;
     const aircraftType =
       saved.aircraftType ??
-      DRONE_PRESETS.find((preset) => preset.id === presetForProfile(profile))?.aircraftType ??
+      DRONE_PRESETS.find((preset) => preset.id === inferredId)?.aircraftType ??
+      DRONE_PRESETS.find((preset) => preset.id === saved.modelId)?.aircraftType ??
       'quadcopter';
+    const profile = { ...GENERIC_PROFILE };
+    for (const field of FLIGHT_PARAMETERS) {
+      const { min, max } = parameterBounds(field, aircraftType);
+      const value = saved.profile[field.key];
+      const display = displayParameter(field.key, value);
+      if (
+        typeof value !== 'number' ||
+        !Number.isFinite(display) ||
+        display < min - 1e-9 ||
+        display > max + 1e-9
+      )
+        return defaultDroneSettings();
+      profile[field.key] = value;
+    }
     const presetId =
       saved.presetId === 'custom' && saved.aircraftType
         ? 'custom'

@@ -19,6 +19,7 @@ import { CAMPUS_SHADOW_RADIUS, CampusShadows } from './campus-shadows';
 import { TrainingEnvironment } from './training-environment';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const MAX_TRAIL_POINTS = 400;
 const MAX_TRAIL_STEP_SQ = 0.3 * 0.3;
 const SUN_OFFSET_X = -60;
@@ -112,6 +113,7 @@ export class TrainingWorld {
   private lastShadowX = 0;
   private lastShadowY = 0;
   private lastShadowZ = 0;
+  private lastShadowQuat = new THREE.Quaternion();
   private lastShadowHeading = 0;
   private lastShadowPitch = 0;
   private lastShadowBank = 0;
@@ -138,6 +140,7 @@ export class TrainingWorld {
   private observerControls: OrbitControls;
   private fixedPosition = new THREE.Vector3();
   private fixedTarget = new THREE.Vector3();
+  private fpvChaseHeading = NaN;
   private followOffset = new THREE.Vector3();
   private followCustom = false;
   private followNeedsSnap = true;
@@ -162,6 +165,7 @@ export class TrainingWorld {
   private lastRenderX = NaN;
   private lastRenderY = NaN;
   private lastRenderZ = NaN;
+  private lastRenderQuat = new THREE.Quaternion();
   private lastRenderHeading = NaN;
   private lastRenderPitch = NaN;
   private lastRenderBank = NaN;
@@ -554,8 +558,12 @@ export class TrainingWorld {
     const fit = Math.max(1, 1.03 / aspect);
     const distance = (helicopter ? envelope.radius * 2.55 : 0.96 + 1.55 * lift) * fit;
     const side = helicopter ? 4 : 0.11 * (1 - lift) * fit;
-    const sin = Math.sin(s.heading);
-    const cos = Math.cos(s.heading);
+    const heading =
+      this.aircraft.fixedCamera && Number.isFinite(this.fpvChaseHeading)
+        ? this.fpvChaseHeading
+        : s.heading;
+    const sin = Math.sin(heading);
+    const cos = Math.cos(heading);
     return target.set(
       s.x - sin * distance + cos * side,
       s.y + (helicopter ? envelope.radius : 0.18 + 0.47 * lift),
@@ -679,6 +687,7 @@ export class TrainingWorld {
     }
   }
   private attachAircraft(aircraft: Aircraft) {
+    this.fpvChaseHeading = NaN;
     this.aircraft = aircraft;
     this.drone.add(this.aircraft.body);
     this.scene.add(this.drone);
@@ -809,11 +818,32 @@ export class TrainingWorld {
     }
     return false;
   }
+  private updateFpvChaseHeading(s: DroneState, frameDt: number): void {
+    const forward = this.scratchDirection
+      .set(0, 0, -1)
+      .applyQuaternion(this.aircraft.body.quaternion);
+    if (!Number.isFinite(this.fpvChaseHeading)) this.fpvChaseHeading = s.heading;
+    // A loop can flip the projected nose by 180 degrees. Hold through vertical,
+    // then ease around the aircraft along the shortest arc.
+    if (Math.hypot(forward.x, forward.z) < 0.15) return;
+    const heading = Math.atan2(forward.x, -forward.z);
+    if (this.observerMode !== 'follow' || this.followNeedsSnap || s.mode === 'grounded') {
+      this.fpvChaseHeading = heading;
+      return;
+    }
+    const diff = heading - this.fpvChaseHeading;
+    const arc = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const dt = Math.min(frameDt, 0.05);
+    const maxTurn = Math.PI * dt;
+    this.fpvChaseHeading += THREE.MathUtils.clamp(arc * (1 - Math.exp(-6 * dt)), -maxTurn, maxTurn);
+  }
   update(s: DroneState, flightSeconds: number, frameDt = 1 / 60, trafficDt = flightSeconds): void {
     this.lastState = s;
     this.drone.position.set(s.x, s.y, s.z);
-    this.drone.rotation.y = -s.heading;
+    const { fixedCamera, body } = this.aircraft;
+    this.drone.rotation.set(0, fixedCamera ? 0 : -s.heading, 0);
     poseAircraft(this.aircraft, s, flightSeconds);
+    if (fixedCamera) this.updateFpvChaseHeading(s, frameDt);
     const envelope = aircraftEnvelope(this.model);
     this.aircraft.gimbal.getWorldPosition(this.camera.position);
     if (this.aircraft.fixedCamera) this.aircraft.gimbal.getWorldQuaternion(this.camera.quaternion);
@@ -833,9 +863,11 @@ export class TrainingWorld {
         s.x !== this.lastShadowX ||
         s.y !== this.lastShadowY ||
         s.z !== this.lastShadowZ ||
-        s.heading !== this.lastShadowHeading ||
-        s.pitch !== this.lastShadowPitch ||
-        s.bank !== this.lastShadowBank ||
+        (fixedCamera
+          ? 1 - Math.abs(body.quaternion.dot(this.lastShadowQuat)) > 1e-10
+          : s.heading !== this.lastShadowHeading ||
+            s.pitch !== this.lastShadowPitch ||
+            s.bank !== this.lastShadowBank) ||
         rallyDistance !== this.lastShadowRally;
       const rotorsSpinning = flightSeconds > 0 && isHelicopter(this.model);
       const rotorRefresh = rotorsSpinning && this.shadowThrottleElapsed >= 1 / 30;
@@ -846,6 +878,7 @@ export class TrainingWorld {
         this.lastShadowX = s.x;
         this.lastShadowY = s.y;
         this.lastShadowZ = s.z;
+        if (fixedCamera) this.lastShadowQuat.copy(body.quaternion);
         this.lastShadowHeading = s.heading;
         this.lastShadowPitch = s.pitch;
         this.lastShadowBank = s.bank;
@@ -919,7 +952,11 @@ export class TrainingWorld {
           ? this.scratchCloseupOffset.set(-1, 0.26, -0.54)
           : this.scratchCloseupOffset.set(-0.52, 0.43, -1);
         this.observer.position
-          .copy(offset.applyQuaternion(this.drone.quaternion).setLength(distance))
+          .copy(
+            offset
+              .applyAxisAngle(WORLD_UP, fixedCamera ? -this.fpvChaseHeading : -s.heading)
+              .setLength(distance),
+          )
           .add(focus);
         this.orbitNeedsReset = false;
       } else this.observer.position.sub(controls.target).add(focus);
@@ -1025,9 +1062,11 @@ export class TrainingWorld {
       s.x !== this.lastRenderX ||
       s.y !== this.lastRenderY ||
       s.z !== this.lastRenderZ ||
-      s.heading !== this.lastRenderHeading ||
-      s.pitch !== this.lastRenderPitch ||
-      s.bank !== this.lastRenderBank ||
+      (fixedCamera
+        ? 1 - Math.abs(body.quaternion.dot(this.lastRenderQuat)) > 1e-10
+        : s.heading !== this.lastRenderHeading ||
+          s.pitch !== this.lastRenderPitch ||
+          s.bank !== this.lastRenderBank) ||
       s.gimbal !== this.lastRenderGimbal ||
       s.mode !== this.lastRenderMode ||
       observerMoved
@@ -1037,6 +1076,7 @@ export class TrainingWorld {
       this.lastRenderX = s.x;
       this.lastRenderY = s.y;
       this.lastRenderZ = s.z;
+      if (fixedCamera) this.lastRenderQuat.copy(body.quaternion);
       this.lastRenderHeading = s.heading;
       this.lastRenderPitch = s.pitch;
       this.lastRenderBank = s.bank;

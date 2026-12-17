@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { neutralControls } from '../shared/protocol';
 import { aircraftEnvelope, isHelicopter, QUADS, HELICOPTERS } from '../src/flight/aircraft';
+import { setFpvAttitude } from '../src/flight/fpv';
 import {
   DRONE_PRESETS,
   parseDroneSettings,
@@ -52,15 +53,28 @@ test('each preset has a scale model, its own camera mount and an independent sav
     }
     assert.notDeepEqual(angle(), parked);
     const moving = angle();
-    Object.assign(state, { bank: 0.21, pitch: -0.11, gimbal: -43 });
+    const expectedBody = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(-0.45, -1.2, 0.7, 'YXZ'),
+    );
+    if (id === 'fpv') {
+      const drone = new THREE.Group();
+      drone.rotation.set(0, 0, 0);
+      drone.add(body);
+      setFpvAttitude(state, expectedBody);
+      // Stale telemetry must not override the full world attitude.
+      state.pitch = state.bank = state.heading = 0;
+    } else Object.assign(state, { bank: 0.21, pitch: -0.11, gimbal: -43 });
     poseAircraft(model, state, 0);
     assert.deepEqual(angle(), moving);
     const view = gimbal.getWorldQuaternion(new THREE.Quaternion());
     const tilt = new THREE.Quaternion().setFromAxisAngle(
       new THREE.Vector3(1, 0, 0),
-      THREE.MathUtils.degToRad(-43),
+      THREE.MathUtils.degToRad(state.gimbal),
     );
-    if (id === 'fpv') tilt.premultiply(body.quaternion);
+    if (id === 'fpv') {
+      close(body.quaternion.angleTo(expectedBody), 0);
+      tilt.premultiply(expectedBody);
+    }
     close(view.angleTo(tilt), 0);
     if (!isHelicopter(id)) {
       assert.equal(propellers.length, 4);
@@ -78,6 +92,27 @@ test('each preset has a scale model, its own camera mount and an independent sav
       }
     }
   }
+});
+
+test('FPV propellers track motor speed and freeze when paused, grounded or collided', () => {
+  const model = createDrone('fpv');
+  const state = initialState(undefined, 0, undefined, aircraftEnvelope('fpv'));
+  const spin = (motor: number, seconds = 1 / 120) => {
+    state.fpvMotor = motor;
+    const before = model.propellers.map((rotor) => rotor.rotation.y);
+    poseAircraft(model, state, seconds);
+    return model.propellers.map((rotor, i) => Math.abs(rotor.rotation.y - before[i]));
+  };
+  const stopped = [0, 0, 0, 0];
+  assert.deepEqual(spin(1), stopped);
+  state.mode = 'flying';
+  const idle = spin(0.255);
+  const hover = spin(1);
+  const full = spin(2.55);
+  for (let i = 0; i < 4; i++) assert.ok(idle[i] > 0 && idle[i] < hover[i] && hover[i] < full[i]);
+  assert.deepEqual(spin(1, 0), stopped);
+  state.mode = 'collided';
+  assert.deepEqual(spin(1), stopped);
 });
 
 test('S-70 has a canted tail and clearance follows its heading', () => {

@@ -3,6 +3,7 @@ import {
   DRONE_PRESETS,
   FLIGHT_PARAMETERS,
   displayParameter,
+  parameterBounds,
   storeParameter,
   selectedAircraft,
   tunedAircraft,
@@ -11,17 +12,29 @@ import {
 } from '../flight/profiles';
 
 const FPV_FIELDS: Partial<Record<FlightParameter, { label: string; hint: string }>> = {
+  speed: {
+    label: 'Horizontal speed limit',
+    hint: 'The quad eases off acceleration as it approaches this speed.',
+  },
+  climbRate: {
+    label: 'Climb speed limit',
+    hint: 'Caps upward speed during powered climbs.',
+  },
+  descentRate: {
+    label: 'Dive speed limit',
+    hint: 'Caps downward speed in manual flight, including inverted dives.',
+  },
+  yawRate: {
+    label: 'Maximum yaw rate',
+    hint: 'Rotation around the quad’s own vertical axis at full yaw input.',
+  },
   acceleration: {
     label: 'Maximum upward acceleration',
-    hint: 'Extra lift at full throttle with the aircraft level.',
+    hint: 'Extra lift at full throttle when starting from a level hover.',
   },
   braking: {
     label: 'Auto-landing braking',
-    hint: 'How quickly the drone comes to a stop after you press Land.',
-  },
-  yawRate: {
-    label: 'Yaw rate',
-    hint: 'How fast the drone rotates around its own yaw axis.',
+    hint: 'How quickly Land slows horizontal motion. In Acro, the quad carries momentum.',
   },
 };
 
@@ -59,6 +72,9 @@ export function bindDroneSettings(root: HTMLElement, options: DroneSettingsOptio
       const value = String(Number(displayParameter(field.key, draft[field.key]).toFixed(2)));
       const number = getElement<HTMLInputElement>(`parameter-${field.key}`);
       const range = getElement<HTMLInputElement>(`range-${field.key}`);
+      const { min, max } = parameterBounds(field, aircraft.aircraftType);
+      number.min = range.min = String(min);
+      number.max = range.max = String(max);
       number.value = range.value = value;
       number.setAttribute('aria-label', label);
       range.setAttribute('aria-label', `${label} slider`);

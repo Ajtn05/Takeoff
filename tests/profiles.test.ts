@@ -2,9 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DRONE_PRESETS,
+  FLIGHT_PARAMETERS,
+  parameterBounds,
   defaultDroneSettings,
   parseDroneSettings,
   presetForProfile,
+  storeParameter,
 } from '../src/flight/profiles';
 import { GENERIC_PROFILE, initialState, stepFlight } from '../src/flight/simulation';
 import { neutralControls } from '../shared/protocol';
@@ -115,4 +118,49 @@ test('custom helicopter tuning keeps its aircraft type when saved and restored',
     assert.equal(presetForProfile(profile, 'helicopter'), 'custom');
     assert.deepEqual(parseDroneSettings(JSON.stringify(settings)), settings);
   }
+});
+
+test('extended Acro settings round trip and remain exclusive to FPV', () => {
+  const profile = {
+    ...GENERIC_PROFILE,
+    climbRate: 60,
+    descentRate: 60,
+    yawRate: Math.PI * 4,
+    acceleration: 70,
+  };
+  const saved = { presetId: 'custom', aircraftType: 'fpv', modelId: 'fpv', profile };
+  assert.deepEqual(parseDroneSettings(JSON.stringify(saved)), saved);
+  assert.deepEqual(parseDroneSettings(JSON.stringify({ presetId: 'fpv', profile })), saved);
+  for (const field of FLIGHT_PARAMETERS) {
+    const { key, min, max } = field;
+    for (const type of ['quadcopter', 'helicopter'] as const) {
+      assert.deepEqual(parameterBounds(field, type), { min, max });
+      if (profile[key] === GENERIC_PROFILE[key]) continue;
+      const invalid = {
+        ...saved,
+        aircraftType: type,
+        profile: { ...GENERIC_PROFILE, [key]: profile[key] },
+      };
+      assert.deepEqual(parseDroneSettings(JSON.stringify(invalid)), defaultDroneSettings());
+    }
+    assert.equal(parameterBounds(field, 'fpv').min, min);
+    if (profile[key] === GENERIC_PROFILE[key]) assert.equal(parameterBounds(field, 'fpv').max, max);
+    else {
+      const invalid = { ...saved, profile: { ...profile, [key]: profile[key] + 0.01 } };
+      assert.deepEqual(parseDroneSettings(JSON.stringify(invalid)), defaultDroneSettings());
+    }
+  }
+  // Minimum 15 deg/s yaw survives radian/degree floating-point round-trip and legacy modelId restores FPV.
+  const minYawProfile = { ...GENERIC_PROFILE, yawRate: storeParameter('yawRate', 15) };
+  assert.equal(
+    parseDroneSettings(
+      JSON.stringify({ presetId: 'custom', aircraftType: 'quadcopter', profile: minYawProfile }),
+    ).profile.yawRate,
+    minYawProfile.yawRate,
+  );
+  const legacyCustomFpv = parseDroneSettings(
+    JSON.stringify({ presetId: 'custom', modelId: 'fpv', profile }),
+  );
+  assert.equal(legacyCustomFpv.aircraftType, 'fpv');
+  assert.equal(legacyCustomFpv.modelId, 'fpv');
 });

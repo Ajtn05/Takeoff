@@ -1,7 +1,14 @@
+import { MathUtils } from 'three';
 import { neutralControls, type Controls, type Telemetry } from '../../shared/protocol';
 import { FLAT_GROUND, type GroundSampler } from '../maps/terrain';
 import { DRONE_ENVELOPE, DRONE_RADIUS, FPV_CAMERA_ANGLE, type AircraftEnvelope } from './aircraft';
-import { stepFpvMotion } from './fpv';
+import {
+  fpvMaxCommandRate,
+  levelFpvAttitude,
+  resetFpvDynamics,
+  stepFpvMotion,
+  syncFpvLevelAttitude,
+} from './fpv';
 export {
   DRONE_DIMENSIONS,
   DRONE_RADIUS,
@@ -97,6 +104,15 @@ export interface DroneState {
   mode: Telemetry['mode'];
   collision: string | null;
   takeoffY?: number;
+  fpvQx?: number;
+  fpvQy?: number;
+  fpvQz?: number;
+  fpvQw?: number;
+  fpvPitchRate?: number;
+  fpvRollRate?: number;
+  fpvMotor?: number; // RPM relative to hover, with zero for stopped motors.
+  fpvWashPhase?: number;
+  fpvLevelHeading?: number;
 }
 export const PAD = { x: 0, z: 9 };
 export const GROUND_HEIGHT = DRONE_ENVELOPE.restHeight;
@@ -105,21 +121,28 @@ export const initialState = (
   heading = 0,
   ground: GroundSampler = FLAT_GROUND,
   envelope = DRONE_ENVELOPE,
-): DroneState => ({
-  x: pad.x,
-  y: ground(pad.x, pad.z) + envelope.restHeight,
-  z: pad.z,
-  vx: 0,
-  vy: 0,
-  vz: 0,
-  heading,
-  yawVelocity: 0,
-  gimbal: envelope.fpv ? FPV_CAMERA_ANGLE : -12,
-  bank: 0,
-  pitch: 0,
-  mode: 'grounded',
-  collision: null,
-});
+): DroneState => {
+  const state: DroneState = {
+    x: pad.x,
+    y: ground(pad.x, pad.z) + envelope.restHeight,
+    z: pad.z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    heading,
+    yawVelocity: 0,
+    gimbal: envelope.fpv ? FPV_CAMERA_ANGLE : -12,
+    bank: 0,
+    pitch: 0,
+    mode: 'grounded',
+    collision: null,
+  };
+  if (envelope.fpv) {
+    syncFpvLevelAttitude(state);
+    resetFpvDynamics(state);
+  }
+  return state;
+};
 const approach = (value: number, target: number, amount: number) =>
   value + Math.max(-amount, Math.min(amount, target - value));
 function inertialApproach(
@@ -153,12 +176,21 @@ export function headingVelocity(forward: number, right: number, heading: number)
 }
 export function takeoff(s: DroneState): boolean {
   if (s.mode !== 'grounded') return false;
+  if (s.fpvQw !== undefined) {
+    resetFpvDynamics(s);
+    syncFpvLevelAttitude(s);
+    delete s.fpvLevelHeading;
+  }
   s.takeoffY = s.y + TAKEOFF_HEIGHT;
   s.mode = 'taking-off';
   return true;
 }
 export function land(s: DroneState): boolean {
   if (s.mode !== 'flying') return false;
+  if (s.fpvQw !== undefined) {
+    resetFpvDynamics(s, 0.95);
+    s.fpvLevelHeading = s.heading;
+  }
   s.mode = 'landing';
   return true;
 }
@@ -498,6 +530,33 @@ function updateGimbal(s: DroneState, controls: Controls, profile: FlightProfile,
   );
 }
 
+function fpvSubdivisions(
+  s: DroneState,
+  controls: Controls,
+  profile: FlightProfile,
+  dt: number,
+  halfHeight: number,
+  landing: boolean,
+): number {
+  const speed = Math.hypot(s.vx, s.vy, s.vz);
+  const maxAccel = landing
+    ? Math.max(profile.acceleration, profile.braking) + 9.81
+    : 1.18 * (9.81 + profile.acceleration) + 9.81;
+  const travel = (Number.isFinite(speed) ? speed : 0) * dt + maxAccel * dt * dt;
+  const currentRate = Math.hypot(s.fpvPitchRate ?? 0, s.fpvRollRate ?? 0, s.yawVelocity);
+  const maxBodyRate = Math.max(
+    Number.isFinite(currentRate) ? currentRate : 0,
+    landing ? Math.PI * 3 : fpvMaxCommandRate(controls, profile),
+  );
+  const steps = Math.max(
+    1,
+    Math.ceil(dt / (1 / 240)),
+    Math.ceil(travel / halfHeight),
+    Math.ceil((maxBodyRate * dt) / MathUtils.degToRad(5)),
+  );
+  return Number.isFinite(steps) ? Math.min(1024, steps) : 1024;
+}
+
 const nextPosition = { x: 0, y: 0, z: 0 };
 export function stepFlight(
   s: DroneState,
@@ -514,13 +573,16 @@ export function stepFlight(
     if (!envelope.fpv) updateGimbal(s, controls, profile, dt);
     return;
   }
-  const subdivisions = Math.max(
-    1,
-    Math.ceil(
-      (Math.hypot(s.vx, s.vy, s.vz) * dt + profile.acceleration * dt * dt) /
-        (Math.min(envelope.radius, DRONE_RADIUS) / 2),
-    ),
-  );
+  const subdivisions =
+    envelope.fpv && (s.mode === 'flying' || s.mode === 'landing')
+      ? fpvSubdivisions(s, controls, profile, dt, envelope.halfHeight, s.mode === 'landing')
+      : Math.max(
+          1,
+          Math.ceil(
+            (Math.hypot(s.vx, s.vy, s.vz) * dt + profile.acceleration * dt * dt) /
+              (Math.min(envelope.radius, DRONE_RADIUS) / 2),
+          ),
+        );
   const stepDt = dt / subdivisions;
   for (let step = 0; step < subdivisions; step++) {
     if (!envelope.fpv) updateGimbal(s, controls, profile, stepDt);
@@ -528,60 +590,85 @@ export function stepFlight(
     const prevVx = s.vx;
     const prevVz = s.vz;
     const manualFpv = envelope.fpv && s.mode === 'flying';
-    let halfHeight = envelope.halfHeight;
+    let upY = 1;
     if (manualFpv) {
-      const up = stepFpvMotion(s, controls, profile, stepDt);
-      halfHeight =
-        halfHeight * Math.abs(up) + envelope.radius * Math.sqrt(Math.max(0, 1 - up * up));
+      upY = stepFpvMotion(s, controls, profile, stepDt, ground(s.x, s.z));
     } else {
       stepAssistedMotion(s, controls, stepDt, profile, ground, envelope);
+      if (envelope.fpv) {
+        if (s.mode === 'taking-off') {
+          s.fpvMotor = approach(s.fpvMotor ?? 0, 1, stepDt * 4);
+          syncFpvLevelAttitude(s);
+        } else {
+          resetFpvDynamics(s, 0.95);
+          s.fpvLevelHeading ??= s.heading;
+          upY = levelFpvAttitude(s, Math.PI * 3, stepDt, s.fpvLevelHeading);
+        }
+      }
     }
+    const halfHeight = envelope.fpv
+      ? envelope.halfHeight * Math.abs(upY) +
+        envelope.radius * Math.sqrt(Math.max(0, 1 - upY * upY))
+      : envelope.halfHeight;
     const nx = s.x + s.vx * stepDt;
     const ny = s.y + s.vy * stepDt;
     const nz = s.z + s.vz * stepDt;
-    nextPosition.x = nx;
-    nextPosition.y = ny;
-    nextPosition.z = nz;
-    const hit = findObstacle(obstacles, nextPosition, envelope, s.heading, halfHeight);
     const nextGround = ground(nx, nz);
     const nextRest = nextGround + envelope.restHeight;
+    const groundClearance = envelope.fpv
+      ? Math.max(envelope.restHeight, halfHeight)
+      : envelope.restHeight;
+    const groundHit =
+      ny < nextGround + groundClearance &&
+      (s.mode !== 'landing' || (Boolean(envelope.fpv) && (upY < 0.85 || s.vy < -3)));
+    const resolvedY =
+      s.mode === 'landing' && !groundHit ? Math.max(nextGround + groundClearance, ny) : ny;
+    nextPosition.x = nx;
+    nextPosition.y = resolvedY;
+    nextPosition.z = nz;
+    const hit = findObstacle(obstacles, nextPosition, envelope, s.heading, halfHeight);
     const boundary =
       nx < bounds.minX ||
       nx > bounds.maxX ||
       nz < bounds.minZ ||
       nz > bounds.maxZ ||
-      ny - nextRest > bounds.ceiling ||
+      resolvedY - nextRest > bounds.ceiling ||
       (bounds.footprint && !pointInPolygon(nx, nz, bounds.footprint));
-    const groundClearance = manualFpv
-      ? Math.max(envelope.restHeight, halfHeight)
-      : envelope.restHeight;
-    const groundHit = ny < nextGround + groundClearance && s.mode !== 'landing';
     if (hit || boundary || groundHit) {
       s.mode = 'collided';
       s.collision = hit?.name ?? (groundHit ? 'ground' : 'practice boundary');
       s.vx = s.vy = s.vz = s.yawVelocity = 0;
+      if (envelope.fpv) {
+        resetFpvDynamics(s);
+        delete s.fpvLevelHeading;
+      }
       return;
     }
     s.x = nx;
-    s.y = Math.max(nextRest, ny);
+    s.y = Math.max(nextGround + groundClearance, resolvedY);
     s.z = nz;
     if (s.mode === 'taking-off' && s.y >= (s.takeoffY ?? nextRest + TAKEOFF_HEIGHT) - 0.03) {
       s.y = s.takeoffY ?? nextRest + TAKEOFF_HEIGHT;
       s.vy = 0;
       s.mode = 'flying';
+      if (envelope.fpv) {
+        resetFpvDynamics(s, 1);
+        syncFpvLevelAttitude(s);
+        delete s.fpvLevelHeading;
+      }
     }
-    if (s.mode === 'landing' && s.y <= nextRest + 0.01) {
+    if (s.mode === 'landing' && s.y <= nextRest + 0.01 && upY >= 1 - 1e-10) {
       s.y = nextRest;
       s.vx = s.vy = s.vz = s.yawVelocity = s.bank = s.pitch = 0;
       s.mode = 'grounded';
+      if (envelope.fpv) {
+        resetFpvDynamics(s);
+        syncFpvLevelAttitude(s);
+        delete s.fpvLevelHeading;
+      }
       continue;
     }
-    if (manualFpv) continue;
-    if (envelope.fpv) {
-      s.bank = approach(s.bank, 0, stepDt * Math.PI * 3);
-      s.pitch = approach(s.pitch, 0, stepDt * Math.PI * 3);
-      continue;
-    }
+    if (envelope.fpv) continue;
     const sinH = Math.sin(s.heading);
     const cosH = Math.cos(s.heading);
     const momentum = envelope.momentum;

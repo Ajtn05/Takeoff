@@ -1,7 +1,7 @@
 import { bindFlightInstruments } from '../ui/flight-instruments';
 import { bindFlightHud } from '../ui/flight-hud';
 import '../styles/practice.css';
-import { FlightClock, MAX_FRAME_MS, STATUS_INTERVAL_MS } from '../flight/clock';
+import { displayStalled, FlightClock, STATUS_INTERVAL_MS } from '../flight/clock';
 import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
 import { KeyboardInput, RemoteInput } from '../flight/input';
 import { interpolateFpvAttitude } from '../flight/fpv';
@@ -205,7 +205,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (app.querySelector('dialog[open]'))
       return 'Close the open dialog on the laptop before starting.';
     if (state.mode === 'collided') return 'Reset the flight after a collision.';
-    if (source === 'phone' && (!connectedPhone || !remote.fresh(performance.now())))
+    if (source === 'phone' && (!connectedPhone || !remote.available(performance.now())))
       return 'Pair a phone and enable its controls before starting.';
   };
   let previous = performance.now();
@@ -540,7 +540,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     }
     if (message.type === 'action') {
       if (message.generation !== remote.generation) return;
-      if (source !== 'phone' || !remote.fresh(performance.now())) {
+      if (source !== 'phone' || !remote.available(performance.now())) {
         pairing?.send({
           type: 'ack',
           generation: message.generation,
@@ -590,18 +590,22 @@ export async function mount(app: HTMLElement): Promise<void> {
   const frame = (now: number) => {
     const elapsed = now - previous;
     previous = now;
-    if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Resume when ready.');
+    if (!paused && displayStalled(elapsed, source))
+      pause('Display stalled. Resume when ready.', false);
     const currentEnvelope = envelope();
-    const phoneAvailable = currentEnvelope.fpv ? remote.fresh(now) : remote.available(now);
-    if (!paused && source === 'phone' && !phoneAvailable)
+    if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
+    // Acro keeps its tilt with centered sticks. Hold the aircraft in place
+    // during a brief gap so it cannot drift or fall before fresh input arrives.
+    const holdFpv = currentEnvelope.fpv === true && source === 'phone' && !remote.fresh(now);
+    const simulate = !paused && !holdFpv;
     let trackingSeconds = 0;
-    const controls = !paused
+    const controls = simulate
       ? source === 'phone'
         ? remote.read(now)
         : keyboard.read()
       : undefined;
-    clock.advance(elapsed, paused, (seconds) => {
+    clock.advance(elapsed, !simulate, (seconds) => {
       Object.assign(prevState, state);
       stepBefore.x = state.x;
       stepBefore.y = state.y;
@@ -649,7 +653,7 @@ export async function mount(app: HTMLElement): Promise<void> {
       return true;
     });
     const frameDt = Math.min(elapsed / 1000, 0.05);
-    const activeFlight = !paused && state.mode !== 'collided';
+    const activeFlight = simulate && state.mode !== 'collided';
     const alpha = activeFlight ? clock.alpha : 1;
     let displayState = state;
     if (activeFlight && alpha < 1) {

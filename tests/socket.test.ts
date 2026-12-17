@@ -193,3 +193,12 @@ test('queue overflow and send errors retry without waiting for a close frame', (
   );
   assert.equal(sockets.length, 3);
 });
+
+test('bufferedAmount reflects the active socket queue and resets on close', (context) => {
+  const { socket, sockets } = fixture(context);
+  sockets[0].open();
+  sockets[0].bufferedAmount = 512;
+  assert.equal(socket.bufferedAmount, 512);
+  socket.close();
+  assert.equal(socket.bufferedAmount, 0);
+});

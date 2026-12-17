@@ -1,6 +1,6 @@
 import { bindGameView } from '../ui/game-view';
 import { readBestScore, saveBestScore } from '../game/scores';
-import { FlightClock, MAX_FRAME_MS, STATUS_INTERVAL_MS } from '../flight/clock';
+import { displayStalled, FlightClock, STATUS_INTERVAL_MS } from '../flight/clock';
 import { type Action, type ServerMessage, type Telemetry } from '../../shared/protocol';
 import { bindFullscreen } from '../ui/fullscreen';
 import { PhonePairing } from '../network/pairing';
@@ -60,7 +60,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (document.hidden) return 'Return to the laptop page before starting.';
     if (app.querySelector('dialog[open]'))
       return 'Close the open dialog on the laptop before starting.';
-    if (source === 'phone' && (!connectedPhone || !remote.fresh(performance.now())))
+    if (source === 'phone' && (!connectedPhone || !remote.available(performance.now())))
       return 'Pair your phone and enable its controls before starting.';
   };
   let previous = performance.now();
@@ -194,7 +194,7 @@ export async function mount(app: HTMLElement): Promise<void> {
     if (message.type === 'action') {
       if (message.generation !== remote.generation) return;
       const result =
-        source === 'phone' && remote.fresh(performance.now())
+        source === 'phone' && remote.available(performance.now())
           ? perform(message.action)
           : { ok: false, message: 'Phone controls are paused.' };
       pairing?.send({ type: 'ack', generation: message.generation, id: message.id, ...result });
@@ -244,7 +244,8 @@ export async function mount(app: HTMLElement): Promise<void> {
   const frame = (now: number) => {
     const elapsed = now - previous;
     previous = now;
-    if (elapsed > MAX_FRAME_MS && !paused) pause('Display stalled. Resume when ready.');
+    if (!paused && displayStalled(elapsed, source))
+      pause('Display stalled. Resume when ready.', false);
     if (!paused && source === 'phone' && !remote.available(now))
       pause('Waiting for phone input. Resume when the connection returns.', false);
     const input = !paused ? (source === 'phone' ? remote.read(now) : keyboard.read()) : undefined;

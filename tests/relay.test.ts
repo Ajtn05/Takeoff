@@ -8,6 +8,7 @@ import {
   INPUT_TIMEOUT_MS,
   CONTROLLER_TIMEOUT_MS,
   HOST_TIMEOUT_MS,
+  MAX_QUEUE_BYTES,
   neutralControls,
   type ClientMessage,
   type ServerMessage,
@@ -414,6 +415,48 @@ test('unresponsive peer sockets are terminated after socket timeout so reconnect
       { type: 'welcome' }
     >;
     assert.ok(welcome.generation > f.generation);
+  } finally {
+    await f.close();
+  }
+});
+test('relay sheds non-neutral inputs and status under send backpressure without dropping neutral', async () => {
+  const f = await fixture();
+  try {
+    f.host.messages = [];
+    f.phone.messages = [];
+    Object.defineProperty(f.s.host!, 'bufferedAmount', {
+      configurable: true,
+      value: MAX_QUEUE_BYTES / 2 + 1,
+    });
+    f.phone.send({
+      type: 'input',
+      generation: f.generation,
+      seq: 1,
+      controls: { ...neutralControls(), forward: 1 },
+    });
+    f.phone.send({
+      type: 'input',
+      generation: f.generation,
+      seq: 2,
+      controls: neutralControls(),
+    });
+    const received = (await f.host.wait((m) => m.type === 'input')) as Extract<
+      ServerMessage,
+      { type: 'input' }
+    >;
+    assert.equal(received.seq, 2);
+    assert.deepEqual(received.controls, neutralControls());
+    assert.equal(f.s.ready, true);
+
+    Object.defineProperty(f.s.controller!, 'bufferedAmount', {
+      configurable: true,
+      value: MAX_QUEUE_BYTES / 2 + 1,
+    });
+    f.host.send({ type: 'status', status: telemetry });
+    f.phone.send({ type: 'ping', id: 7 });
+    await f.phone.wait((m) => m.type === 'pong' && m.id === 7);
+    assert.equal(f.phone.messages.filter((m) => m.type === 'status').length, 0);
+    assert.equal(f.s.ready, true);
   } finally {
     await f.close();
   }

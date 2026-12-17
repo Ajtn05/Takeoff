@@ -7,6 +7,8 @@ import {
   neutralControls,
   isNeutral,
   HOST_TIMEOUT_MS,
+  INPUT_TIMEOUT_MS,
+  MAX_QUEUE_BYTES,
   type Controls,
   type Action,
   type ServerMessage,
@@ -127,6 +129,15 @@ export function mount(app: HTMLElement): void {
     const transition = changed && (isNeutral(controls) || isNeutral(lastSentControls));
     const minInterval = changed ? ACTIVE_INPUT_INTERVAL_MS : IDLE_INPUT_INTERVAL_MS;
     if (!force && !transition && now - lastInputSentAt < minInterval) {
+      inputDirty = changed;
+      return;
+    }
+    if (
+      !force &&
+      socket.bufferedAmount > 0 &&
+      !(changed && isNeutral(controls) && socket.bufferedAmount < MAX_QUEUE_BYTES / 2) &&
+      now - lastInputSentAt < INPUT_TIMEOUT_MS
+    ) {
       inputDirty = changed;
       return;
     }
@@ -390,8 +401,9 @@ export function mount(app: HTMLElement): void {
     } else updateButtons();
   });
   window.addEventListener('blur', () => {
-    holds.clear();
-    suspend('Phone lost focus. Enable controls to resume.');
+    // Browser overlays can take focus while the controller stays visible.
+    // Release held touches now. visibilitychange handles leaving the page.
+    clear();
   });
   const interval = setInterval(() => {
     const now = performance.now();

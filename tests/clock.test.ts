@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FlightClock, FLIGHT_STEP_SECONDS } from '../src/flight/clock';
+import { displayStalled, FlightClock, FLIGHT_STEP_SECONDS } from '../src/flight/clock';
+import { HOST_TIMEOUT_MS } from '../shared/protocol';
 
 test('flight time stays consistent across display rates', () => {
   const stepCounts = [30, 60, 120].map((rate) => {
@@ -46,4 +47,12 @@ test('catch-up work is bounded after a long display stall', () => {
     return true;
   });
   assert.ok(simulatedSeconds > 0.23 && simulatedSeconds <= 0.25);
+});
+
+test('phone flights tolerate brief frame hitches up to the host timeout', () => {
+  assert.equal(displayStalled(250, 'keyboard'), false);
+  assert.equal(displayStalled(251, 'keyboard'), true);
+  assert.equal(displayStalled(400, 'phone'), false);
+  assert.equal(displayStalled(HOST_TIMEOUT_MS, 'phone'), false);
+  assert.equal(displayStalled(HOST_TIMEOUT_MS + 1, 'phone'), true);
 });

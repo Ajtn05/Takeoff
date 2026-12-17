@@ -4,6 +4,7 @@ import {
   HOST_TIMEOUT_MS,
   CONTROLLER_TIMEOUT_MS,
   MAX_QUEUE_BYTES,
+  isNeutral,
   parseClientMessage,
   type ServerMessage,
   type ClientMessage,
@@ -294,7 +295,8 @@ export class SessionRelay {
   private fromHost(session: Session, message: ClientMessage): void {
     if (message.type === 'status') {
       session.lastHostAt = this.now();
-      this.send(session.controller, message);
+      if ((session.controller?.bufferedAmount ?? 0) <= MAX_QUEUE_BYTES / 2)
+        this.send(session.controller, message);
     }
     if (
       message.type === 'ack' &&
@@ -346,7 +348,8 @@ export class SessionRelay {
     if (message.type === 'input' && message.seq > session.lastSeq) {
       session.lastSeq = message.seq;
       session.lastInputAt = this.now();
-      this.send(session.host, message);
+      if (isNeutral(message.controls) || (session.host?.bufferedAmount ?? 0) <= MAX_QUEUE_BYTES / 2)
+        this.send(session.host, message);
     }
     if (message.type === 'action') {
       if (session.actions.has(message.id)) {

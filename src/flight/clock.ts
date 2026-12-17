@@ -1,6 +1,14 @@
+import { HOST_TIMEOUT_MS } from '../../shared/protocol';
+
 export const FLIGHT_STEP_SECONDS = 1 / 60;
-export const MAX_FRAME_MS = 250;
+const MAX_FRAME_MS = 250;
 export const STATUS_INTERVAL_MS = 100;
+
+// Phone input has its own freshness check. A slow draw only needs to stop
+// a phone flight when the display has missed the laptop status deadline.
+export function displayStalled(elapsedMs: number, source: 'keyboard' | 'phone'): boolean {
+  return elapsedMs > (source === 'phone' ? HOST_TIMEOUT_MS : MAX_FRAME_MS);
+}
 
 export class FlightClock {
   private accumulator = 0;

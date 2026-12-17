@@ -127,20 +127,53 @@ for (const mode of ['practice', 'game']) {
         await expect(flight).toHaveAttribute('data-mode', 'flying', { timeout: 10_000 });
 
       const initialResumes = resumes.length;
+      // Repeated slow laptop frames (e.g. GPU readbacks) must not disable a live controller.
+      for (let hitch = 0; hitch < 2; hitch++) {
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => {
+                const until = performance.now() + 400;
+                while (performance.now() < until) {}
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+              });
+            }),
+        );
+      }
+      await expect(phone.locator('#phone-connection')).toHaveText('Controls ready');
+      await expect(flight).toHaveAttribute(attribute, flying);
+
       dropInputs = true;
       await phone.waitForTimeout(900);
       await expect(flight).toHaveAttribute(attribute, flying);
       await expect(phone.locator('#phone-connection')).toHaveText('Controls ready');
       expect(resumes.length).toBe(initialResumes);
+      if (mode === 'practice') {
+        await phone.locator('#phone-capture').click();
+        await expect(phone.locator('#capture-state')).toContainText('Photo 1 saved');
+      }
       dropInputs = false;
       await expect.poll(() => lastInput).toEqual(neutralControls());
 
-      // Hold a stick across the longer interruption: recovery must clear that position.
+      // Hold a stick across repeated focus changes and then a longer interruption.
       const cdp = await context.newCDPSession(phone);
       const stick = (await phone.locator('#left-stick').boundingBox())!;
+      for (let id = 1; id <= 2; id++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ id, x: stick.x + stick.width * 0.86, y: stick.y + stick.height / 2 }],
+        });
+        await expect.poll(() => lastInput?.yaw ?? 0).toBeGreaterThan(0.99);
+        // A mobile browser overlay can take focus without hiding the controller.
+        await phone.evaluate(() => window.dispatchEvent(new Event('blur')));
+        await expect.poll(() => lastInput).toEqual(neutralControls());
+        await expect(phone.locator('#phone-connection')).toHaveText('Controls ready');
+        await expect(flight).toHaveAttribute(attribute, flying);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
-        touchPoints: [{ id: 1, x: stick.x + stick.width * 0.86, y: stick.y + stick.height / 2 }],
+        touchPoints: [{ id: 3, x: stick.x + stick.width * 0.86, y: stick.y + stick.height / 2 }],
       });
       await expect.poll(() => lastInput?.yaw ?? 0).toBeGreaterThan(0.99);
       dropInputs = true;
@@ -182,6 +215,25 @@ for (const mode of ['practice', 'game']) {
       expect(resumes.length).toBe(recoveredResumes);
       await expect(flight).toHaveAttribute(attribute, paused);
       await expect(phone.locator('#phone-resume')).toBeDisabled();
+
+      // Re-enable, resume, then verify hiding the controller page still pauses controls.
+      await phone.locator('#enable').click();
+      await expect(phone.locator('#phone-resume')).toBeEnabled();
+      await phone.locator('#phone-resume').click();
+      await expect(flight).toHaveAttribute(attribute, flying);
+      await phone.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(flight).toHaveAttribute(attribute, paused);
+      await expect(phone.locator('#phone-connection')).toHaveText('Controls paused');
+      await expect(phone.locator('#enable')).toHaveText('Enable controls');
+      await expect(phone.locator('#enable')).toBeDisabled();
+      await phone.evaluate(() => {
+        delete (document as { hidden?: boolean }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(phone.locator('#enable')).toBeEnabled();
       expect(errors).toEqual([]);
     } finally {
       await context.close();

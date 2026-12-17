@@ -25,6 +25,14 @@ test('the FPV preset opens the onboard camera and updates the paired controller'
 
   const phone = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
   try {
+    let holdInputs = false;
+    await phone.routeWebSocket('**/ws', (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((raw) => {
+        if (holdInputs && JSON.parse(String(raw)).type === 'input') return;
+        server.send(raw);
+      });
+    });
     await phone.goto(url);
     await expect(phone.locator('#stick-mode')).toHaveValue('2');
     await expect(phone.locator('#controller-title')).toHaveText('FPV Acro controls');
@@ -34,6 +42,14 @@ test('the FPV preset opens the onboard camera and updates the paired controller'
     await phone.locator('#enable').click();
     await phone.locator('#phone-takeoff').click();
     await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', /taking-off|flying/);
+    holdInputs = true;
+    await phone.waitForTimeout(900);
+    holdInputs = false;
+    await expect(page.locator('#flight-status')).toHaveAttribute('data-mode', 'flying', {
+      timeout: 10_000,
+    });
+    await expect(page.locator('#flight-status')).toHaveAttribute('data-paused', 'false');
+    await expect(phone.locator('#phone-pause-prompt')).toBeHidden();
 
     await openFlightDialog(page, 'Drone parameters');
     await page.locator('#drone-preset').selectOption('generic');

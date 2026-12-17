@@ -47,6 +47,9 @@ export class TrainerSocket {
   private onOnline?: () => void;
   rtt = 0;
   connected = false;
+  get bufferedAmount(): number {
+    return this.connected ? (this.socket?.bufferedAmount ?? 0) : 0;
+  }
   constructor(
     private hello: Credentials,
     private onMessage: (message: ServerMessage) => void,

@@ -242,7 +242,7 @@ export async function mount(app: HTMLElement): Promise<void> {
   let renderedSequence = -1;
   const clock = new FlightClock();
   const frame = (now: number) => {
-    const elapsed = now - previous;
+    const elapsed = Math.max(0, now - previous);
     previous = now;
     if (!paused && displayStalled(elapsed, source))
       pause('Display stalled. Resume when ready.', false);

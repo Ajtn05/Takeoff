@@ -22,6 +22,7 @@ export class FlightClock {
       this.accumulator = 0;
       return;
     }
+    if (elapsedMs <= 0) return;
     this.accumulator = Math.min(this.accumulator + elapsedMs / 1000, MAX_FRAME_MS / 1000);
     while (this.accumulator >= FLIGHT_STEP_SECONDS) {
       this.accumulator -= FLIGHT_STEP_SECONDS;

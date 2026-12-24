@@ -56,3 +56,14 @@ test('phone flights tolerate brief frame hitches up to the host timeout', () => 
   assert.equal(displayStalled(HOST_TIMEOUT_MS, 'phone'), false);
   assert.equal(displayStalled(HOST_TIMEOUT_MS + 1, 'phone'), true);
 });
+
+test('negative or zero frame elapsed time never makes interpolation alpha negative', () => {
+  const clock = new FlightClock();
+  let steps = 0;
+  clock.advance(-5, false, () => {
+    steps++;
+    return true;
+  });
+  assert.equal(steps, 0);
+  assert.equal(clock.alpha, 0);
+});

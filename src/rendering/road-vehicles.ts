@@ -74,7 +74,7 @@ export function vehicleMaterial(detail = true) {
           if (trim.y > 2.5 && trim.y < 4.5) totalEmissiveRadiance = diffuseColor.rgb * .49;
         `,
           );
-      reflectCampus(shader, 'street', 'trim.y == 1. ? .32 : 0.');
+      reflectCampus(shader, 'street', 'abs(trim.y - 1.) < .5 ? .32 : 0.');
       return;
     }
     shader.uniforms.markings = { value: vehicleMarkings() };

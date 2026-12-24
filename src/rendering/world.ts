@@ -336,6 +336,9 @@ export class TrainingWorld {
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
       // Render targets lose their contents when the GPU context is lost.
       // Rebuild both the visible sky and the convolved reflection map.
+      this.trainingSky.dispose();
+      this.daylight?.background.dispose();
+      this.daylight?.reflection.dispose();
       this.trainingSky = this.createTrainingSky();
       this.daylight = undefined;
       this.applySky();
@@ -1090,15 +1093,17 @@ export class TrainingWorld {
     this.syncLayout();
     if (!this.dirty || this.preparing) return;
     this.dirty = false;
+    if (this.cachedStageW <= 0 || this.cachedStageH <= 0) return;
     resizeRenderer(this.renderer, this.stage, this.cachedStageW, this.cachedStageH);
     this.renderer.setScissorTest(false);
     if (this.map.id === 'ateneo')
       this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
     if (this.display) {
       const canvas = this.renderer.domElement;
-      this.display.target.setSize(canvas.width, canvas.height);
-      this.renderer.setRenderTarget(this.display.target);
-      this.renderer.setScissorTest(false);
+      this.display.begin(this.renderer, canvas.width, canvas.height);
+    } else {
+      this.renderer.setViewport(0, 0, this.cachedStageW, this.cachedStageH);
+      this.renderer.setRenderTarget(null);
     }
     this.renderer.setClearColor('#0d2631');
     this.renderer.clear();

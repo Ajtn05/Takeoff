@@ -81,10 +81,19 @@ export class FlightDisplay {
     this.scene.add(mesh);
   }
 
+  begin(renderer: THREE.WebGLRenderer, width: number, height: number) {
+    this.target.setSize(width, height);
+    this.target.viewport.set(0, 0, width, height);
+    this.target.scissor.set(0, 0, width, height);
+    this.target.scissorTest = false;
+    renderer.setRenderTarget(this.target);
+  }
+
   present(renderer: THREE.WebGLRenderer, width: number, height: number) {
-    renderer.setRenderTarget(null);
     renderer.setViewport(0, 0, width, height);
     renderer.setScissorTest(false);
+    // setRenderTarget(null) floors viewport*dpr to match setSize's buffer dimensions.
+    renderer.setRenderTarget(null);
     renderer.render(this.scene, this.camera);
   }
 }

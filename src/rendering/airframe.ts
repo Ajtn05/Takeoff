@@ -36,7 +36,8 @@ export class Parts {
           : new THREE.MeshStandardMaterial({ ...options, ...finishes[finish] });
       // The outdoor maps have no environment texture. Reflect a soft sky
       // gradient in the glazing as the observer moves around the aircraft.
-      if (finish === 'glass')
+      if (finish === 'glass') {
+        material.customProgramCacheKey = () => 'airframe-glass';
         material.onBeforeCompile = (shader) => {
           shader.fragmentShader = shader.fragmentShader.replace(
             '#include <opaque_fragment>',
@@ -51,6 +52,7 @@ export class Parts {
         `,
           );
         };
+      }
       const mesh = new THREE.Mesh(mergeGeometries(geometries), material);
       mesh.castShadow = mesh.receiveShadow = finish !== 'light';
       parent.add(mesh);

@@ -41,6 +41,10 @@ interface AvenueDetail {
 }
 export interface CityBlock extends Obstacle {
   detail?: VenueDetail | AvenueDetail;
+  /** Storeys from the plan or estimated from the mapped height. */
+  storeys?: number;
+  /** Building height above the local ground, without the foundation skirt. */
+  nominalHeight?: number;
 }
 
 // Estimated from the angled tower outline and the two mapped drives. The
@@ -84,12 +88,16 @@ export function cityBlocks(lot: CityBuilding, ground: GroundSampler): CityBlock[
   const corners = points.map((p) => ground(...p));
   if (!design)
     return [
-      solid(
-        points,
-        Math.min(base, ...corners) - 0.5,
-        Math.max(base + height, Math.max(...corners) + 0.8),
-        name,
-      ),
+      {
+        ...solid(
+          points,
+          Math.min(base, ...corners) - 0.5,
+          Math.max(base + height, Math.max(...corners) + 0.8),
+          name,
+        ),
+        storeys: Math.max(1, Math.round(levels ?? height / 3.35)),
+        nominalHeight: height,
+      },
     ];
   const blocks: CityBlock[] = [];
   function add(

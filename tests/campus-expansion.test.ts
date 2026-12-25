@@ -16,7 +16,7 @@ import { buildingParts, footprintCenter, roofHeight } from '../src/maps/landmark
 import { buildingBase } from '../src/maps/residences';
 import { loadCampus, type TrainingMap } from '../src/maps/maps';
 import { buildCampusBuilding } from '../src/rendering/campus-buildings';
-import { districtGeometry } from '../src/rendering/surroundings';
+import { districtGeometry, type DistrictBuilding } from '../src/rendering/surroundings';
 import { COURTS, LS_POOL } from '../src/maps/campus-facilities';
 import { DECK_THICKNESS } from '../src/maps/surroundings';
 
@@ -168,6 +168,107 @@ test('near and distant city meshes retain mapped roof positions and solid obstac
     assert.equal(
       findObstacle(map.obstaclesWithoutTrees!, { x, y: b.max[1] - 0.2, z }, DRONE_ENVELOPE, 0),
       b,
+    );
+    geometry.dispose();
+  }
+  material.dispose();
+});
+
+test('neighborhood roofs and facades stay inside collision heights and keep skyline range', () => {
+  const house: DistrictBuilding = {
+    name: 'test house',
+    footprint: [
+      [0, 0],
+      [10, 0],
+      [10, 8],
+      [0, 8],
+    ],
+    min: [0, 0, 0],
+    max: [10, 6.7, 8],
+    storeys: 2,
+    nominalHeight: 6.7,
+  };
+  const walkup: DistrictBuilding = {
+    name: 'test walk-up',
+    footprint: [
+      [100, 0],
+      [112, 0],
+      [112, 9],
+      [100, 9],
+    ],
+    min: [100, 0, 0],
+    max: [112, 10.1, 9],
+    storeys: 3,
+    nominalHeight: 10.1,
+  };
+  const apartment: DistrictBuilding = {
+    name: 'test apartment',
+    footprint: [
+      [200, 0],
+      [214, 0],
+      [214, 12],
+      [200, 12],
+    ],
+    min: [200, 0, 0],
+    max: [214, 33.5, 12],
+    storeys: 10,
+    nominalHeight: 33.5,
+  };
+  const material = new THREE.MeshBasicMaterial();
+  for (const [building, topV, pitched] of [
+    [house, 0.25, true],
+    [walkup, 0.625, true],
+    [apartment, 0, false],
+  ] as const) {
+    const { geometry, skylineCount } = districtGeometry([building]);
+    const positions = geometry.getAttribute('position'),
+      surfaces = geometry.getAttribute('aSurface'),
+      uv = geometry.getAttribute('uv');
+    let maxY = -Infinity,
+      wallVMax = -Infinity,
+      wallVMin = Infinity,
+      roofTop = false,
+      gableOrTrim = false;
+    for (let i = 0; i < positions.count; i++) {
+      const y = positions.getY(i),
+        surface = surfaces.getX(i);
+      assert.ok(Number.isFinite(y) && y <= building.max[1] + 1e-4);
+      maxY = Math.max(maxY, y);
+      if (surface === 1 && Math.abs(y - building.max[1]) < 0.001) roofTop = true;
+      if (surface === 3) gableOrTrim = true;
+      if (surface === 0 || surface === 4) {
+        assert.ok(Number.isFinite(uv.getX(i)) && Number.isFinite(uv.getY(i)));
+        if (surface === 0) {
+          wallVMax = Math.max(wallVMax, uv.getY(i));
+          wallVMin = Math.min(wallVMin, uv.getY(i));
+        }
+      }
+    }
+    assert.ok(Math.abs(maxY - building.max[1]) < 0.001, building.name);
+    assert.equal(geometry.boundingBox!.max.y, maxY);
+    if (pitched) {
+      assert.ok(roofTop, building.name);
+      assert.ok(wallVMax > 0 && wallVMax <= topV + 1e-4, building.name);
+      assert.ok(wallVMin < wallVMax, building.name);
+      assert.ok(geometry.index!.count > skylineCount, building.name);
+      assert.ok(surfaces.array.includes(1), building.name);
+    } else {
+      assert.equal(roofTop, false, building.name);
+      assert.ok(surfaces.array.includes(2), building.name);
+      assert.ok(surfaces.array.includes(4), building.name);
+      assert.equal(surfaces.array.includes(1), false, building.name);
+      assert.equal(gableOrTrim, false, building.name);
+      assert.equal(geometry.index!.count, skylineCount, building.name);
+    }
+    const mesh = new THREE.Mesh(geometry, material);
+    const [x, z] = building.footprint!.reduce(
+      ([sx, sz], [px, pz]) => [sx + px / 4, sz + pz / 4],
+      [0, 0],
+    );
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
+    assert.ok(
+      Math.abs(ray.intersectObject(mesh)[0].point.y - building.max[1]) < 0.001,
+      building.name,
     );
     geometry.dispose();
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { FlightDisplay } from '../src/rendering/flight-renderer';
 import { renderViewport } from '../src/rendering/viewport';
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
@@ -98,4 +99,52 @@ test('renderViewport reapplies default framebuffer target so floored viewport ma
     'target:null',
     'render',
   ]);
+});
+
+test('FlightDisplay resolves full clear pass on startup, resize, and layout invalidation', () => {
+  const display = new FlightDisplay(4);
+  const events: string[] = [];
+  const renderer = {
+    setRenderTarget: (next: THREE.WebGLRenderTarget | null) => {
+      assert.equal(next, display.target);
+      events.push(
+        `target:${display.target.viewport.toArray().join(',')}:${display.target.scissorTest}`,
+      );
+    },
+    setClearColor: (color: THREE.ColorRepresentation, alpha?: number) => {
+      events.push(`color:${String(color)}:${alpha}`);
+    },
+    render: (scene: THREE.Scene) => {
+      assert.equal(display.target.scissorTest, false);
+      assert.equal(scene.children.length, 0);
+      assert.ok(scene.background instanceof THREE.Color);
+      events.push(`resolve:#${scene.background.getHexString()}`);
+    },
+    clear: () => {
+      events.push('clear');
+    },
+  } as unknown as THREE.WebGLRenderer;
+
+  display.begin(renderer, 1440, 1050, '#0d2631');
+  display.target.scissorTest = true;
+  display.begin(renderer, 1440, 1050, '#0d2631');
+  display.invalidate();
+  display.begin(renderer, 1440, 1050, '#0d2631');
+  display.begin(renderer, 1280, 720, '#0d2631');
+
+  assert.deepEqual(events, [
+    'target:0,0,1440,1050:false',
+    'color:#0d2631:1',
+    'resolve:#0d2631',
+    'target:0,0,1440,1050:false',
+    'color:#0d2631:1',
+    'clear',
+    'target:0,0,1440,1050:false',
+    'color:#0d2631:1',
+    'resolve:#0d2631',
+    'target:0,0,1280,720:false',
+    'color:#0d2631:1',
+    'resolve:#0d2631',
+  ]);
+  display.target.dispose();
 });

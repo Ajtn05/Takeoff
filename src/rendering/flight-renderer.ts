@@ -54,10 +54,14 @@ export function flightBuffer(width: number, height: number, samples: number, rev
 export class FlightDisplay {
   readonly target: THREE.WebGLRenderTarget;
   private scene = new THREE.Scene();
+  private clearScene = new THREE.Scene();
+  private clearColor = new THREE.Color();
   private camera = new THREE.OrthographicCamera();
+  private needsClear = true;
 
   constructor(samples: number) {
     this.target = flightBuffer(1, 1, samples, true);
+    this.clearScene.background = this.clearColor;
     // The viewport shaders already write display sRGB to the RGBA8 target.
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
@@ -81,12 +85,36 @@ export class FlightDisplay {
     this.scene.add(mesh);
   }
 
-  begin(renderer: THREE.WebGLRenderer, width: number, height: number) {
-    this.target.setSize(width, height);
+  invalidate() {
+    this.needsClear = true;
+  }
+
+  begin(
+    renderer: THREE.WebGLRenderer,
+    width: number,
+    height: number,
+    clearColor: THREE.ColorRepresentation = '#0d2631',
+  ) {
+    if (this.target.width !== width || this.target.height !== height) {
+      this.target.setSize(width, height);
+      this.needsClear = true;
+    }
     this.target.viewport.set(0, 0, width, height);
     this.target.scissor.set(0, 0, width, height);
     this.target.scissorTest = false;
     renderer.setRenderTarget(this.target);
+    renderer.setClearColor(clearColor, 1);
+    if (this.needsClear) {
+      this.needsClear = false;
+      this.clearColor.set(clearColor);
+      // Clearing a multisampled target only clears its MSAA renderbuffer;
+      // subsequent scissored viewport renders resolve only their subrects into
+      // target.texture because gl.blitFramebuffer clips to GL_SCISSOR_TEST.
+      // Render an empty un-scissored pass so unused margins get the clear color.
+      renderer.render(this.clearScene, this.camera);
+    } else {
+      renderer.clear();
+    }
   }
 
   present(renderer: THREE.WebGLRenderer, width: number, height: number) {

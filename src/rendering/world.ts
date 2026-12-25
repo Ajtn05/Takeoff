@@ -344,6 +344,7 @@ export class TrainingWorld {
       this.applySky();
       this.districtShadows.dirty = true;
       this.renderer.shadowMap.needsUpdate = true;
+      this.display?.invalidate();
       this.dirty = true;
       this.warmUpShaders();
       window.dispatchEvent(new CustomEvent('trainer-context-restored'));
@@ -395,6 +396,7 @@ export class TrainingWorld {
       this.cachedCamRect.height !== this.lastCamH
     ) {
       this.dirty = true;
+      this.display?.invalidate();
       this.lastStageW = this.cachedStageW;
       this.lastStageH = this.cachedStageH;
       this.lastObsL = this.cachedObsRect.left;
@@ -1100,13 +1102,13 @@ export class TrainingWorld {
       this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
     if (this.display) {
       const canvas = this.renderer.domElement;
-      this.display.begin(this.renderer, canvas.width, canvas.height);
+      this.display.begin(this.renderer, canvas.width, canvas.height, '#0d2631');
     } else {
       this.renderer.setViewport(0, 0, this.cachedStageW, this.cachedStageH);
       this.renderer.setRenderTarget(null);
+      this.renderer.setClearColor('#0d2631');
+      this.renderer.clear();
     }
-    this.renderer.setClearColor('#0d2631');
-    this.renderer.clear();
     this.renderer.setScissorTest(true);
     const stageBounds = this.cachedStageRect;
     const obsRect = this.cachedObsRect;

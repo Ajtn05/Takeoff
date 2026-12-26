@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { litWindows } from './night-lighting';
 
 // Shared, mipmapped surfaces keep the hundreds of small panes and pierced
 // blocks legible at street level without an object for every slat or opening.
@@ -76,9 +77,11 @@ export function residenceMaterial(color: string) {
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 4;
-  return new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshStandardMaterial({
     map,
     roughness: screen ? 0.86 : 0.42,
     alphaTest: screen ? 0.22 : 0,
   });
+  if (!screen) litWindows(material);
+  return material;
 }

@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import type { MapPoint } from '../flight/simulation';
 import type { Vertex } from '../maps/building-geometry';
 import { CROSSARMS, MORO_LORENZO, pitchFrame, UTILITY_POLES } from '../maps/campus-fixtures';
+import { nightEmission } from './night-lighting';
 import type { TrainingEnvironment } from './training-environment';
 
 const steel = '#969d9e',
   trim = '#475054',
   aluminium = '#c2c7c4',
-  lens = '#fffce8';
+  lens = '#fffce8',
+  floodLens = '#f1f8ff';
 const enamel = '#284a43',
   white = '#f3f4ed';
 
@@ -87,7 +89,7 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   >();
   const lensBatches = new Map<
     string,
-    { geometry: THREE.BufferGeometry; instances: { matrix: THREE.Matrix4 }[] }
+    { geometry: THREE.BufferGeometry; stadium: boolean; instances: { matrix: THREE.Matrix4 }[] }
   >();
   const fence = netting(env.group, true),
     net = netting(env.group, false);
@@ -99,11 +101,12 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   function add(geometry: THREE.BufferGeometry, color: string) {
     transform.updateMatrix();
     const cellKey = `${geoIds.get(geometry)}|${Math.floor(transform.position.x / 480)},${Math.floor(transform.position.z / 480)}`;
-    if (color === lens) {
-      let batch = lensBatches.get(cellKey);
+    if (color === lens || color === floodLens) {
+      const key = cellKey + color;
+      let batch = lensBatches.get(key);
       if (!batch) {
-        batch = { geometry, instances: [] };
-        lensBatches.set(cellKey, batch);
+        batch = { geometry, stadium: color === floodLens, instances: [] };
+        lensBatches.set(key, batch);
       }
       batch.instances.push({ matrix: transform.matrix.clone() });
       return;
@@ -166,7 +169,7 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
           panel(
             at(u, y - Math.sin(tilt) * 0.2, 0.2 + Math.cos(tilt) * 0.2),
             [0.74, 0.59, 0.052],
-            lens,
+            floodLens,
             yaw,
             tilt,
           );
@@ -256,11 +259,10 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   }
   net.build();
   const material = new THREE.MeshLambertMaterial();
-  const lensMaterial = new THREE.MeshLambertMaterial({
-    color: lens,
-    emissive: '#ffdf9c',
-    emissiveIntensity: 0,
-  });
+  const lensMaterial = new THREE.MeshLambertMaterial({ color: lens });
+  const stadiumMaterial = new THREE.MeshLambertMaterial({ color: floodLens });
+  nightEmission(lensMaterial, '#ffdc9e', 2.2);
+  nightEmission(stadiumMaterial, '#e3efff', 3.5);
   const tint = new THREE.Color();
   for (const { geometry, instances } of batches.values()) {
     const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
@@ -275,15 +277,18 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     mesh.raycast = () => {};
     env.group.add(mesh);
   }
-  for (const { geometry, instances } of lensBatches.values()) {
-    const mesh = new THREE.InstancedMesh(geometry, lensMaterial, instances.length);
+  for (const { geometry, instances, stadium } of lensBatches.values()) {
+    const mesh = new THREE.InstancedMesh(
+      geometry,
+      stadium ? stadiumMaterial : lensMaterial,
+      instances.length,
+    );
     mesh.name = 'Campus lamp lenses';
     instances.forEach(({ matrix }, i) => mesh.setMatrixAt(i, matrix));
     mesh.computeBoundingBox();
     mesh.computeBoundingSphere();
     mesh.castShadow = mesh.receiveShadow = false;
     mesh.userData.ownedMaterial = true;
-    mesh.userData.nightLamp = true;
     mesh.raycast = () => {};
     env.group.add(mesh);
   }

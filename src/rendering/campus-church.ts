@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GESU_FRONT, STATUE_OFFSET } from '../maps/landmarks';
+import { lampLens } from './night-lighting';
 import { sacredHeart } from './sacred-heart';
 import { type BuildingPart, type Vertex } from '../maps/landmarks';
 import type { DrawMesh } from './campus-buildings';
@@ -179,7 +180,7 @@ export function churchPlaza(base: number, draw: DrawMesh, parent: THREE.Object3D
       const x = s * (d > 1 ? 12 : 18);
       block(x, 0.29, d, 0.36, 0.44, 0.36, stone);
       block(x, 1.81, d, 0.205, 3.22, 0.195, dark);
-      block(x, 2.45, d + 0.104, 0.118, 1.72, 0.025, '#e1d9be');
+      lampLens(block(x, 2.45, d + 0.104, 0.118, 1.72, 0.025, '#e1d9be'), '#ffda93');
       block(x, 3.43, d, 0.24, 0.099, 0.22, dark);
     }
   }

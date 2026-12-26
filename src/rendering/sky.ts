@@ -189,7 +189,7 @@ export function campusSky(
   return { background, reflection };
 }
 
-const STARFIELD_GLSL = /* glsl */ `
+const NIGHT_SKY_GLSL = /* glsl */ `
   float hash13(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.yzx + 33.33);
@@ -229,7 +229,7 @@ const STARFIELD_GLSL = /* glsl */ `
     vec3 rnd = hash33(id + 19.7);
     vec2 center = 0.22 + 0.56 * rnd.xy;
     float d = length(local - center);
-    float radius = mix(0.06, 0.18, rnd.z);
+    float radius = mix(0.045, 0.11, rnd.z);
     float core = 1.0 - smoothstep(0.0, radius, d);
     float glow = 1.0 - smoothstep(0.0, radius * 2.6, d);
     float brightness = step(threshold, chance) * pow(hash13(id + 7.3), 2.4);
@@ -246,6 +246,21 @@ const STARFIELD_GLSL = /* glsl */ `
     vec3 color = mix(vec3(0.74, 0.84, 1.0), vec3(1.0, 0.97, 0.9), smoothstep(0.25, 0.75, tint));
     color = mix(color, vec3(1.0, 0.78, 0.58), smoothstep(0.82, 0.98, tint) * 0.7);
     return color * star;
+  }
+
+  vec3 nightLights(vec3 ray) {
+    float alignment = max(dot(ray, moon), 0.0);
+    float visibility = moonVisible * smoothstep(-0.01, 0.12, moon.y);
+    float glare = pow(alignment, 22.0) * visibility;
+    vec3 stars = starField(ray) * starIntensity * smoothstep(0.04, 0.38, ray.y);
+    // Use angular distance for a filtered edge even on the smaller sky cube.
+    float d = length(ray - moon);
+    float edge = max(fwidth(d) * 0.55, 0.0002);
+    float disc = 1.0 - smoothstep(0.006 - edge, 0.006 + edge, d);
+    vec3 tint = mix(vec3(1.0, 0.72, 0.46), vec3(0.78, 0.88, 1.0),
+                    smoothstep(0.0, 0.34, moon.y));
+    float halo = 0.14 * pow(alignment, 1250.0) + 0.036 * pow(alignment, 115.0);
+    return stars * (1.0 - glare) + tint * ((disc * 1.4 + halo) * visibility + 0.012 * glare);
   }
 `;
 
@@ -317,7 +332,7 @@ export function createDynamicSky(renderer: THREE.WebGLRenderer): DynamicTraining
       uniform float twilightFactor;
       uniform float moonVisible;
 
-      ${STARFIELD_GLSL}
+      ${NIGHT_SKY_GLSL}
 
       float density(vec2 uv) {
         vec2 detail = mat2(1.92, 1.44, -1.44, 1.92) * uv;
@@ -339,9 +354,7 @@ export function createDynamicSky(renderer: THREE.WebGLRenderer): DynamicTraining
         sky = mix(sky, horizon, twilightFactor * horizonBand * 0.3 * (0.35 + 0.65 * sunAz));
         sky += sunGlow * twilightFactor * horizonBand * (0.12 + 0.3 * pow(sunAz, 2.0));
 
-        // Pinpoint stars, faded into the horizon haze and occluded by clouds.
-        float starFade = smoothstep(0.015, 0.28, ray.y);
-        sky += starField(ray) * starIntensity * starFade * 1.35;
+        sky += nightLights(ray);
 
         // Golden sun disc and Mie halo, fading as the sun dips below the horizon.
         float sunDot = max(dot(ray, sun), 0.0);
@@ -353,32 +366,17 @@ export function createDynamicSky(renderer: THREE.WebGLRenderer): DynamicTraining
             sunGlow * (0.42 * pow(sunDot, 300.0) + 0.16 * pow(sunDot, 22.0))) *
           sunAbove;
 
-        // Silver moon disc and soft halo.
-        float moonDot = max(dot(ray, moon), 0.0);
-        float moonAbove = smoothstep(-0.04, 0.06, moon.y);
-        float moonVis = moonVisible * moonAbove;
-        float moonDisc = smoothstep(0.99986, 0.99994, moonDot);
-        sky +=
-          vec3(0.82, 0.89, 1.0) *
-          (moonDisc * 1.25 + 0.5 * pow(moonDot, 320.0) + 0.1 * pow(moonDot, 20.0)) *
-          moonVis;
-
         // Project the cloud layer onto a shallow dome, lit by sunlight by day and
         // rim-lit by moonlight at night.
         vec2 uv = ray.xz * (0.19 / (h + 0.24)) + vec2(0.23, 0.64);
         float cloud = density(uv);
-        float shadow = density(uv + 0.026 * (sun.xz - ray.xz));
+        vec2 light = mix(sun.xz, moon.xz, moonVisible);
+        float shadow = density(uv + 0.026 * (light - ray.xz));
         float cover = smoothstep(0.515, 0.61, cloud) * smoothstep(0.005, 0.12, ray.y);
         float lit = smoothstep(-0.06, 0.12, cloud - shadow + 0.52 - cloud * 0.9);
         vec3 vapor = mix(cloudShadow, cloudLit, lit);
-        float moonShadow = density(uv + 0.026 * (moon.xz - ray.xz));
-        float moonLit = smoothstep(-0.06, 0.12, cloud - moonShadow + 0.52 - cloud * 0.9);
-        vapor +=
-          vec3(0.48, 0.58, 0.86) *
-          moonLit *
-          moonVisible *
-          (1.0 - dayFactor) *
-          0.35;
+        float backlight = pow(max(0.0, dot(ray, moon)), 12.0);
+        vapor *= 1.0 + moonVisible * (0.85 * backlight - 0.48);
         sky = mix(sky, vapor, cover);
 
         gl_FragColor = vec4(sky, 1.0);
@@ -492,7 +490,7 @@ export function createDynamicCampusSky(
       uniform float twilightFactor;
       uniform float moonVisible;
 
-      ${STARFIELD_GLSL}
+      ${NIGHT_SKY_GLSL}
 
       void main() {
         vec3 ray = normalize(direction);
@@ -516,20 +514,14 @@ export function createDynamicCampusSky(
           mix(vec3(0.008, 0.012, 0.026), horizon * 0.35, 0.3),
           smoothstep(0.0, 0.25, -ray.y)
         );
-        nightSky += starField(ray) * starIntensity * smoothstep(0.02, 0.3, ray.y) * 1.35;
-        float moonDot = max(dot(ray, moon), 0.0);
-        float moonAbove = smoothstep(-0.04, 0.06, moon.y);
-        float moonVis = moonVisible * moonAbove;
-        float moonDisc = smoothstep(0.99986, 0.99994, moonDot);
-        nightSky +=
-          vec3(0.82, 0.89, 1.0) *
-          (moonDisc * 1.15 + 0.45 * pow(moonDot, 320.0) + 0.1 * pow(moonDot, 18.0)) *
-          moonVis;
+        nightSky += nightLights(ray);
 
         // Subtle moonlit clouds traced from the daytime panorama luminance.
         float panoLum = dot(pano, vec3(0.3, 0.59, 0.11));
         float nightCover = smoothstep(0.4, 0.78, panoLum) * smoothstep(0.0, 0.12, h);
         vec3 nightCloud = mix(cloudShadow * 0.85, cloudLit, smoothstep(0.25, 0.8, panoLum));
+        float backlight = pow(max(0.0, dot(ray, moon)), 12.0);
+        nightCloud *= 1.0 + moonVisible * (0.85 * backlight - 0.48);
         nightSky = mix(nightSky, nightCloud, nightCover);
 
         // Golden sunrise/sunset clouds: tint the panorama with the warm palette.

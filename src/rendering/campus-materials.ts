@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { campusSurface, RIVER, scannedMaterial } from './campus-surfaces';
 import { residenceMaterial } from './residence-materials';
+import { litWindows, nightEmission } from './night-lighting';
 import { reflectCampus } from './campus-textures';
 
 export const CLASSROOM = '#557079';
@@ -56,6 +57,8 @@ export function campusMaterial(
     // A little light through the pane in addition to sky reflections.
     material.emissive.set(color);
     material.emissiveIntensity = color === '#354357' ? 0.09 : 0.18;
+    // The Church of the Gesù has a continuous glazed lantern and fanlights.
+    if (color === '#365c70') nightEmission(material, '#ffcf87', 0.36);
     material.customProgramCacheKey = () => 'campus-glass';
     material.onBeforeCompile = (shader) => reflectCampus(shader, 'garden', '.32');
   }
@@ -116,5 +119,6 @@ function classroomGlass() {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.38 });
   material.customProgramCacheKey = () => 'campus-classroom';
   material.onBeforeCompile = (shader) => reflectCampus(shader, 'garden', '.23');
+  litWindows(material);
   return material;
 }

@@ -165,17 +165,17 @@ const NIGHT: Palette = {
   sunColor: rgb('#b8c8ee'),
   sunIntensity: 0.42,
   campusSunIntensity: 0.48,
-  hemiSkyColor: rgb('#22365f'),
-  hemiGroundColor: rgb('#0b111d'),
-  hemiIntensity: 0.55,
-  skyZenithColor: rgb('#040919'),
-  skyHorizonColor: rgb('#0b1830'),
+  hemiSkyColor: rgb('#7488b4'),
+  hemiGroundColor: rgb('#434e69'),
+  hemiIntensity: 0.65,
+  skyZenithColor: rgb('#050b1c'),
+  skyHorizonColor: rgb('#243657'),
   skySunGlowColor: rgb('#30497a'),
-  cloudLitColor: rgb('#5a6da0'),
-  cloudShadowColor: rgb('#121a30'),
-  fogColor: rgb('#0a1324'),
-  campusFogColor: rgb('#080f1c'),
-  campusReflectionTint: [0.36, 0.44, 0.62],
+  cloudLitColor: rgb('#45577a'),
+  cloudShadowColor: rgb('#10192a'),
+  fogColor: rgb('#182841'),
+  campusFogColor: rgb('#192439'),
+  campusReflectionTint: [0.09, 0.14, 0.24],
   campusEnvironmentIntensity: 0.16,
   clearColor: rgb('#050b16'),
   exposure: 0.95,
@@ -599,10 +599,16 @@ export function evaluateDayNight(hours: number): DayNightState {
     Math.sin(moonAngle) * Math.sin(moonTilt),
   ).normalize();
 
-  const lightDirection =
-    sunDirection.y >= -0.02
-      ? clampLightDirection(sunDirection, 0.22)
-      : clampLightDirection(moonDirection, 0.25);
+  // Reuse one shadow map. Let the last direct sunlight die away before
+  // switching azimuth, then bring up the moon through the horizon haze.
+  const handoff = -0.08;
+  const solar = sunDirection.y >= handoff;
+  const direct = solar
+    ? smoothstep((sunDirection.y - handoff) / 0.14)
+    : smoothstep((handoff - sunDirection.y) / 0.36);
+  const lightDirection = solar
+    ? clampLightDirection(sunDirection, 0.22)
+    : clampLightDirection(moonDirection, 0.25);
 
   return {
     hours: h,
@@ -619,11 +625,11 @@ export function evaluateDayNight(hours: number): DayNightState {
     starIntensity: palette.starIntensity,
     moonVisible: palette.moonVisible,
     sunColor: toColor(palette.sunColor),
-    sunIntensity: palette.sunIntensity,
-    campusSunIntensity: palette.campusSunIntensity,
+    sunIntensity: palette.sunIntensity * direct,
+    campusSunIntensity: palette.campusSunIntensity * direct,
     hemiSkyColor: toColor(palette.hemiSkyColor),
     hemiGroundColor: toColor(palette.hemiGroundColor),
-    hemiIntensity: palette.hemiIntensity,
+    hemiIntensity: palette.hemiIntensity + (1 - direct) * 0.38,
     skyZenithColor: toColor(palette.skyZenithColor),
     skyHorizonColor: toColor(palette.skyHorizonColor),
     skySunGlowColor: toColor(palette.skySunGlowColor),

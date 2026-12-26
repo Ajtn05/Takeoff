@@ -250,11 +250,15 @@ export function buildFacades(
     ) => {
       const pane = panel(w, high, 0, color, u, y, offset);
       const uv = pane.geometry.getAttribute('uv');
+      // Integer offsets preserve the repeating glass texture and give each
+      // window run its own stable set of occupied rooms.
+      const tileX = Math.round(pane.position.x + pane.position.z);
+      const tileY = Math.round(pane.position.y);
       for (let k = 0; k < uv.count; k++)
         uv.setXY(
           k,
-          uv.getX(k) * Math.max(1, Math.round(w / 1.5)),
-          uv.getY(k) * Math.max(1, Math.round(high / 2.8)),
+          tileX + uv.getX(k) * Math.max(1, Math.round(w / 1.5)),
+          tileY + uv.getY(k) * Math.max(1, Math.round(high / 2.8)),
         );
     };
     const name = model.sign?.[0] === i ? model.sign[1] : undefined;

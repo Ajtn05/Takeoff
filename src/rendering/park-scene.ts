@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
+import { lampLens } from './night-lighting';
 import { parkLandscape } from './park-landscape';
 import { campusTextures } from './campus-textures';
 import { buildCourses } from './practice-scene';
@@ -15,7 +16,9 @@ export function buildPark(environment: TrainingEnvironment): void {
   environment.box([10.9, 0.16, 12.9], '#3a4248', [-14, 6.4, -13]);
   for (let i = 0; i < 5; i++) {
     const z = -17.7 + i * 2.3;
-    environment.box([0.06, 4.8, 1.92], '#557079', [-8.96, 3.55, z]);
+    const pane = environment.box([0.06, 4.8, 1.92], '#557079', [-8.96, 3.55, z]);
+    const uv = pane.geometry.getAttribute('uv');
+    for (let j = 0; j < uv.count; j++) uv.setX(j, uv.getX(j) + 7 + i);
     environment.box([0.2, 0.11, 2.04], '#958477', [-8.9, 1.1, z]);
     environment.box([0.2, 5.24, 0.1], '#88654b', [-8.9, 3.7, z + 1.1]);
   }
@@ -23,6 +26,14 @@ export function buildPark(environment: TrainingEnvironment): void {
     environment.box([0.14, 6.3, 0.17], '#9a6847', [-9.3 - 0.24 * i, 3.15, -6.94]);
   }
   environment.box([4, 0.4, 2], pavement, [-6.5, 0.2, -13]);
+  // Downlights beneath the gallery eaves wash the steps and the entrance.
+  for (const z of [-17, -9]) {
+    const lens = environment.box([0.38, 0.045, 0.62], '#ffefd9', [-8.75, 6.3, z]);
+    lampLens(lens, '#ffdfac');
+    const light = new THREE.PointLight('#ffd499', 48, 12);
+    light.position.set(-8.38, 5.96, z);
+    environment.group.add(light);
+  }
   environment.subject.position.set(0, 0, -13);
   environment.group.add(environment.subject);
   environment.mesh(
@@ -44,6 +55,21 @@ export function buildPark(environment: TrainingEnvironment): void {
     environment.subject,
   );
   sculpture.rotation.x = 0.3;
+  // Flush uplights stay clear of the flight path and light both sides of the sculpture.
+  for (const side of [-1, 1]) {
+    const x = side * 1.48,
+      z = -13 + side * 1.62;
+    const lens = environment.mesh(new THREE.CylinderGeometry(0.135, 0.16, 0.018, 20), '#ecdfcd', [
+      x,
+      0.01,
+      z,
+    ]);
+    lampLens(lens, '#ffdfa4');
+    const spot = new THREE.SpotLight('#ffcc88', 33, 8, 0.57, 0.8);
+    spot.position.set(x, 0.09, z);
+    spot.target.position.set(0, 3.2, -13);
+    environment.group.add(spot, spot.target);
+  }
   environment.box([7, 0.05, 195], pavement, [35, -0.025, 0]);
   environment.box([210, 0.05, 6], pavement, [0, -0.026, -35]);
   for (const [x, z, w, h, d] of [
@@ -63,6 +89,11 @@ export function buildPark(environment: TrainingEnvironment): void {
     [5, -22],
     [20, 5],
   ]) {
+    const strip = environment.box([1.42, 0.032, 0.06], '#fff2d8', [x, 0.735, z + 0.21]);
+    lampLens(strip, '#ffd69c', 1.4);
+    const light = new THREE.PointLight('#ffc478', 2.8, 4.5);
+    light.position.set(x, 0.6, z + 0.22);
+    environment.group.add(light);
     for (let i = 0; i < 5; i++) {
       environment.box([2.3, 0.09, 0.115], '#b47646', [x, 0.8, z - 0.26 + i * 0.13]);
       if (i < 2) environment.box([2.3, 0.14, 0.06], '#b47646', [x, 1.05 + i * 0.16, z - 0.32]);

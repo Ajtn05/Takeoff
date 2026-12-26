@@ -5,13 +5,52 @@ import type { MapPoint } from '../flight/simulation';
 const SIZE = 2048;
 const coverageCache = new WeakMap<TrainingMap, Uint8Array<ArrayBuffer>>();
 
-// Soft ambient occlusion in plan view. Rasterise directly into the two
-// linear channels used by the shader. Avoid holding up the first render
-// with thousands of small overlapping canvas strokes and texture copies.
+// Store warm street lighting and cool floodlighting in the remaining two
+// channels of the terrain occlusion map. One lookup covers every fixture,
+// including the paving, painted lines and track over the terrain.
+function illuminate(pixels: Uint8Array, map: TrainingMap) {
+  const half = SIZE / 2;
+  for (const {
+    point: [x, z],
+    yaw,
+    height,
+    type,
+  } of map.fixtures!.poles) {
+    const stadium = type === 'stadium';
+    const dx = Math.sin(yaw),
+      dz = Math.cos(yaw);
+    const width = height * (stadium ? 1.55 : 1.22);
+    const depth = height * (stadium ? 1.95 : 0.92);
+    const reach = Math.ceil(2 * Math.max(width, depth));
+    for (const side of type === 'median' ? [-1, 1] : [1]) {
+      const offset = stadium ? height * 1.36 : (type === 'campus' ? 1.27 : 3.05) * side;
+      const cx = half + x + dx * offset,
+        cz = half + z + dz * offset;
+      for (let j = Math.max(0, Math.floor(cz - reach)); j < Math.min(SIZE, cz + reach); j++) {
+        for (let i = Math.max(0, Math.floor(cx - reach)); i < Math.min(SIZE, cx + reach); i++) {
+          const u = i + 0.5 - cx,
+            v = j + 0.5 - cz;
+          const across = (u * dz - v * dx) / width;
+          const along = (u * dx + v * dz) / depth;
+          const r2 = across * across + along * along;
+          if (r2 >= 4) continue;
+          const falloff = (1 - 0.25 * r2) / (1 + r2);
+          const index = (j * SIZE + i) * 4 + (stadium ? 3 : 2);
+          pixels[index] = Math.min(
+            255,
+            pixels[index] + Math.round((stadium ? 124 : 215) * falloff * falloff),
+          );
+        }
+      }
+    }
+  }
+}
+
+// Soft ambient occlusion in plan view.
 function coverage(map: TrainingMap) {
   const cached = coverageCache.get(map);
   if (cached) return cached;
-  const pixels = new Uint8Array(SIZE * SIZE * 2);
+  const pixels = new Uint8Array(SIZE * SIZE * 4);
   const half = SIZE / 2;
   function foundation(points: MapPoint[]) {
     if (Math.abs(points[0][0]) > 1100 || Math.abs(points[0][1]) > 1100) return;
@@ -35,8 +74,8 @@ function coverage(map: TrainingMap) {
           for (let z = low; z < high; z++) {
             const v = z + 0.5 - az;
             const dzv = dz * v;
-            let idx = ((z + half) * SIZE + left + half) * 2;
-            for (let x = left; x < right; x++, idx += 2) {
+            let idx = ((z + half) * SIZE + left + half) * 4;
+            for (let x = left; x < right; x++, idx += 4) {
               const u = x + 0.5 - ax;
               const rawT = (dx * u + dzv) * invLengthSq;
               const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT;
@@ -84,8 +123,8 @@ function coverage(map: TrainingMap) {
       const left = Math.max(minX, Math.ceil(x - span - 0.5));
       const right = Math.min(maxX, Math.floor(x + span - 0.5) + 1);
       if (left >= right) continue;
-      let idx = ((j + half) * SIZE + left + half) * 2 + 1;
-      for (let i = left; i < right; i++, idx += 2) {
+      let idx = ((j + half) * SIZE + left + half) * 4 + 1;
+      for (let i = left; i < right; i++, idx += 4) {
         const dx = i + 0.5 - x;
         const d2 = dx * dx + dz2;
         const shade = Math.max(0, 1 - d2 * invR2);
@@ -99,16 +138,18 @@ function coverage(map: TrainingMap) {
       }
     }
   }
+  illuminate(pixels, map);
   coverageCache.set(map, pixels);
   return pixels;
 }
 
 export function groundShade(map: TrainingMap, parent: THREE.Group, visible: boolean) {
-  const texture = new THREE.DataTexture(coverage(map), SIZE, SIZE, THREE.RGFormat);
+  const texture = new THREE.DataTexture(coverage(map), SIZE, SIZE, THREE.RGBAFormat);
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  const night = { value: 0 };
   const trees = { value: visible ? 1 : 0 };
   const materials = new Map<THREE.Material, THREE.Material>();
   parent.traverse((object) => {
@@ -126,6 +167,7 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
         compile.call(original, shader, renderer);
         shader.uniforms.coverage = { value: texture };
         shader.uniforms.treeCover = trees;
+        shader.uniforms.night = night;
         shader.vertexShader =
           'varying vec2 groundUv;\n' +
           shader.vertexShader.replace(
@@ -136,15 +178,18 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
         `,
           );
         shader.fragmentShader =
-          'varying vec2 groundUv; uniform sampler2D coverage; uniform float treeCover;\n' +
+          'varying vec2 groundUv; uniform sampler2D coverage; uniform float treeCover; uniform float night;\n' +
           shader.fragmentShader.replace(
             '#include <color_fragment>',
             /* glsl */ `
             #include <color_fragment>
-            vec2 occ = texture2D(coverage, groundUv).rg;
+            vec4 occ = texture2D(coverage, groundUv);
             float boundary = max(abs(groundUv.x-.5), abs(groundUv.y-.5));
             float shade = min(.83, occ.r + treeCover * occ.g);
-            diffuseColor.rgb *= 1. - shade * (1. - smoothstep(.455, .50, boundary));
+            float coverageFade = 1. - smoothstep(.455, .50, boundary);
+            diffuseColor.rgb *= 1. - shade * coverageFade;
+            vec3 lamps = occ.b * vec3(.98, .61, .27) + occ.a * vec3(.74, .84, 1.);
+            totalEmissiveRadiance += diffuseColor.rgb * lamps * night * coverageFade;
           `,
           );
       };
@@ -153,5 +198,5 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
     object.material = material;
     object.userData.ownedMaterial = true;
   });
-  return { texture, trees };
+  return { texture, trees, night };
 }

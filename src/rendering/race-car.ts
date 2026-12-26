@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lampLens } from './night-lighting';
 import type { TrainingEnvironment } from './training-environment';
 
 export function buildFormulaCar(environment: TrainingEnvironment): void {
@@ -61,6 +62,13 @@ export function buildFormulaCar(environment: TrainingEnvironment): void {
     environment.box([0.07, 0.34, 0.55], red, [side * 0.85, 0.95, 2.37], environment.subject);
   }
   environment.box([0.12, 0.56, 0.22], carbon, [0, 0.68, 2.18], environment.subject);
+  const rainLight = environment.box(
+    [0.11, 0.15, 0.035],
+    '#8f211b',
+    [0, 0.56, 2.31],
+    environment.subject,
+  );
+  lampLens(rainLight, '#ff1807', 2.4);
   environment.box([1.76, 0.1, 0.53], red, [0, 1.04, 2.37], environment.subject);
   environment.box([1.4, 0.014, 0.18], '#f1ede7', [0, 1.098, 2.37], environment.subject);
   const cockpit = environment.mesh(

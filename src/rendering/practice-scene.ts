@@ -3,7 +3,7 @@ import type { TrainingEnvironment } from './training-environment';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PRACTICE_COURSES } from '../maps/practice';
 import { translationMarker } from '../maps/core';
-import { landingPad } from './landing-pad';
+import { landingPad, padLights } from './landing-pad';
 import { terrainSurface } from './terrain';
 
 export function buildCourses(environment: TrainingEnvironment): void {
@@ -187,6 +187,8 @@ export function buildPracticeAids(environment: TrainingEnvironment): void {
       environment.box(size, '#e4d9ba', pos, aids).castShadow = false;
     }
   }
+  const compact = environment.map.id === 'park' && !environment.spot.courseId;
+  aids.add(padLights(x, z, compact ? 0.81 : 2.07, environment.map.ground, environment.night.pad));
   environment.batchStaticMeshes(aids);
   if (!environment.spot.courseId && !environment.map.circuit) {
     const markerPosition = translationMarker(environment.spot, environment.map.ground);

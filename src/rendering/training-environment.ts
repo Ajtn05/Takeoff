@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/core';
 import { PRACTICE_COURSES } from '../maps/practice';
+import { NightLighting } from './night-lighting';
 import { SceneBuilder } from './scene-builder';
 import { buildPark } from './park-scene';
 import type { groundShade } from './campus-shade';
@@ -8,7 +9,6 @@ import type { CampusTraffic } from './traffic';
 import { buildPracticeAids } from './practice-scene';
 
 type MapBuilder = (environment: TrainingEnvironment) => void;
-type LampMaterial = THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
 
 export class TrainingEnvironment extends SceneBuilder {
   subject = new THREE.Group();
@@ -28,7 +28,7 @@ export class TrainingEnvironment extends SceneBuilder {
   private builtMap?: TrainingMap;
   private selectedLandmark?: { group: THREE.Group; lod?: THREE.LOD };
   private nightGlow = 0;
-  private nightLampMaterials: LampMaterial[] = [];
+  readonly night = new NightLighting();
   private builders = new Map<TrainingMap['id'], MapBuilder>([['park', buildPark]]);
   async preloadMap(id: TrainingMap['id']): Promise<void> {
     if (this.builders.has(id)) return;
@@ -116,7 +116,6 @@ export class TrainingEnvironment extends SceneBuilder {
     this.courseMarkers.clear();
     this.forest = undefined;
     this.traffic = undefined;
-    this.nightLampMaterials = [];
     this.shade?.texture.dispose();
     this.shade = undefined;
     this.subject = new THREE.Group();
@@ -130,20 +129,7 @@ export class TrainingEnvironment extends SceneBuilder {
     this.selectLandmark(spot.featureId);
     this.group.add(this.aidsGroup);
     buildPracticeAids(this);
-    this.group.traverse((object) => {
-      if (
-        !(object instanceof THREE.Mesh) ||
-        object.userData.nightLamp !== true ||
-        Array.isArray(object.material) ||
-        !(
-          object.material instanceof THREE.MeshLambertMaterial ||
-          object.material instanceof THREE.MeshStandardMaterial
-        ) ||
-        this.nightLampMaterials.includes(object.material)
-      )
-        return;
-      this.nightLampMaterials.push(object.material);
-    });
+    this.night.collect(this.group);
     this.setNightGlow(this.nightGlow);
     this.builtMap = map;
   }
@@ -191,7 +177,8 @@ export class TrainingEnvironment extends SceneBuilder {
   setNightGlow(glow: number): void {
     const clamped = THREE.MathUtils.clamp(glow, 0, 1);
     this.nightGlow = clamped;
-    for (const material of this.nightLampMaterials) material.emissiveIntensity = clamped * 2.2;
+    this.night.update(clamped);
+    if (this.shade) this.shade.night.value = clamped;
   }
   setTreesVisible(visible: boolean): void {
     this.treesEnabled = visible;

@@ -56,3 +56,40 @@ export function landingPad(x: number, z: number) {
   mesh.receiveShadow = true;
   return mesh;
 }
+
+// Recessed perimeter LEDs and their spill on the mat, in one draw. These
+// sit on the surface and never participate in flight or camera raycasts.
+export function padLights(
+  x: number,
+  z: number,
+  radius: number,
+  ground: (x: number, z: number) => number,
+  material: THREE.MeshBasicMaterial,
+) {
+  const geometry = new THREE.RingGeometry(0, 1, 24, 6).rotateX(-Math.PI / 2);
+  const pos = geometry.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
+  const color = new THREE.Color();
+  const spill = ['#e6fff4', '#78ffce', '#125039', '#062b20', '#031710', '#010806', '#000000'];
+  for (let i = 0; i < pos.count; i++) {
+    const ring = Math.round(Math.hypot(pos.getX(i), pos.getZ(i)) * 6);
+    color.set(spill[ring]).toArray(colors, i * 3);
+    pos.setY(i, ring <= 1 ? 0.004 : 0);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const lights = new THREE.InstancedMesh(geometry, material, 12);
+  const transform = new THREE.Matrix4();
+  const size = radius * 0.145;
+  const lift = radius < 1 ? 0.006 : 0.022;
+  for (let i = 0; i < lights.count; i++) {
+    const a = (Math.PI * 2 * i) / lights.count;
+    const px = x + radius * Math.sin(a),
+      pz = z + radius * Math.cos(a);
+    lights.setMatrixAt(
+      i,
+      transform.makeScale(size, 1, size).setPosition(px, ground(px, pz) + lift, pz),
+    );
+  }
+  lights.raycast = () => {};
+  return lights;
+}

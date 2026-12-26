@@ -9,6 +9,7 @@ import {
   silverstonePoint,
 } from '../maps/silverstone';
 import type { RaceCircuit } from '../maps/circuit';
+import { lampLens } from './night-lighting';
 import { buildFormulaCar } from './race-car';
 
 function rallyRibbon(
@@ -119,7 +120,22 @@ export function buildSilverstone(environment: TrainingEnvironment): void {
     environment.box([w, h, d], structure.color, [0, h / 2, 0], group);
     environment.box([w + 2, 0.4, d + 2], '#c8cdd0', [0, h + 0.2, 0], group);
     if (structure.name === 'Silverstone Wing') {
-      environment.box([w - 4, 3, 0.1], '#46616c', [0, h - 3, d / 2 + 0.06], group);
+      const windows = environment.box([w - 4, 3, 0.1], '#557079', [0, h - 3, d / 2 + 0.06], group);
+      const uv = windows.geometry.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * Math.round(w / 3));
+      for (const x of [-109, 3, 115]) {
+        const flood = new THREE.SpotLight('#ffefd6', 1850, 88, 1.24, 0.76);
+        flood.position.set(x, h, d / 2 + 1.2);
+        flood.target.position.set(x, 0, d / 2 + 14);
+        group.add(flood, flood.target);
+        const strip = environment.box(
+          [8, 0.15, 0.16],
+          '#eeeadf',
+          [x, h - 0.14, d / 2 + 0.8],
+          group,
+        );
+        lampLens(strip, '#ffefd6');
+      }
       for (let door = -w / 2 + 10; door < w / 2; door += 14) {
         environment.box([10, 4, 0.1], '#353f45', [door, 2.2, d / 2 + 0.06], group);
       }
@@ -217,8 +233,24 @@ export function buildRally(environment: TrainingEnvironment): void {
   environment.box([1.95, 0.16, 0.2], '#28332f', [0, 0.47, 2.14], environment.subject);
   environment.box([1.9, 0.1, 0.4], '#26332f', [0, 1.15, 1.8], environment.subject);
   for (const side of [-1, 1]) {
-    environment.box([0.45, 0.17, 0.03], '#fff0bf', [side * 0.66, 0.78, -2.17], environment.subject);
-    environment.box([0.42, 0.15, 0.03], '#982e23', [side * 0.65, 0.78, 2.17], environment.subject);
+    const head = environment.box(
+      [0.45, 0.17, 0.03],
+      '#fff0bf',
+      [side * 0.66, 0.78, -2.17],
+      environment.subject,
+    );
+    const tail = environment.box(
+      [0.42, 0.15, 0.03],
+      '#982e23',
+      [side * 0.65, 0.78, 2.17],
+      environment.subject,
+    );
+    lampLens(head, '#fff4da', 4);
+    lampLens(tail, '#ff1909', 1.6);
+    const beam = new THREE.SpotLight('#ffefd2', 390, 43, 0.32, 0.8);
+    beam.position.set(side * 0.66, 0.78, -2.21);
+    beam.target.position.set(side * 1.3, 0, -14);
+    environment.subject.add(beam, beam.target);
     environment.box([0.02, 0.4, 0.58], '#f1eee1', [side * 0.99, 0.78, 0.1], environment.subject);
     for (const z of [-1.38, 1.38]) {
       const wheel = new THREE.Group();

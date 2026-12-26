@@ -369,3 +369,22 @@ test('sunrise and sunset are warm with strong twilight', () => {
   assert.ok(noon.twilightFactor < 1e-6);
   assert.ok(noon.skyHorizonColor.b > noon.skyHorizonColor.r);
 });
+
+test('direct shadows fade before changing direction at dawn and dusk', () => {
+  let handoffs = 0;
+  let last = evaluateDayNight(0);
+  for (let minute = 1; minute <= 1440; minute++) {
+    const state = evaluateDayNight(minute / 60);
+    if (state.lightDirection.dot(last.lightDirection) < 0) {
+      handoffs++;
+      for (const sample of [last, state]) {
+        assert.ok(sample.sunIntensity < 0.005);
+        assert.ok(sample.campusSunIntensity < 0.005);
+        assert.ok(sample.hemiIntensity > 0.9);
+      }
+    }
+    last = state;
+  }
+  assert.equal(handoffs, 2);
+  assert.ok(evaluateDayNight(19).sunIntensity < evaluateDayNight(22).sunIntensity);
+});

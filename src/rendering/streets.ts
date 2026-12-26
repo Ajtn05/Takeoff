@@ -260,7 +260,7 @@ function buildBridges(env: TrainingEnvironment) {
     const [a, b, c, d] = span,
       top = obstacle.topAt!;
     const surface = triangleMesh(roof);
-    env.mesh(surface, street ? asphalt : curb, [0, 0, 0]);
+    env.mesh(surface, street ? asphalt : curb, [0, 0, 0]).userData.ground = true;
     const under = surface.clone();
     under.setIndex([0, 2, 1, 3, 5, 4]);
     under.computeVertexNormals();
@@ -268,14 +268,16 @@ function buildBridges(env: TrainingEnvironment) {
     if (street) {
       for (const stripe of markings(span, street, distance).paint) {
         const [p, q, r, s] = stripe.map(([x, z]): Vertex => [x, top(x, z) + 0.03, z]);
-        env.mesh(
+        const stripeMesh = env.mesh(
           triangleMesh([
             [p, q, s],
             [s, q, r],
           ]),
           paint,
           [0, 0, 0],
-        ).castShadow = false;
+        );
+        stripeMesh.castShadow = false;
+        stripeMesh.userData.ground = true;
       }
     }
     for (const [p, q, r, s] of rails) {

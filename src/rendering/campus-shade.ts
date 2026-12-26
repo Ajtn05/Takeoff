@@ -1,15 +1,94 @@
 import * as THREE from 'three';
 import type { TrainingMap } from '../maps/maps';
+import { campusRoadWidth, isWalk } from '../maps/campus-roads';
 import type { MapPoint } from '../flight/simulation';
 
 const SIZE = 2048;
 const coverageCache = new WeakMap<TrainingMap, Uint8Array<ArrayBuffer>>();
 
-// Store warm street lighting and cool floodlighting in the remaining two
-// channels of the terrain occlusion map. One lookup covers every fixture,
-// including the paving, painted lines and track over the terrain.
+// RG retains metre-scale contact shadows. BA spans the entire road network
+// from the western neighbourhood to the river and the eastern suburbs.
+const LIGHT_SPAN = 4608;
+const LIGHT_CENTER_X = 400;
+const METRES = LIGHT_SPAN / SIZE;
+
 function illuminate(pixels: Uint8Array, map: TrainingMap) {
   const half = SIZE / 2;
+  // Road spill overlaps by maximum at junctions. Individual fixtures add
+  // their contribution on top, using the same elliptical falloff.
+  function pool(
+    x: number,
+    z: number,
+    dx: number,
+    dz: number,
+    width: number,
+    depth: number,
+    warm: number,
+    cool: number,
+    fixture = false,
+  ) {
+    const cx = half + (x - LIGHT_CENTER_X) / METRES,
+      cz = half + z / METRES;
+    const reach = Math.ceil((2 * Math.max(width, depth)) / METRES);
+    for (let j = Math.max(0, Math.floor(cz - reach)); j < Math.min(SIZE, cz + reach); j++) {
+      for (let i = Math.max(0, Math.floor(cx - reach)); i < Math.min(SIZE, cx + reach); i++) {
+        const u = (i + 0.5 - cx) * METRES,
+          v = (j + 0.5 - cz) * METRES;
+        const across = (u * dz - v * dx) / width;
+        const along = (u * dx + v * dz) / depth;
+        const r2 = across * across + along * along;
+        if (r2 >= 4) continue;
+        const strength = ((1 - 0.25 * r2) / (1 + r2)) ** 2;
+        const index = (j * SIZE + i) * 4 + 2;
+        const amber = Math.round(warm * strength),
+          white = Math.round(cool * strength);
+        if (fixture) {
+          pixels[index] = Math.min(255, pixels[index] + amber);
+          pixels[index + 1] = Math.min(255, pixels[index + 1] + white);
+        } else {
+          pixels[index] = Math.max(pixels[index], amber);
+          pixels[index + 1] = Math.max(pixels[index + 1], white);
+        }
+      }
+    }
+  }
+
+  // Carry spacing through bends, including short segments.
+  function street(points: MapPoint[], width: number, major: boolean) {
+    const spacing = major ? 26 : 23;
+    const beamWidth = width * 0.53 + (major ? 4 : 2.6);
+    const beamLength = major ? 19 : 15;
+    let next = 0;
+    for (let k = 1; k < points.length; k++) {
+      const [x, z] = points[k - 1];
+      const dx = points[k][0] - x,
+        dz = points[k][1] - z;
+      const length = Math.hypot(dx, dz);
+      if (!length) continue;
+      const tx = dx / length,
+        tz = dz / length;
+      for (; next < length; next += spacing) {
+        pool(
+          x + tx * next,
+          z + tz * next,
+          tx,
+          tz,
+          beamWidth,
+          beamLength,
+          major ? 155 : 123,
+          major ? 68 : 0,
+        );
+      }
+      next -= length;
+    }
+  }
+  for (const { street: way } of map.surroundings!.paths) {
+    street(way.points, way.width, !!(way.avenue || way.arterial || way.bridge));
+  }
+  for (const f of map.data!.features) {
+    if (f.kind === 'road' && !f.area && !isWalk(f) && !f.covered)
+      street(f.points, campusRoadWidth(f), !!f.cycleLane);
+  }
   for (const {
     point: [x, z],
     yaw,
@@ -19,29 +98,21 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
     const stadium = type === 'stadium';
     const dx = Math.sin(yaw),
       dz = Math.cos(yaw);
-    const width = height * (stadium ? 1.55 : 1.22);
-    const depth = height * (stadium ? 1.95 : 0.92);
-    const reach = Math.ceil(2 * Math.max(width, depth));
+    const width = height * (stadium ? 1.55 : 1.65);
+    const depth = height * (stadium ? 1.95 : 1.16);
     for (const side of type === 'median' ? [-1, 1] : [1]) {
       const offset = stadium ? height * 1.36 : (type === 'campus' ? 1.27 : 3.05) * side;
-      const cx = half + x + dx * offset,
-        cz = half + z + dz * offset;
-      for (let j = Math.max(0, Math.floor(cz - reach)); j < Math.min(SIZE, cz + reach); j++) {
-        for (let i = Math.max(0, Math.floor(cx - reach)); i < Math.min(SIZE, cx + reach); i++) {
-          const u = i + 0.5 - cx,
-            v = j + 0.5 - cz;
-          const across = (u * dz - v * dx) / width;
-          const along = (u * dx + v * dz) / depth;
-          const r2 = across * across + along * along;
-          if (r2 >= 4) continue;
-          const falloff = (1 - 0.25 * r2) / (1 + r2);
-          const index = (j * SIZE + i) * 4 + (stadium ? 3 : 2);
-          pixels[index] = Math.min(
-            255,
-            pixels[index] + Math.round((stadium ? 124 : 215) * falloff * falloff),
-          );
-        }
-      }
+      pool(
+        x + dx * offset,
+        z + dz * offset,
+        dx,
+        dz,
+        width,
+        depth,
+        stadium ? 0 : 215,
+        stadium ? 124 : 0,
+        true,
+      );
     }
   }
 }
@@ -143,6 +214,25 @@ function coverage(map: TrainingMap) {
   return pixels;
 }
 
+// Roads and traffic sample the same light field. Use the vehicle origin
+// for the whole chassis so its brightness changes smoothly as it moves.
+const lampUv = /* glsl */ `
+  varying vec2 lampUv;
+  vec2 streetUv(vec2 point) {
+    return (point - vec2(${LIGHT_CENTER_X}., 0.)) / ${LIGHT_SPAN}. + .5;
+  }
+`;
+const lampColor = /* glsl */ `
+  varying vec2 lampUv;
+  uniform sampler2D coverage;
+  uniform float night;
+  vec3 streetLight() {
+    if (night <= 0.) return vec3(0.);
+    vec2 pool = texture2D(coverage, lampUv).ba;
+    return night * (pool.x * vec3(1.32, .85, .42) + pool.y * vec3(.74, .84, 1.));
+  }
+`;
+
 export function groundShade(map: TrainingMap, parent: THREE.Group, visible: boolean) {
   const texture = new THREE.DataTexture(coverage(map), SIZE, SIZE, THREE.RGBAFormat);
   texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -153,43 +243,65 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
   const trees = { value: visible ? 1 : 0 };
   const materials = new Map<THREE.Material, THREE.Material>();
   parent.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || !object.userData.ground) return;
+    if (!(object instanceof THREE.Mesh)) return;
+    const vehicle = object.userData.roadVehicle;
+    if (!object.userData.ground && !vehicle) return;
     const original = object.material as THREE.Material;
     let material = materials.get(original);
     if (!material) {
       // Some paint colours are also used on walls and other maps. Only
-      // the ground batches should sample the plan-view texture.
+      // the selected batches should sample the plan-view texture.
       material = object.userData.ownedMaterial ? original : original.clone();
       const compile = original.onBeforeCompile;
       const key = original.customProgramCacheKey();
-      material.customProgramCacheKey = () => key + ':ground-shade';
+      material.customProgramCacheKey = () => key + (vehicle ? ':street-light' : ':ground-shade');
       material.onBeforeCompile = (shader, renderer) => {
         compile.call(original, shader, renderer);
         shader.uniforms.coverage = { value: texture };
-        shader.uniforms.treeCover = trees;
         shader.uniforms.night = night;
+        if (vehicle) {
+          shader.vertexShader =
+            lampUv +
+            shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              `#include <begin_vertex>
+             lampUv = streetUv(instanceMatrix[3].xz);`,
+            );
+          shader.fragmentShader =
+            lampColor +
+            shader.fragmentShader.replace(
+              '#include <emissivemap_fragment>',
+              `#include <emissivemap_fragment>
+             float facingUp = max(0., dot(normal, viewMatrix[1].xyz));
+             totalEmissiveRadiance += diffuseColor.rgb * streetLight() * (.18 + .58 * facingUp);`,
+            );
+          return;
+        }
+        shader.uniforms.treeCover = trees;
         shader.vertexShader =
+          lampUv +
           'varying vec2 groundUv;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
             /* glsl */ `
           #include <begin_vertex>
           groundUv = position.xz/${SIZE}. + 0.5;
+          lampUv = streetUv(position.xz);
         `,
           );
         shader.fragmentShader =
-          'varying vec2 groundUv; uniform sampler2D coverage; uniform float treeCover; uniform float night;\n' +
+          lampColor +
+          'varying vec2 groundUv; uniform float treeCover;\n' +
           shader.fragmentShader.replace(
             '#include <color_fragment>',
             /* glsl */ `
             #include <color_fragment>
-            vec4 occ = texture2D(coverage, groundUv);
+            vec2 occ = texture2D(coverage, groundUv).rg;
             float boundary = max(abs(groundUv.x-.5), abs(groundUv.y-.5));
             float shade = min(.83, occ.r + treeCover * occ.g);
             float coverageFade = 1. - smoothstep(.455, .50, boundary);
             diffuseColor.rgb *= 1. - shade * coverageFade;
-            vec3 lamps = occ.b * vec3(.98, .61, .27) + occ.a * vec3(.74, .84, 1.);
-            totalEmissiveRadiance += diffuseColor.rgb * lamps * night * coverageFade;
+            totalEmissiveRadiance += diffuseColor.rgb * streetLight();
           `,
           );
       };

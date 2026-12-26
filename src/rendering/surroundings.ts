@@ -641,7 +641,6 @@ export function buildSurroundings(env: TrainingEnvironment) {
     cells.set(key, cell);
   }
   const material = districtMaterial();
-  const skylineMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (const cell of cells.values()) {
     const { geometry, skylineCount } = districtGeometry(cell);
     const mesh = new THREE.Mesh(geometry, material);
@@ -651,12 +650,12 @@ export function buildSurroundings(env: TrainingEnvironment) {
     // and all tall buildings retain full silhouettes. Only close streets
     // need the small windowed walls of every house.
     const skyline = new THREE.BufferGeometry();
-    for (const name of ['position', 'color', 'normal'])
+    for (const name of ['position', 'color', 'normal', 'uv', 'aSurface'])
       skyline.setAttribute(name, geometry.getAttribute(name));
     skyline.setIndex(geometry.index);
     skyline.setDrawRange(0, skylineCount);
     skyline.boundingSphere = geometry.boundingSphere;
-    const far = new THREE.Mesh(skyline, skylineMaterial);
+    const far = new THREE.Mesh(skyline, material);
     far.userData.ownedMaterial = true;
     far.raycast = () => {};
     const lod = new THREE.LOD();

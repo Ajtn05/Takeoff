@@ -174,6 +174,7 @@ export class CampusTraffic {
             true,
           );
           mesh.name = 'Katipunan ' + kind + (detail ? ' • close' : ' • distant');
+          mesh.userData.roadVehicle = true;
           mesh.receiveShadow = true;
           mesh.castShadow = detail;
           mesh.setColorAt(0, colors[0]);
@@ -193,6 +194,7 @@ export class CampusTraffic {
               true,
             );
             mesh.name = 'Katipunan parked ' + kind + (detail ? ' • close' : ' • distant');
+            mesh.userData.roadVehicle = true;
             mesh.receiveShadow = true;
             mesh.castShadow = detail;
             mesh.setColorAt(0, colors[0]);

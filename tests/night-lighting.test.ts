@@ -30,7 +30,30 @@ test('night sources fade together, reset by day, and release the previous map', 
 test('campus light pools follow the arms of the street lamps and the aim of the floodlights', () => {
   const map = {
     data: { features: [] },
-    surroundings: { buildings: [] },
+    surroundings: {
+      buildings: [],
+      paths: [
+        {
+          street: {
+            points: [
+              [1420, 0],
+              [1420, 100],
+            ],
+            width: 12,
+            avenue: true,
+          },
+        },
+        {
+          street: {
+            points: [
+              [1480, 0],
+              [1480, 100],
+            ],
+            width: 5,
+          },
+        },
+      ],
+    },
     trees: [],
     fixtures: {
       poles: [
@@ -42,7 +65,16 @@ test('campus light pools follow the arms of the street lamps and the aim of the 
   const { texture } = groundShade(map, new THREE.Group(), true);
   const { data, width } = texture.image;
   const sample = (x: number, z: number, channel: number) =>
-    data[((width / 2 + z) * width + width / 2 + x) * 4 + channel];
+    data[
+      (Math.floor((z / 4608 + 0.5) * width) * width +
+        Math.floor(((x - 400) / 4608 + 0.5) * width)) *
+        4 +
+        channel
+    ];
+  assert.ok(sample(1420, 26, 2) > sample(1480, 23, 2));
+  assert.ok(sample(1480, 23, 2) > 0);
+  assert.ok(sample(1420, 13, 3) > 0);
+  assert.equal(sample(1450, 23, 2), 0);
   assert.ok(sample(3, 0, 2) > sample(-3, 0, 2));
   assert.equal(sample(3, 0, 3), 0);
   assert.ok(sample(200, 30, 3) > sample(200, 0, 3));

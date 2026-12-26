@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { apartmentWindows } from './avenue-finishes';
+import {
+  facadeCanvas,
+  facadeTexture,
+  roomLighting,
+  shadeGlass,
+  type FacadeContext,
+} from './facade-lighting';
+import { nightEmission } from './night-lighting';
+import { apartmentWindows, WINDOW_GRID } from './avenue-finishes';
 
 // The neighborhood facade atlas shares one repeat across every generic
 // building. Rows are counted from the bottom of the canvas so they match
@@ -17,7 +25,7 @@ export const DISTRICT_GRID = 8;
 const CELL = 128;
 const SIZE = DISTRICT_GRID * CELL;
 
-let facades: THREE.CanvasTexture | undefined;
+let facades: THREE.DataTexture | undefined;
 let metalRoof: THREE.CanvasTexture | undefined;
 let flatRoof: THREE.CanvasTexture | undefined;
 
@@ -82,7 +90,7 @@ function wall(ctx: CanvasRenderingContext2D, seed: number, tone = 0) {
 }
 
 function glass(
-  ctx: CanvasRenderingContext2D,
+  ctx: FacadeContext,
   x: number,
   y: number,
   w: number,
@@ -102,30 +110,42 @@ function glass(
   reflection.addColorStop(1, '#314752');
   ctx.fillStyle = reflection;
   ctx.fillRect(x, y, w, h);
+  ctx.panes.fillRect(x, y, w, h);
   // Curtains or a partly lowered roller blind, kept pale behind the glass.
   if (rnd() < 0.62) {
     const cover = 0.22 + rnd() * 0.35;
+    shadeGlass(ctx, x, y, w * cover, h);
     box(ctx, x, y, w * cover, h, 'rgba(231,225,207,.58)');
   }
   if (rnd() < 0.46) {
     const drop = 6 + rnd() * h * 0.38;
+    shadeGlass(ctx, x, y, w, drop);
     box(ctx, x, y, w, drop, 'rgba(233,229,216,.62)');
     for (let sy = y + 3; sy < y + drop; sy += 4) box(ctx, x, sy, w, 1, 'rgba(72,82,88,.22)');
     box(ctx, x, y + drop - 2, w, 2, 'rgba(54,62,66,.38)');
   }
   if (louvered) {
     for (let sy = y + 3; sy < y + h - 2; sy += 5) {
+      ctx.panes.clearRect(x, sy, w, 1);
       box(ctx, x, sy, w, 2, 'rgba(32,45,52,.62)');
       box(ctx, x, sy + 2, w, 1, 'rgba(213,219,214,.3)');
     }
   } else {
+    ctx.panes.clearRect(x + w / 2 - 1, y, 2, h);
+    if (w > 34) ctx.panes.clearRect(x, y + h * 0.44, w, 2);
     box(ctx, x + w / 2 - 1, y, 2, h, '#a4a8a4');
     if (w > 34) box(ctx, x, y + h * 0.44, w, 2, '#9da29f');
   }
   if (grille) {
     const bars = Math.max(2, Math.round(w / 9));
-    for (let i = 1; i < bars; i++) box(ctx, x + (i * w) / bars, y, 1.4, h, '#4a5352');
-    for (const sy of [y + h * 0.35, y + h * 0.68]) box(ctx, x, sy, w, 1.3, '#4a5352');
+    for (let i = 1; i < bars; i++) {
+      ctx.panes.clearRect(x + (i * w) / bars, y, 1.4, h);
+      box(ctx, x + (i * w) / bars, y, 1.4, h, '#4a5352');
+    }
+    for (const sy of [y + h * 0.35, y + h * 0.68]) {
+      ctx.panes.clearRect(x, sy, w, 1.3);
+      box(ctx, x, sy, w, 1.3, '#4a5352');
+    }
   }
   box(ctx, x - 3, y + h + 2, w + 6, 3, '#b9b8b0');
   box(ctx, x - 3, y + h + 5, w + 6, 2, 'rgba(65,66,61,.3)');
@@ -233,7 +253,7 @@ function awningBand(
   box(ctx, x + 4, y + 10, w - 8, 2, 'rgba(48,51,49,.32)');
 }
 
-function drawHouseGround(ctx: CanvasRenderingContext2D, variant: number) {
+function drawHouseGround(ctx: FacadeContext, variant: number) {
   wall(ctx, 1100 + variant * 17);
   switch (variant) {
     case 0:
@@ -296,7 +316,7 @@ function drawHouseGround(ctx: CanvasRenderingContext2D, variant: number) {
   }
 }
 
-function drawHouseUpper(ctx: CanvasRenderingContext2D, variant: number) {
+function drawHouseUpper(ctx: FacadeContext, variant: number) {
   wall(ctx, 1200 + variant * 19, 1);
   switch (variant) {
     case 0:
@@ -339,7 +359,7 @@ function drawHouseUpper(ctx: CanvasRenderingContext2D, variant: number) {
   }
 }
 
-function drawWalkupGround(ctx: CanvasRenderingContext2D, variant: number) {
+function drawWalkupGround(ctx: FacadeContext, variant: number) {
   wall(ctx, 2100 + variant * 23, -2);
   switch (variant) {
     case 0:
@@ -413,7 +433,7 @@ function drawWalkupGround(ctx: CanvasRenderingContext2D, variant: number) {
   }
 }
 
-function drawWalkupUpper(ctx: CanvasRenderingContext2D, variant: number, floor: number) {
+function drawWalkupUpper(ctx: FacadeContext, variant: number, floor: number) {
   wall(ctx, 2300 + variant * 29 + floor * 71, floor);
   const seed = 300 + variant * 13 + floor * 7;
   switch (variant) {
@@ -461,7 +481,7 @@ function drawWalkupUpper(ctx: CanvasRenderingContext2D, variant: number, floor: 
   }
 }
 
-function drawCommercialGround(ctx: CanvasRenderingContext2D, variant: number) {
+function drawCommercialGround(ctx: FacadeContext, variant: number) {
   wall(ctx, 4100 + variant * 31, -4);
   switch (variant) {
     case 0:
@@ -530,7 +550,7 @@ function drawCommercialGround(ctx: CanvasRenderingContext2D, variant: number) {
   }
 }
 
-function drawCommercialUpper(ctx: CanvasRenderingContext2D, variant: number) {
+function drawCommercialUpper(ctx: FacadeContext, variant: number) {
   wall(ctx, 4400 + variant * 37, -3);
   switch (variant) {
     case 0:
@@ -582,19 +602,18 @@ function drawCommercialUpper(ctx: CanvasRenderingContext2D, variant: number) {
 
 export function districtFacadeAtlas() {
   if (facades) return facades;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = facadeCanvas(SIZE);
   function cell(
     rowFromBottom: number,
     col: number,
-    draw: (ctx: CanvasRenderingContext2D, variant: number) => void,
+    draw: (ctx: FacadeContext, variant: number) => void,
   ) {
     ctx.save();
     ctx.translate(col * CELL, (DISTRICT_GRID - 1 - rowFromBottom) * CELL);
     ctx.beginPath();
     ctx.rect(0, 0, CELL, CELL);
     ctx.clip();
+    ctx.panes.setTransform(ctx.getTransform());
     draw(ctx, col);
     ctx.restore();
   }
@@ -607,7 +626,7 @@ export function districtFacadeAtlas() {
     cell(6, col, drawCommercialGround);
     cell(7, col, drawCommercialUpper);
   }
-  facades = finish(canvas, true);
+  facades = facadeTexture(ctx);
   return facades;
 }
 
@@ -702,11 +721,13 @@ export function districtMaterial() {
     vertexColors: true,
     map: districtFacadeAtlas(),
   });
+  nightEmission(material, '#ffffff', 1.15);
   material.customProgramCacheKey = () => 'district-facades';
   const metal = districtMetalRoof();
   const flat = districtFlatRoof();
   const apartment = apartmentWindows();
   material.onBeforeCompile = (shader) => {
+    roomLighting(shader);
     shader.uniforms.roofMap = { value: metal };
     shader.uniforms.flatRoofMap = { value: flat };
     shader.uniforms.apartmentMap = { value: apartment };
@@ -724,8 +745,11 @@ export function districtMaterial() {
       shader.fragmentShader.replace(
         '#include <map_fragment>',
         /* glsl */ `
+      totalEmissiveRadiance = vec3(0.);
       if (vSurface > 3.5) {
-        diffuseColor.rgb *= texture2D(apartmentMap, vMapUv).rgb;
+        vec4 apartment = texture2D(apartmentMap, vMapUv);
+        diffuseColor.rgb *= apartment.rgb;
+        totalEmissiveRadiance = emissive * roomLight(vMapUv * ${WINDOW_GRID}., apartment.a);
       } else if (vSurface > 2.5) {
         // Plain painted trim and gable infill.
       } else if (vSurface > 1.5) {
@@ -733,7 +757,9 @@ export function districtMaterial() {
       } else if (vSurface > 0.5) {
         diffuseColor.rgb *= texture2D(roofMap, vMapUv).rgb;
       } else {
-        diffuseColor.rgb *= texture2D(map, vMapUv).rgb;
+        vec4 facade = texture2D(map, vMapUv);
+        diffuseColor.rgb *= facade.rgb;
+        totalEmissiveRadiance = emissive * roomLight(vMapUv * ${DISTRICT_GRID}., facade.a);
       }
     `,
       );

@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { buildCampusBuilding } from '../src/rendering/campus-buildings';
+import { residenceDetail } from '../src/rendering/campus-residences';
+import {
+  CERVINI_SCREEN,
+  ELIAZO_SCREEN,
+  JALOUSIE,
+  SASH,
+  CASEMENT,
+  GALLERY,
+  SCREEN_BACKING,
+} from '../src/rendering/residence-materials';
 import {
   buildingParts,
   footprintCenter,
@@ -393,5 +403,53 @@ test('URH views frame each hall and the rendered courts, roofs and porticos matc
   scene.traverse((obj) => {
     if (obj instanceof THREE.Mesh) obj.geometry.dispose();
   });
+  material.dispose();
+});
+
+test('residence windows map separate room tiles while pierced screens span lit backing tiles', () => {
+  const windows = new Set([JALOUSIE, SASH, CASEMENT, GALLERY]);
+  const screens = new Set([CERVINI_SCREEN, ELIAZO_SCREEN]);
+  const material = new THREE.MeshBasicMaterial();
+  for (const id of [3812734, 133805064, 11034659, 11034660, 795991876, 1363092068]) {
+    const f = feature(id);
+    const panels: { mesh: THREE.Mesh; color: string }[] = [];
+    residenceDetail(f, buildingParts(f), 24, (geometry, color, position) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...position);
+      panels.push({ mesh, color });
+      return mesh;
+    });
+    const rooms = new Set<string>();
+    let screenPanels = 0,
+      backing = 0;
+    for (const { mesh, color } of panels) {
+      if (!windows.has(color) && !screens.has(color) && color !== SCREEN_BACKING) continue;
+      const uv = mesh.geometry.getAttribute('uv');
+      let minU = Infinity,
+        maxU = -Infinity,
+        minV = Infinity,
+        maxV = -Infinity;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i),
+          v = uv.getY(i);
+        assert.ok(Number.isInteger(u) && Number.isInteger(v), `${f.name} ${color} UV alignment`);
+        minU = Math.min(minU, u);
+        maxU = Math.max(maxU, u);
+        minV = Math.min(minV, v);
+        maxV = Math.max(maxV, v);
+      }
+      if (windows.has(color)) rooms.add(`${minU},${minV}`);
+      else if (screens.has(color)) screenPanels++;
+      else {
+        backing++;
+        // Several room cells behind each screen keep the backlight uneven.
+        assert.ok(maxU - minU > 1 && maxV - minV > 1, `${f.name} screen backing tiles`);
+      }
+    }
+    assert.ok(rooms.size > 1, `${f.name} window room cells`);
+    assert.equal(backing, screenPanels, `${f.name} backing panels`);
+    if (id === 3812734 || id === 133805064)
+      assert.ok(screenPanels > 0, `${f.name} pierced screens`);
+  }
   material.dispose();
 });

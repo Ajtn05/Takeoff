@@ -16,17 +16,25 @@ import {
 import { elevation } from './architectural-detail';
 import { lettering } from './campus-facades';
 import type { DrawMesh } from './campus-buildings';
-import { CERVINI_SCREEN, ELIAZO_SCREEN, JALOUSIE, SASH, CASEMENT } from './residence-materials';
+import {
+  CERVINI_SCREEN,
+  ELIAZO_SCREEN,
+  JALOUSIE,
+  SASH,
+  CASEMENT,
+  GALLERY,
+  SCREEN_BACKING,
+} from './residence-materials';
 
 type Wall = ReturnType<typeof elevation>;
 const cream = '#eee9dc',
   white = '#f4f1e8',
-  dark = '#1f2b30',
+  dark = GALLERY,
   trim = '#b7ad98',
   terracotta = '#a34e38';
 
 function screen({ panel }: Wall, u: number, y: number, w: number, h: number, star: boolean) {
-  panel(u, y, w + 0.12, h + 0.12, 0.05, '#2e2321');
+  const back = panel(u, y, w + 0.12, h + 0.12, 0.05, SCREEN_BACKING);
   const tile = panel(u, y, w, h, 0, star ? ELIAZO_SCREEN : CERVINI_SCREEN, 0.23);
   const uv = tile.geometry.getAttribute('uv');
   for (let i = 0; i < uv.count; i++)
@@ -35,6 +43,13 @@ function screen({ panel }: Wall, u: number, y: number, w: number, h: number, sta
       uv.getX(i) * Math.round(w / (star ? 0.65 : 0.34)),
       uv.getY(i) * Math.round(h / (star ? 0.77 : 0.33)),
     );
+  const backUv = back.geometry.getAttribute('uv');
+  const cols = Math.max(1, Math.round(w / 2.2)),
+    rows = Math.max(1, Math.round(h / 2.2));
+  const tileX = Math.round(back.position.x + back.position.z),
+    tileY = Math.round(back.position.y);
+  for (let i = 0; i < backUv.count; i++)
+    backUv.setXY(i, tileX + backUv.getX(i) * cols, tileY + backUv.getY(i) * rows);
   for (const side of [-1, 1]) {
     panel(u + side * (w / 2 + 0.24), y, 0.48, h + 0.45, 0.39, cream);
     panel(u, y + side * (h / 2 + 0.1), w + 0.12, 0.2, 0.37, cream);
@@ -378,16 +393,30 @@ function international(
   }
 }
 
+const windowColors = new Set([JALOUSIE, SASH, CASEMENT, GALLERY]);
+
 export function residenceDetail(
   feature: CampusFeature,
   parts: BuildingPart[],
   base: number,
   draw: DrawMesh,
 ) {
+  const detail: DrawMesh = (geometry, color, position) => {
+    const mesh = draw(geometry, color, position);
+    if (windowColors.has(color)) {
+      const uv = geometry.getAttribute('uv');
+      // Integer offsets preserve the window texture while giving each panel
+      // its own room cell for night lighting.
+      const tileX = Math.round(mesh.position.x + mesh.position.z);
+      const tileY = Math.round(mesh.position.y);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, tileX + uv.getX(i), tileY + uv.getY(i));
+    }
+    return mesh;
+  };
   for (const part of parts)
     if (part.kind === 'planter') {
       const [left, right] = part.points;
-      const { span, place } = elevation(left, right, base, draw);
+      const { span, place } = elevation(left, right, base, detail);
       const n = Math.ceil(span / 0.7);
       for (let i = 0; i < n; i++) {
         const shrub = new THREE.IcosahedronGeometry(0.53, 0);
@@ -401,17 +430,18 @@ export function residenceDetail(
         ).rotateY(i * 1.72);
       }
     }
-  if (feature.courtyard) court(feature.courtyard, parts[0].floors, parts[0].wallHeight, base, draw);
+  if (feature.courtyard)
+    court(feature.courtyard, parts[0].floors, parts[0].wallHeight, base, detail);
   switch (feature.id) {
     case CERVINI:
     case ELIAZO:
-      return oldHalls(feature, base, draw);
+      return oldHalls(feature, base, detail);
     case NORTH:
     case SOUTH:
-      return towers(feature, parts, base, draw);
+      return towers(feature, parts, base, detail);
     case LOBBY:
-      return lobby(feature, base, draw);
+      return lobby(feature, base, detail);
     default:
-      return international(feature, parts, base, draw);
+      return international(feature, parts, base, detail);
   }
 }

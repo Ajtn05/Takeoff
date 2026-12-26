@@ -7,7 +7,7 @@ import type { Street } from '../maps/surroundings';
 import { campusTextures } from './campus-textures';
 import type { Vertex } from '../maps/building-geometry';
 import { triangleMesh } from './architectural-detail';
-import { lettering } from './campus-facades';
+import { buildFootbridge } from './footbridges';
 import { RIVER } from './campus-surfaces';
 import { appendTerrainSurface } from './terrain';
 import type { TrainingEnvironment } from './training-environment';
@@ -255,30 +255,32 @@ export function buildStreets(env: TrainingEnvironment) {
 
 function buildBridges(env: TrainingEnvironment) {
   const { decks, piers } = env.map.surroundings!;
-  for (const { roof, rails, obstacle, thickness, street, stairs, distance } of decks) {
+  for (const deck of decks) {
+    const { roof, rails, obstacle, thickness, street, distance } = deck;
     const span = obstacle.footprint! as RoadSpan;
-    const [a, b, c, d] = span,
-      top = obstacle.topAt!;
+    const top = obstacle.topAt!;
     const surface = triangleMesh(roof);
-    env.mesh(surface, street ? asphalt : curb, [0, 0, 0]).userData.ground = true;
     const under = surface.clone();
     under.setIndex([0, 2, 1, 3, 5, 4]);
     under.computeVertexNormals();
     env.mesh(under, '#878a85', [0, -thickness, 0]);
-    if (street) {
-      for (const stripe of markings(span, street, distance).paint) {
-        const [p, q, r, s] = stripe.map(([x, z]): Vertex => [x, top(x, z) + 0.03, z]);
-        const stripeMesh = env.mesh(
-          triangleMesh([
-            [p, q, s],
-            [s, q, r],
-          ]),
-          paint,
-          [0, 0, 0],
-        );
-        stripeMesh.castShadow = false;
-        stripeMesh.userData.ground = true;
-      }
+    if (!street) {
+      buildFootbridge(env, deck, surface);
+      continue;
+    }
+    env.mesh(surface, asphalt, [0, 0, 0]).userData.ground = true;
+    for (const stripe of markings(span, street, distance).paint) {
+      const [p, q, r, s] = stripe.map(([x, z]): Vertex => [x, top(x, z) + 0.03, z]);
+      const stripeMesh = env.mesh(
+        triangleMesh([
+          [p, q, s],
+          [s, q, r],
+        ]),
+        paint,
+        [0, 0, 0],
+      );
+      stripeMesh.castShadow = false;
+      stripeMesh.userData.ground = true;
     }
     for (const [p, q, r, s] of rails) {
       const start = between(p, s, 0.5),
@@ -297,75 +299,18 @@ function buildBridges(env: TrainingEnvironment) {
         mesh.rotation.y = Math.atan2(z - v, u - x);
         mesh.rotation.z = Math.atan2(delta, length);
       };
-      rail(-thickness / 2, thickness, street ? 0.27 : 0.14, street ? '#babbb4' : '#325456');
-      if (street) rail(0.39, 0.78, 0.26, '#b6b3a8');
-      else {
-        // Open painted-steel balustrades continue down the stair flights.
-        rail(-thickness + 0.055, 0.085, 0.21, '#253c41');
-        rail(0.095, 0.19, 0.12, concrete);
-        rail(0.24, 0.064, 0.084, '#436363');
-        rail(0.81, 0.045, 0.064, '#446464');
-        rail(1, 0.098, 0.135, '#365252');
-        rail(1.049, 0.022, 0.105, '#819b98');
-        const yaw = Math.atan2(z - v, u - x);
-        const posts = Math.ceil(length / 1.8);
-        for (let i = 0; i <= 5 * posts; i++) {
-          const p = between(start, end, i / (5 * posts));
-          const size = i % 5 ? 0.033 : 0.092;
-          env.box([size, 0.82, size], '#365252', [p[0], top(...p) + 0.58, p[1]]).rotation.y = yaw;
-        }
-        // Signs face oncoming traffic on both sides of the Gate 2.5 span.
-        const [mx, mz] = between(start, end, 0.5);
-        if (!stairs && length > 30 && mz > 320 && mz < 350) {
-          const center = between(a, c, 0.5);
-          const angle =
-            yaw +
-            ((mx - center[0]) * Math.sin(yaw) + (mz - center[1]) * Math.cos(yaw) < 0 ? Math.PI : 0);
-          const at = (along: number, h: number, out: number): Vertex => [
-            mx + along * Math.cos(angle) + out * Math.sin(angle),
-            top(mx, mz) + h,
-            mz - along * Math.sin(angle) + out * Math.cos(angle),
-          ];
-          env.box([8.4, 1.18, 0.095], '#162f50', at(0, 0.36, 0.118)).rotation.y = angle;
-          env.box([8.43, 0.071, 0.112], '#dca943', at(0, -0.194, 0.12)).rotation.y = angle;
-          for (const side of [-1, 1]) {
-            env.box([0.095, 1.21, 0.108], '#89999b', at(side * 4.18, 0.36, 0.113)).rotation.y =
-              angle;
-            env.box([0.085, 1.23, 0.07], '#859495', at(side * 2.7, 0.35, 0.078)).rotation.y = angle;
-          }
-          lettering(
-            'Ateneo  •  Gate 2.5',
-            7.7,
-            1,
-            at(0, 0.39, 0.178),
-            angle,
-            (g, col, pos) => env.mesh(g, col, pos),
-            true,
-          );
-        }
-      }
-    }
-    if (stairs) {
-      const start = between(a, d, 0.5),
-        end = between(b, c, 0.5);
-      const dx = end[0] - start[0],
-        dz = end[1] - start[1];
-      const n = Math.ceil(Math.abs(top(...start) - top(...end)) / 0.18);
-      for (let i = 0; i < n; i++) {
-        const [x, z] = between(start, end, (i + 0.5) / n);
-        const tread = env.box([Math.hypot(dx, dz) / n, 0.2, 2.04], concrete, [x, top(x, z), z]);
-        tread.rotation.y = Math.atan2(-dz, dx);
-      }
+      rail(-thickness / 2, thickness, 0.27, '#babbb4');
+      rail(0.39, 0.78, 0.26, '#b6b3a8');
     }
   }
-  for (const { min, max } of piers) {
-    env.box([max[0] - min[0], max[1] - min[1], max[2] - min[2]], '#bbb9ac', [
-      (max[0] + min[0]) / 2,
-      (max[1] + min[1]) / 2,
-      (max[2] + min[2]) / 2,
-    ]);
+  for (const { min, max, name } of piers) {
     const w = max[0] - min[0],
-      d = max[2] - min[2];
+      d = max[2] - min[2],
+      h = max[1] - min[1];
+    const center: Vertex = [(max[0] + min[0]) / 2, (max[1] + min[1]) / 2, (max[2] + min[2]) / 2];
+    if (name === 'Katipunan footbridge pier')
+      env.mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 16), '#dccfb3', center);
+    else env.box([w, h, d], '#bbb9ac', center);
     env.box([w + 0.22, 0.34, d + 0.22], concrete, [
       (min[0] + max[0]) / 2,
       max[1] - 0.17,

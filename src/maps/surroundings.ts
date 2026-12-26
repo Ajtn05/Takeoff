@@ -4,6 +4,7 @@ import {
   type MapPoint,
   type Obstacle,
 } from '../flight/simulation';
+import { footbridgePlan, EAVE, crownHeight, ROOF_BAYS } from './footbridges';
 import { cityBlocks, solid, type CityBlock } from './katipunan';
 import { between, distanceToSegmentSq, streetSpans, strip } from './streets';
 import { roadSpans, type RoadSpan } from './campus-roads';
@@ -164,7 +165,8 @@ export function gradeRiver(grid: TerrainGrid, river: MapPoint[]) {
 }
 
 export const DECK_THICKNESS = 1.15;
-interface Deck {
+export interface Deck {
+  canopy?: { skin: RoofFace[]; posts: Vertex[]; lights: Vertex[] };
   roof: RoofFace[];
   rails: RoadSpan[];
   obstacle: Obstacle;
@@ -174,18 +176,42 @@ interface Deck {
   distance: number;
 }
 
-// Deck, soffit, and parapets share an elevation function for rendering
-// and collision. The space between supports is open beneath each slab.
-function slab(name: string, span: RoadSpan, level: (p: MapPoint) => number, thickness: number) {
-  const [a, b, c, d] = span.map((p): Vertex => [p[0], level(p), p[1]]);
-  const roof: RoofFace[] = [
+function panelFaces(span: RoadSpan, level: (p: MapPoint, corner: number) => number): RoofFace[] {
+  const [a, b, c, d] = span.map((p, i): Vertex => [p[0], level(p, i), p[1]]);
+  return [
     [a, b, d],
     [d, b, c],
   ];
-  const heights = [a[1], b[1], c[1], d[1]];
+}
+
+// Deck, soffit, and parapets share an elevation function for rendering
+// and collision. The space between supports is open beneath each slab.
+function slab(name: string, span: RoadSpan, roof: RoofFace[], thickness: number) {
+  const heights = roof.flatMap((face) => face.map((v) => v[1]));
   const obstacle = solid(span, Math.min(...heights) - thickness, Math.max(...heights), name);
-  const surface = { roof, wallHeight: obstacle.max[1], height: obstacle.max[1] };
-  const top = (x: number, z: number) => roofHeight(surface, x, z);
+  const surface = { roof, wallHeight: NaN, height: obstacle.max[1] };
+  const top = (x: number, z: number) => {
+    const height = roofHeight(surface, x, z);
+    if (Number.isFinite(height)) return height;
+    // The rotor can overlap a sloped surface while the aircraft centre is
+    // outside it. Use the closest edge height, even on short light fittings.
+    let best = Infinity;
+    let elevation = obstacle.max[1];
+    for (let i = 0; i < span.length; i++) {
+      const a = span[i],
+        b = span[(i + 1) % span.length];
+      const dx = b[0] - a[0],
+        dz = b[1] - a[1];
+      const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)));
+      const p = between(a, b, t);
+      const dist = (x - p[0]) ** 2 + (z - p[1]) ** 2;
+      if (dist < best) {
+        best = dist;
+        elevation = roofHeight(surface, ...p);
+      }
+    }
+    return elevation;
+  };
   obstacle.topAt = top;
   obstacle.intersects = (x, y, z, _r, h) => y + h > top(x, z) - thickness;
   return { roof, obstacle, thickness };
@@ -221,17 +247,76 @@ export function neighborhood(data: NeighborhoodData, ground: GroundSampler): Nei
     distance: number,
     street?: Street,
     stairs = false,
+    landingRails?: RoadSpan[],
   ) {
-    const deck = slab(name, span, level, street ? DECK_THICKNESS : 0.46);
+    const deck = slab(name, span, panelFaces(span, level), street ? DECK_THICKNESS : 0.46);
     const w = (street ? 0.26 : 0.12) / (street?.width ?? (stairs ? 2.1 : 2.8));
-    const h = street ? 0.78 : 1.06;
-    const rails = [strip(span, 0, w), strip(span, 1 - w, 1)];
-    decks.push({ ...deck, rails, street, stairs, distance });
+    const h = street ? 0.78 : 1.1;
+    const rails = landingRails ?? [strip(span, 0, w), strip(span, 1 - w, 1)];
+    const section: Deck = { ...deck, rails, street, stairs, distance };
+    decks.push(section);
     for (const edge of rails)
       railings.push(
-        slab(name + ' railing', edge, (p) => deck.obstacle.topAt!(...p) + h, h).obstacle,
+        slab(
+          name + ' railing',
+          edge,
+          panelFaces(edge, (p) => level(p) + h),
+          h,
+        ).obstacle,
       );
-    return deck;
+    if (!street) {
+      const skin: RoofFace[] = [],
+        posts: Vertex[] = [];
+      for (let i = 0; i < ROOF_BAYS; i++) {
+        const stripSpan = strip(span, i / ROOF_BAYS, (i + 1) / ROOF_BAYS);
+        skin.push(
+          ...panelFaces(
+            stripSpan,
+            (p, corner) => level(p) + crownHeight((corner < 2 ? i : i + 1) / ROOF_BAYS),
+          ),
+        );
+      }
+      // One continuous collision surface avoids treating the shared seams
+      // between narrow panels as raised edges when flying over a staircase.
+      railings.push(slab(name + ' canopy', span, skin, 0.105).obstacle);
+      for (const [a, b, c, d] of rails) {
+        const start = between(a, d, 0.5),
+          end = between(b, c, 0.5);
+        const count = Math.ceil(Math.hypot(end[0] - start[0], end[1] - start[1]) / 3.6);
+        for (let i = 0; i <= count; i++) {
+          const p = between(start, end, i / count);
+          const [x, z] = p,
+            y = level(p);
+          posts.push([x, y, z]);
+          railings.push({
+            name: name + ' canopy post',
+            min: [x - 0.06, y + 1, z - 0.06],
+            max: [x + 0.06, y + EAVE, z + 0.06],
+          });
+        }
+      }
+      const start = between(span[0], span[3], 0.5),
+        end = between(span[1], span[2], 0.5);
+      const length = Math.hypot(start[0] - end[0], start[1] - end[1]);
+      const count = Math.max(1, Math.round(length / 5.6));
+      const lights: Vertex[] = [];
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count;
+        const p = between(start, end, t);
+        lights.push([p[0], level(p) + 2.715, p[1]]);
+        const fitting = strip(span, 0.44, 0.56, t - 0.66 / length, t + 0.66 / length);
+        railings.push(
+          slab(
+            name + ' canopy light',
+            fitting,
+            panelFaces(fitting, (q) => level(q) + 2.85),
+            0.18,
+          ).obstacle,
+        );
+      }
+      section.canopy = { skin, posts, lights };
+    }
+    return section;
   }
   function pier(name: string, [x, z]: MapPoint, top: number, r: number) {
     const bottom = ground(x, z) - 0.4;
@@ -250,6 +335,11 @@ export function neighborhood(data: NeighborhoodData, ground: GroundSampler): Nei
     }
     piers.push({
       name: name + ' pier',
+      intersects:
+        name === 'Katipunan footbridge'
+          ? (px, y, pz, radius, hh) =>
+              y + hh > top - 0.28 || (px - x) ** 2 + (pz - z) ** 2 < (radius + r) ** 2
+          : undefined,
       min: [x - r, bottom, z - r],
       max: [x + r, top + 0.06, z + r],
     });
@@ -293,22 +383,27 @@ export function neighborhood(data: NeighborhoodData, ground: GroundSampler): Nei
       distance += length;
     }
   }
-  for (const { points, stairs, link } of data.footbridges) {
+  for (const bridge of data.footbridges) {
+    const { points, link } = bridge;
+    const { crossing, approaches, connector } = footbridgePlan(bridge);
     const name = 'Katipunan footbridge';
+    // Match the bearing area of the old 1.04 m square piers with round columns.
+    const pierRadius = 1.04 / Math.sqrt(Math.PI);
     const level = Math.max(...points.map((p) => ground(...p))) + 6.2;
-    for (const span of roadSpans(points, 2.8)) add(span, name, () => level, 0);
+    for (const { span, rails } of crossing)
+      add(span, name, () => level, 0, undefined, false, rails);
     if (link) {
-      for (const span of roadSpans(link, 2.8)) add(span, name, () => level, 0);
-      pier(name, link[1], level - 0.46, 0.52);
+      for (const span of connector) add(span, name, () => level, 0);
+      pier(name, link[1], level - 0.46, pierRadius);
     }
-    for (const p of [points[0], points.at(-1)!]) pier(name, p, level - 0.46, 0.52);
-    for (const [a, b] of stairs) {
+    for (const p of [points[0], points.at(-1)!]) pier(name, p, level - 0.46, pierRadius);
+    for (const { start: a, end: b, span } of approaches) {
       const dx = b[0] - a[0],
         dz = b[1] - a[1];
       const y = ground(...b) + 0.11;
       const ramp = ([x, z]: MapPoint) =>
         level + ((y - level) * ((x - a[0]) * dx + (z - a[1]) * dz)) / (dx * dx + dz * dz);
-      add(roadSpans([a, b], 2.1)[0], name + ' stairs', ramp, 0, undefined, true);
+      add(span, name + ' stairs', ramp, 0, undefined, true);
     }
   }
   return { data, paths, buildings, decks, piers, railings };

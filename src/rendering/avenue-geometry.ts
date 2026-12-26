@@ -4,6 +4,11 @@ import type { facadeFrame, Vertex } from '../maps/building-geometry';
 import { WINDOW_GRID, type Frontage } from './avenue-finishes';
 import type { SignStyle } from './campus-facades';
 
+// Solid paint uses U = -1, leaving V available for the lightbox intensity.
+// Only the front face emits, even on projecting signs with painted returns.
+export const backlit = (color: string, intensity: number) => ({ color, intensity });
+type Finish = string | ReturnType<typeof backlit>;
+
 interface Sign {
   text: string;
   width: number;
@@ -28,8 +33,8 @@ export function avenueBatch() {
     colors.push(shade.r, shade.g, shade.b);
     uv.push(u, v);
   }
-  function quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex, color: string, bays = 0, floors = 0) {
-    shade.set(color);
+  function quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex, color: Finish, bays = 0, floors = 0) {
+    shade.set(typeof color === 'string' ? color : color.color);
     const start = positions.length / 3;
     if (bays && !floors) {
       // Give each ribbon its own range so the blind pattern stays
@@ -45,20 +50,22 @@ export function avenueBatch() {
       vertex(c, bays / WINDOW_GRID, floors / WINDOW_GRID);
       vertex(d, 0, floors / WINDOW_GRID);
     } else {
-      vertex(a);
-      vertex(b);
-      vertex(c);
-      vertex(d);
+      const light = typeof color === 'string' ? 0 : color.intensity;
+      vertex(a, -1, light);
+      vertex(b, -1, light);
+      vertex(c, -1, light);
+      vertex(d, -1, light);
     }
     indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
   }
 
-  function triangle(a: Vertex, b: Vertex, c: Vertex, color: string) {
+  function triangle(a: Vertex, b: Vertex, c: Vertex, color: Finish) {
     const start = positions.length / 3;
-    shade.set(color);
-    vertex(a);
-    vertex(b);
-    vertex(c);
+    shade.set(typeof color === 'string' ? color : color.color);
+    const light = typeof color === 'string' ? 0 : color.intensity;
+    vertex(a, -1, light);
+    vertex(b, -1, light);
+    vertex(c, -1, light);
     indices.push(start, start + 1, start + 2);
   }
   function cap(plan: MapPoint[], y: number, color: string, under = false) {
@@ -85,7 +92,7 @@ export function avenueBatch() {
       y: number,
       w: number,
       h: number,
-      color: string,
+      color: Finish,
       d = 0,
       bays = 0,
       n = 0,
@@ -99,12 +106,13 @@ export function avenueBatch() {
       w: number,
       h: number,
       depth: number,
-      color: string,
+      finish: Finish,
       back: number,
     ) => {
+      const color = typeof finish === 'string' ? finish : finish.color;
       if (back !== 0)
         quad(at(x + w, y, back), at(x, y, back), at(x, y + h, back), at(x + w, y + h, back), color);
-      face(x, y, w, h, color, depth);
+      face(x, y, w, h, finish, depth);
       const X = x + w,
         Y = y + h;
       quad(at(x, y, back), at(x, y, depth), at(x, Y, depth), at(x, Y, back), color);
@@ -112,7 +120,7 @@ export function avenueBatch() {
       quad(at(x, Y, depth), at(X, Y, depth), at(X, Y, back), at(x, Y, back), color);
       quad(at(x, y, back), at(X, y, back), at(X, y, depth), at(x, y, depth), color);
     };
-    const relief = (x: number, y: number, w: number, h: number, depth: number, color: string) =>
+    const relief = (x: number, y: number, w: number, h: number, depth: number, color: Finish) =>
       box(x, y, w, h, depth, color, 0);
     const sign = (
       text: string,

@@ -11,7 +11,7 @@ import {
   SHELL,
   type VenueDetail,
 } from '../maps/katipunan-venues';
-import type { AvenueBatch, Wall } from './avenue-geometry';
+import { backlit, type AvenueBatch, type Wall } from './avenue-geometry';
 import { drawTownCenter } from './town-center';
 
 const silver = '#bfc0be',
@@ -131,7 +131,13 @@ function blackbox(batch: AvenueBatch, part: CityBlock, { kind, base }: VenueDeta
         return w.at(x + size * (dx + 0.25), y - size * dy, d);
       };
       for (let i = 0; i < 28; i++)
-        batch.quad(rim(i, true), rim(i, false), rim(i + 1, false), rim(i + 1, true), amber);
+        batch.quad(
+          rim(i, true),
+          rim(i, false),
+          rim(i + 1, false),
+          rim(i + 1, true),
+          backlit(amber, 1.7),
+        );
     };
     moon(front, -3.36, base + 3.69, 0.49, 0.38);
     sign('The Crescent Room', base + 3.68, 6.71, 1.01, 0.38, 0.56, 'crescent');
@@ -198,7 +204,7 @@ function bladeSign(batch: AvenueBatch, { span, box, at, sign }: Wall, y: number)
       y - 0.37 + 0.36 * Math.sin((i * Math.PI) / 16),
       0.02,
     );
-  for (let i = 0; i < 8; i++) batch.triangle(corner, arc(i + 1), arc(i), ivory);
+  for (let i = 0; i < 8; i++) batch.triangle(corner, arc(i + 1), arc(i), backlit(ivory, 1.8));
   sign('K A T I P U N A N', y - 0.51, 0.86, 0.16, 0.02);
 }
 
@@ -400,9 +406,9 @@ function fuelStation(batch: AvenueBatch, part: CityBlock, { way, kind, base }: V
   for (let i = 0; i < plan.length; i++) {
     const w = batch.wall(frontFrame(plan, i));
     const { face, sign, left, span, box } = w;
-    face(left, low, span, top - low, canopy ? color : ivory);
+    face(left, low, span, top - low, canopy ? backlit(color, 0.68) : ivory);
     if (canopy) {
-      face(left, low, span, 0.15, red, 0.03);
+      face(left, low, span, 0.15, backlit(red, 0.82), 0.03);
       face(left, top - 0.056, span, 0.056, ivory, 0.03);
       if (span > 7) sign(part.name, low + 0.6, 5.7, 1.04, 0.06, 0, shell ? 'dark' : 'shop');
     } else if (kind === 'column') {

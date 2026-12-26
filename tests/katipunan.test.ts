@@ -27,6 +27,7 @@ import {
 } from '../src/maps/katipunan-venues';
 import { loadCampus, type TrainingMap } from '../src/maps/maps';
 import { footprintCenter } from '../src/maps/building-geometry';
+import { crownHeight } from '../src/maps/footbridges';
 import { between, markings } from '../src/maps/streets';
 import { smoothTerrain, terrainHeight } from '../src/maps/terrain';
 import { avenueGeometry } from '../src/rendering/katipunan';
@@ -112,10 +113,25 @@ test('Katipunan storefronts and roadside signs render named establishments along
   const avenue = map.surroundings!.buildings.filter((b) => b.detail);
   const { geometry, signs } = avenueGeometry(avenue);
   const names = new Set(signs.map((s) => s.text));
+  const crowns = signs.filter((s) => s.text === 'Torre Lorenzo');
+  assert.equal(crowns.length, 4);
+  assert.ok(
+    crowns.every(
+      (s) => s.style === 'crown' && s.position[1] > map.ground(s.position[0], s.position[2]) + 100,
+    ),
+  );
+  const { uv, color } = geometry.attributes;
+  const lit = new Set<number>();
+  for (let i = 0; i < uv.count; i++) {
+    if (uv.getX(i) === -1 && uv.getY(i) > 0)
+      lit.add(new THREE.Color().fromBufferAttribute(color, i).getHex());
+  }
+  for (const paint of [0xd51d33, 0xffca16, 0xbe1d21]) assert.ok(lit.has(paint), paint.toString(16));
   for (const expected of [
     'Crescent Bar',
     'Blackbox',
     'Army Navy',
+    'Torre Lorenzo',
     'Jollibee',
     "McDonald's",
     'Starbucks',
@@ -321,6 +337,35 @@ test('street decks clear the banks and pavement, including the elevated gate cro
     decks.filter((d) => d.stairs).length,
     data.footbridges.flatMap((b) => b.stairs).length,
   );
+});
+
+test('covered footbridges preserve the flight corridor and open stair landings', () => {
+  const { decks } = map.surroundings!;
+  for (const { obstacle, street, canopy, stairs } of decks) {
+    if (street) {
+      assert.equal(canopy, undefined);
+      continue;
+    }
+    assert.ok(canopy && canopy.posts.length > 0);
+    const [a, b, c, d] = obstacle.footprint!;
+    const start = between(a, d, 0.5),
+      end = between(b, c, 0.5);
+    for (const t of [0.1, 0.5, 0.9]) {
+      const p = between(start, end, t);
+      const y = obstacle.topAt!(...p);
+      assert.equal(hit(p, y + 1.55, false), undefined, obstacle.name);
+      assert.match(hit(p, y + crownHeight(0.5) - 0.04, false)?.name ?? '', /canopy/);
+      assert.equal(hit(p, y + crownHeight(0.5) + 0.35, false), undefined, obstacle.name);
+    }
+    if (stairs) {
+      const y = obstacle.topAt!(...start);
+      assert.equal(hit(start, y + 0.7, false), undefined, 'no guardrail across the stair entrance');
+    }
+    for (const [x, y, z] of canopy.lights)
+      assert.match(hit([x, z], y, false)?.name ?? '', /canopy light/);
+    const [x, y, z] = canopy.posts[0];
+    assert.match(hit([x, z], y + 1.73, false)?.name ?? '', /canopy post/);
+  }
 });
 
 test('lane stripes follow the measured carriageway and leave room for the cycle lane', () => {

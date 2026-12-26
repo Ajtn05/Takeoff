@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import type { MapPoint } from '../flight/simulation';
 import type { Vertex } from '../maps/building-geometry';
-import { CROSSARMS, MORO_LORENZO, pitchFrame, UTILITY_POLES } from '../maps/campus-fixtures';
+import {
+  CROSSARMS,
+  MORO_LORENZO,
+  pitchFrame,
+  UTILITY_POLES,
+  lampReach,
+} from '../maps/campus-fixtures';
 import { nightEmission } from './night-lighting';
 import type { TrainingEnvironment } from './training-environment';
 
@@ -73,10 +79,61 @@ function netting(parent: THREE.Group, wire: boolean) {
   return { panel, build };
 }
 
+// One depth-tested, camera-facing quad per lens. Keep the bright core
+// visible at oblique angles without drawing through trees and buildings.
+function lampHalos(
+  env: TrainingEnvironment,
+  heads: { point: Vertex; color: string; size: number }[],
+) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { night: env.night.strength },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      uniform float night;
+      varying vec2 disc;
+      varying vec3 tint;
+      void main() {
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        float distanceToLamp = length(center.xyz);
+        float size = instanceMatrix[0].x + min(4., .011 * distanceToLamp);
+        disc = position.xy * 2.;
+        tint = instanceColor * night * (1. - smoothstep(120., 770., distanceToLamp));
+        // Move the glare just outside its housing while maintaining screen position.
+        center.xyz *= 1. - .24 / max(1.,distanceToLamp);
+        center.xy += position.xy * size;
+        gl_Position = projectionMatrix * center;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 disc;
+      varying vec3 tint;
+      void main() {
+        float r2 = dot(disc,disc);
+        float glow = .23 * exp(-4.6*r2) + .53 * exp(-27.*r2) + 1.8 * exp(-145.*r2);
+        gl_FragColor = vec4(tint * glow, 1.);
+      }
+    `,
+  });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), material, heads.length);
+  const matrix = new THREE.Matrix4();
+  const tint = new THREE.Color();
+  heads.forEach(({ point, color, size }, i) => {
+    mesh.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(...point));
+    mesh.setColorAt(i, tint.set(color));
+  });
+  mesh.name = 'Street lamp and floodlight glare';
+  mesh.userData.ownedMaterial = true;
+  mesh.raycast = () => {};
+  env.group.add(mesh);
+}
+
 // All post, arm and reflector instances share three buffers. Local +Z
 // points toward the road or the centre of the pitch at each installation.
 export function buildCampusFixtures(env: TrainingEnvironment) {
   const { fixtures, ground, data } = env.map;
+  const heads: { point: Vertex; color: string; size: number }[] = [];
   const transform = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
   const direction = new THREE.Vector3();
@@ -136,8 +193,9 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     yaw,
     height: h,
     type,
+    deckHeight,
   } of fixtures!.poles) {
-    const base = ground(x, z);
+    const base = deckHeight ?? ground(x, z);
     const at = (u: number, y: number, v = 0): Vertex => [
       x + u * Math.cos(yaw) + v * Math.sin(yaw),
       base + y,
@@ -145,11 +203,31 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     ];
     const stadium = type === 'stadium',
       campus = type === 'campus';
+    if (type === 'street' || type === 'arterial') {
+      // Compact geometry for the thousands of kerbside fixtures. The arm
+      // and shaft share the same instanced box batch as the lamp housing.
+      const reach = lampReach(type);
+      const point = at(0, h - 0.1, reach);
+      panel(at(0, (h - 0.38) / 2), [0.15, h - 0.38, 0.15], steel, yaw);
+      panel(
+        at(0, h - 0.23, reach / 2),
+        [0.096, 0.096, Math.hypot(reach, 0.46)],
+        steel,
+        yaw,
+        -Math.atan2(0.46, reach),
+      );
+      panel(at(0, h, reach), [0.46, 0.15, 0.91], trim, yaw);
+      panel(point, [0.42, 0.087, 0.8], lens, yaw);
+      heads.push({ point, color: type === 'street' ? '#ffd18c' : '#fff0d3', size: 2.35 });
+      continue;
+    }
     const w = stadium ? 0.95 : campus ? 0.36 : 0.51;
     panel(at(0, 0.21), [w, 0.49, w], '#89887d', yaw);
     panel(at(0, 0.48), [w * 0.79, 0.09, w * 0.79], trim, yaw);
     tube(at(0, 0.49), at(0, h - 0.18), stadium ? 0.28 : campus ? 0.093 : 0.129, steel, true);
     if (stadium) {
+      for (const u of [-1.35, 0, 1.35])
+        heads.push({ point: at(u, h, 0.58), color: '#dbeaff', size: 4.1 });
       // Two banks of individually hooded lamps with a service catwalk,
       // ladder rungs, electrical access cabinet and rear cross-bracing.
       panel(at(0, 1.33, 0.32), [0.56, 0.96, 0.27], trim, yaw);
@@ -180,16 +258,19 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     } else {
       panel(at(0, 1.05, 0.1), [0.14, 0.4, 0.05], trim, yaw);
       for (const side of type === 'median' ? [-1, 1] : [1]) {
-        const r = (campus ? 1.27 : 3.05) * side;
+        const r = lampReach(type) * side;
         tube(at(0, h - 0.72), at(0, h - 0.14, r * 0.46), 0.062, steel);
         tube(at(0, h - 0.14, r * 0.46), at(0, h, r), 0.058, steel);
         tube(at(0, h - 0.57), at(0, h - 0.1, r * 0.65), 0.036, trim);
         panel(at(0, h, r), [0.48, 0.17, 1.07], trim, yaw, -side * 0.09);
-        panel(at(0, h - 0.098, r), [0.41, 0.052, 0.86], lens, yaw, -side * 0.09);
+        const point = at(0, h - 0.11, r);
+        panel(point, [0.42, 0.09, 0.86], lens, yaw, -side * 0.09);
+        heads.push({ point, color: campus ? '#ffcf8b' : '#ffebc6', size: campus ? 2.25 : 3.05 });
       }
     }
   }
 
+  lampHalos(env, heads);
   const point = (p: MapPoint, h: number): Vertex => [p[0], ground(...p) + h, p[1]];
   for (const p of UTILITY_POLES) {
     tube(point(p, 0), point(p, 22.9), 0.24, '#928f87', true);

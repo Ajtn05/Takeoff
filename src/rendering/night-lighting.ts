@@ -3,9 +3,15 @@ import * as THREE from 'three';
 type LampMaterial = THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
 
 // Tag the material so lamps still respond to the clock after static batching.
-export function nightEmission(material: LampMaterial, color: string, intensity: number) {
+export function nightEmission(
+  material: LampMaterial,
+  color: string,
+  intensity: number,
+  dayIntensity = 0,
+) {
   material.emissive.set(color);
-  material.emissiveIntensity = 0;
+  material.emissiveIntensity = dayIntensity;
+  material.userData.dayIntensity = dayIntensity;
   material.userData.nightIntensity = intensity;
 }
 
@@ -43,6 +49,7 @@ export function litWindows(material: THREE.MeshStandardMaterial) {
 }
 
 export class NightLighting {
+  readonly strength = { value: 0 };
   private lamps = new Set<LampMaterial>();
   private lights = new Map<THREE.PointLight | THREE.SpotLight, number>();
   readonly pad = new THREE.MeshBasicMaterial({
@@ -69,7 +76,9 @@ export class NightLighting {
   }
 
   update(glow: number) {
-    for (const lamp of this.lamps) lamp.emissiveIntensity = lamp.userData.nightIntensity * glow;
+    this.strength.value = glow;
+    for (const lamp of this.lamps)
+      lamp.emissiveIntensity = lamp.userData.dayIntensity + lamp.userData.nightIntensity * glow;
     for (const [light, intensity] of this.lights) {
       light.intensity = intensity * glow;
       light.visible = glow > 0;

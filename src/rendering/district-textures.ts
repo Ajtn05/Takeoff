@@ -721,6 +721,7 @@ export function districtMaterial() {
     vertexColors: true,
     map: districtFacadeAtlas(),
   });
+  material.userData.streetFacade = true;
   nightEmission(material, '#ffffff', 1.15);
   material.customProgramCacheKey = () => 'district-facades';
   const metal = districtMetalRoof();

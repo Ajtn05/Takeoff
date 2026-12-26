@@ -2,7 +2,7 @@ import { frontFrame } from '../maps/campus-architecture';
 import type { CityBlock } from '../maps/katipunan';
 import type { Shop, ShopFront } from '../maps/katipunan-shops';
 import type { Frontage } from './avenue-finishes';
-import type { AvenueBatch, Wall } from './avenue-geometry';
+import { backlit, type AvenueBatch, type Wall } from './avenue-geometry';
 
 const interiors: Record<Shop[1], [Frontage['finish'], number]> = {
   bank: ['shops', 3],
@@ -27,7 +27,14 @@ const ivory = '#fff2d8',
 
 function arches(batch: AvenueBatch, w: Wall, x: number, y: number, size: number) {
   // The two yellow arches stand proud of a red end panel.
-  w.relief(x - size * 0.77, y - size * 0.67, size * 1.54, size * 1.34, 0.55, '#be1d21');
+  w.relief(
+    x - size * 0.77,
+    y - size * 0.67,
+    size * 1.54,
+    size * 1.34,
+    0.55,
+    backlit('#be1d21', 0.76),
+  );
   for (const side of [-1, 1]) {
     const rim = (i: number, inset: number) => {
       const a = (Math.PI * i) / 18;
@@ -38,7 +45,7 @@ function arches(batch: AvenueBatch, w: Wall, x: number, y: number, size: number)
       );
     };
     for (let i = 0; i < 18; i++)
-      batch.quad(rim(i, 0), rim(i + 1, 0), rim(i + 1, 0.12), rim(i, 0.12), '#ffca16');
+      batch.quad(rim(i, 0), rim(i + 1, 0), rim(i + 1, 0.12), rim(i, 0.12), backlit('#ffca16', 2.5));
   }
 }
 
@@ -53,18 +60,23 @@ function coffeeRoundel(batch: AvenueBatch, w: Wall, x: number, y: number, r: num
       ring(i + 1, 1, 0.43),
       ring(i + 1, 0.93, 0.43),
       ring(i, 0.93, 0.43),
-      ivory,
+      backlit(ivory, 1.5),
     );
-    batch.triangle(point(0, 0, 0.43), ring(i, 0.93, 0.43), ring(i + 1, 0.93, 0.43), '#006245');
+    batch.triangle(
+      point(0, 0, 0.43),
+      ring(i, 0.93, 0.43),
+      ring(i + 1, 0.93, 0.43),
+      backlit('#006245', 0.84),
+    );
   }
   batch.quad(
     point(-0.35, -0.45, 0.45),
     point(0.35, -0.45, 0.45),
     point(0.52, 0.11, 0.45),
     point(-0.52, 0.11, 0.45),
-    ivory,
+    backlit(ivory, 1.5),
   );
-  w.face(x - 0.55 * r, y - 0.58 * r, 1.1 * r, 0.076 * r, ivory, 0.45);
+  w.face(x - 0.55 * r, y - 0.58 * r, 1.1 * r, 0.076 * r, backlit(ivory, 1.5), 0.45);
   for (const u of [-0.24, 0, 0.24]) {
     const steam = (i: number, t: number) =>
       point(u + 0.049 * Math.sin((i * Math.PI) / 3) + t, 0.21 + 0.073 * i, 0.45);
@@ -74,7 +86,7 @@ function coffeeRoundel(batch: AvenueBatch, w: Wall, x: number, y: number, r: num
         steam(i, 0.039),
         steam(i + 1, 0.039),
         steam(i + 1, -0.039),
-        ivory,
+        backlit(ivory, 1.5),
       );
   }
 }
@@ -100,7 +112,7 @@ export function roadSign(batch: AvenueBatch, block: CityBlock) {
   if (!post) batch.cap(plan, bottom, metal, true);
   for (let i = 0; i < 4; i++) {
     const w = batch.wall(frontFrame(plan, i));
-    w.face(w.left, bottom, w.span, top - bottom, color);
+    w.face(w.left, bottom, w.span, top - bottom, post || i % 2 ? color : backlit(color, 0.74));
     if (post || i % 2) continue;
     w.band(bottom, 0.13, 0.06, burgers ? '#ffc126' : ivory);
     if (burgers) arches(batch, w, 0, bottom + 1.94, 1.61);
@@ -202,11 +214,11 @@ function shop(
       face(x, head - drop - 0.108, end - x, 0.11, fabric, d);
     }
   }
-  relief(start + 0.018, head, width - 0.036, fascia, 0.32, color);
+  relief(start + 0.018, head, width - 0.036, fascia, 0.32, backlit(color, 0.62));
   face(start + 0.025, head, width - 0.05, 0.057, trim, 0.34);
   if (name === '7-Eleven') {
     for (const [i, tone] of [ivory, '#ec3927', trim].entries())
-      face(start + 0.02, top - 0.24 + i * 0.079, width - 0.04, 0.078, tone, 0.345);
+      face(start + 0.02, top - 0.24 + i * 0.079, width - 0.04, 0.078, backlit(tone, 0.86), 0.345);
   } else if (name === 'KFC') {
     for (const side of [-1, 1])
       for (let k = 0; k < 3; k++)
@@ -242,7 +254,7 @@ function shop(
       [0.72, 0.245],
       [0.245, 0.72],
     ])
-      face(start + mark / 2 - a / 2, head + fascia / 2 - b / 2, a, b, ivory, 0.37);
+      face(start + mark / 2 - a / 2, head + fascia / 2 - b / 2, a, b, backlit(ivory, 1.6), 0.37);
   } else if (kind === 'bank' && width > 7) {
     // Recessed cash machine with a blue display and projecting hood.
     const u = start + 0.48;
@@ -313,7 +325,7 @@ export function drawShopFront(
     }
     band(top - 0.44, 0.44, 0.69, color);
     band(top - 0.58, 0.12, 0.76, ivory);
-    relief(left + 0.6, top - 2.53, span - 1.2, 2.09, 0.59, color);
+    relief(left + 0.6, top - 2.53, span - 1.2, 2.09, 0.59, backlit(color, 0.75));
     sign('Jollibee', top - 1.52, 9.7, 1.98, 0.64, 0, 'shop');
   }
   if (title && floors > rows.length) {

@@ -166,7 +166,8 @@ export class SceneBuilder {
       const identity = object.matrix.equals(identityMatrix);
       const hasColorAttr = geometry.getAttribute('color') !== undefined;
       const familyKey = hasColorAttr ? null : this.lambertFamilyKey(object.material);
-      const hasMap = Boolean((object.material as THREE.MeshLambertMaterial).map);
+      const material = object.material as THREE.MeshLambertMaterial;
+      const hasMap = Boolean(material.map || material.emissiveMap);
       let matKey: string;
       if (familyKey !== null && (!hasMap || geometry.getAttribute('uv') !== undefined)) {
         matKey = familyKey;

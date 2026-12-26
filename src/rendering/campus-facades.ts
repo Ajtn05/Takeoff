@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { frontFrame } from '../maps/campus-architecture';
 import { JALOUSIE, SASH } from './residence-materials';
+import { nightEmission } from './night-lighting';
 import { CLASSROOM } from './campus-materials';
 import { pointInPolygon } from '../flight/simulation';
 import type { BuildingPart, Vertex } from '../maps/landmarks';
@@ -32,26 +33,40 @@ interface SignSlot {
   v1: number;
 }
 
-const signPages = { opaque: [] as SignAtlasPage[], cutout: [] as SignAtlasPage[] };
+const signPages = {
+  illuminated: [] as SignAtlasPage[],
+  opaque: [] as SignAtlasPage[],
+  cutout: [] as SignAtlasPage[],
+};
 const signSlots = new Map<string, SignSlot>();
 
 export type SignStyle =
-  'town' | 'townMarker' | 'army' | 'blackbox' | 'popUp' | 'crescent' | 'shop' | 'cafe' | 'dark';
+  | 'crown'
+  | 'town'
+  | 'townMarker'
+  | 'army'
+  | 'blackbox'
+  | 'popUp'
+  | 'crescent'
+  | 'shop'
+  | 'cafe'
+  | 'dark';
 
 function allocateSignSlot(
   text: string,
   width: number,
   height: number,
   onBrick: boolean,
+  illuminated: boolean,
   style?: SignStyle,
 ): SignSlot {
   const upper = text.toUpperCase();
   const aspectBucket = Math.round((height / Math.max(0.01, width)) * 200);
-  const key = `${onBrick ? 1 : 0}|${aspectBucket}|${style ?? ''}|${upper}`;
+  const key = `${illuminated ? 2 : onBrick ? 1 : 0}|${aspectBucket}|${style ?? ''}|${upper}`;
   const existing = signSlots.get(key);
   if (existing) return existing;
 
-  const list = onBrick ? signPages.cutout : signPages.opaque;
+  const list = illuminated ? signPages.illuminated : onBrick ? signPages.cutout : signPages.opaque;
   let page = list.at(-1);
   if (!page || page.count >= ATLAS_CAPACITY) {
     const canvas = document.createElement('canvas');
@@ -62,8 +77,13 @@ function allocateSignSlot(
     texture.anisotropy = 4;
     const material = new THREE.MeshLambertMaterial({
       map: texture,
-      alphaTest: onBrick ? 0.25 : 0,
+      // Preserve fractional coverage of thin strokes at skyline distances.
+      alphaTest: illuminated ? 0.015 : onBrick ? 0.25 : 0,
+      transparent: illuminated,
+      depthWrite: !illuminated,
+      emissiveMap: illuminated ? texture : null,
     });
+    if (illuminated) nightEmission(material, '#fff4df', 2.35);
     page = { canvas, ctx, texture, material, count: 0 };
     list.push(page);
   }
@@ -114,7 +134,16 @@ function allocateSignSlot(
     ctx.strokeText(label, cx, cy + 1, maxWidth);
     ctx.fillStyle = '#dbdce2';
   }
+  if (illuminated) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dx, dy, drawW, drawH);
+    ctx.clip();
+    ctx.shadowColor = 'rgba(255,211,146,.46)';
+    ctx.shadowBlur = drawH * 0.09;
+  }
   ctx.fillText(label, cx, cy, maxWidth);
+  if (illuminated) ctx.restore();
   page.texture.needsUpdate = true;
 
   // CanvasTexture uses flipY=true, so canvas top (dy) maps to v1 and bottom (dy+drawH) to v0.
@@ -138,9 +167,17 @@ export function lettering(
   draw: DrawMesh,
   onBrick = false,
   style?: SignStyle,
+  illuminated = false,
 ) {
   if (typeof document === 'undefined') return;
-  const slot = allocateSignSlot(text, width, height, onBrick, style);
+  const slot = allocateSignSlot(
+    text,
+    width,
+    height,
+    onBrick,
+    illuminated && style !== 'dark',
+    style,
+  );
   const geometry = new THREE.PlaneGeometry(width, height);
   const uv = geometry.getAttribute('uv');
   uv.setXY(0, slot.u0, slot.v1);

@@ -78,6 +78,7 @@ export function apartmentWindows() {
 
 export function towerMaterial() {
   const material = new THREE.MeshStandardMaterial({ map: apartmentWindows(), vertexColors: true });
+  material.userData.streetFacade = true;
   nightEmission(material, '#ffffff', 1.05);
   material.customProgramCacheKey = () => 'campus-tower';
   // Positive U samples the apartments, -1 selects painted relief and
@@ -121,6 +122,7 @@ export function towerMaterial() {
           totalEmissiveRadiance = emissive * roomLight(vec2(pane, vMapUv.y * .5),
             .53 * (1. - smoothstep(drop-.03,drop+.01,height)));
         } else if(vMapUv.x < 0.0) {
+          totalEmissiveRadiance = emissive * vColor.rgb * vMapUv.y;
           vec3 plaster = texture2D(facadePaint, finishUv).rgb * vec3(3.38,4.1,4.95);
           diffuseColor.rgb *= mix(vec3(0.96),plaster,0.32);
         } else {
@@ -192,10 +194,10 @@ export function addFrontages(frontages: Frontage[], parent: THREE.Group) {
       roughness: ads ? 0.62 : 0.19,
       metalness: ads ? 0 : 0.18,
       emissiveMap: map,
-      emissive: 0xffffff,
-      emissiveIntensity: ads ? 0.26 : 0.31,
     });
-    if (!ads) {
+    if (ads) nightEmission(material, '#ffffff', 0.38, 0.26);
+    else {
+      nightEmission(material, '#fff1db', 0.55, 0.31);
       material.customProgramCacheKey = () => 'storefront-glass';
       material.onBeforeCompile = (shader) => reflectCampus(shader, 'street', '.26');
     }

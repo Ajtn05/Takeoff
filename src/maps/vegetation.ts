@@ -256,7 +256,7 @@ function overlapsBounded(x: number, z: number, poly: BoundedPolygon): boolean {
 
 // Hash protected areas once. A two-point feature is an open street
 // segment with a setback; a one-point feature reserves a trunk radius.
-class PlantingGrid {
+export class PlantingGrid {
   private cells = new Map<string, BoundedPolygon[]>();
   add(points: MapPoint[], margin: number) {
     const shape = boundedPolygon(points, margin);

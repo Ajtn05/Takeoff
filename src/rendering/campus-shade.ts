@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TrainingMap } from '../maps/maps';
-import { campusRoadWidth, isWalk } from '../maps/campus-roads';
+import { lampReach } from '../maps/campus-fixtures';
 import type { MapPoint } from '../flight/simulation';
 
 const SIZE = 2048;
@@ -14,8 +14,7 @@ const METRES = LIGHT_SPAN / SIZE;
 
 function illuminate(pixels: Uint8Array, map: TrainingMap) {
   const half = SIZE / 2;
-  // Road spill overlaps by maximum at junctions. Individual fixtures add
-  // their contribution on top, using the same elliptical falloff.
+  // Only real lamp heads contribute. The longer axis follows the kerb.
   function pool(
     x: number,
     z: number,
@@ -25,7 +24,6 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
     depth: number,
     warm: number,
     cool: number,
-    fixture = false,
   ) {
     const cx = half + (x - LIGHT_CENTER_X) / METRES,
       cz = half + z / METRES;
@@ -42,53 +40,12 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
         const index = (j * SIZE + i) * 4 + 2;
         const amber = Math.round(warm * strength),
           white = Math.round(cool * strength);
-        if (fixture) {
-          pixels[index] = Math.min(255, pixels[index] + amber);
-          pixels[index + 1] = Math.min(255, pixels[index + 1] + white);
-        } else {
-          pixels[index] = Math.max(pixels[index], amber);
-          pixels[index + 1] = Math.max(pixels[index + 1], white);
-        }
+        pixels[index] = Math.min(255, pixels[index] + amber);
+        pixels[index + 1] = Math.min(255, pixels[index + 1] + white);
       }
     }
   }
 
-  // Carry spacing through bends, including short segments.
-  function street(points: MapPoint[], width: number, major: boolean) {
-    const spacing = major ? 26 : 23;
-    const beamWidth = width * 0.53 + (major ? 4 : 2.6);
-    const beamLength = major ? 19 : 15;
-    let next = 0;
-    for (let k = 1; k < points.length; k++) {
-      const [x, z] = points[k - 1];
-      const dx = points[k][0] - x,
-        dz = points[k][1] - z;
-      const length = Math.hypot(dx, dz);
-      if (!length) continue;
-      const tx = dx / length,
-        tz = dz / length;
-      for (; next < length; next += spacing) {
-        pool(
-          x + tx * next,
-          z + tz * next,
-          tx,
-          tz,
-          beamWidth,
-          beamLength,
-          major ? 155 : 123,
-          major ? 68 : 0,
-        );
-      }
-      next -= length;
-    }
-  }
-  for (const { street: way } of map.surroundings!.paths) {
-    street(way.points, way.width, !!(way.avenue || way.arterial || way.bridge));
-  }
-  for (const f of map.data!.features) {
-    if (f.kind === 'road' && !f.area && !isWalk(f) && !f.covered)
-      street(f.points, campusRoadWidth(f), !!f.cycleLane);
-  }
   for (const {
     point: [x, z],
     yaw,
@@ -96,12 +53,13 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
     type,
   } of map.fixtures!.poles) {
     const stadium = type === 'stadium';
+    const main = type === 'avenue' || type === 'median' || type === 'arterial';
     const dx = Math.sin(yaw),
       dz = Math.cos(yaw);
-    const width = height * (stadium ? 1.55 : 1.65);
-    const depth = height * (stadium ? 1.95 : 1.16);
+    const width = height * (stadium ? 1.55 : 2.52);
+    const depth = height * (stadium ? 1.95 : 1.36);
     for (const side of type === 'median' ? [-1, 1] : [1]) {
-      const offset = stadium ? height * 1.36 : (type === 'campus' ? 1.27 : 3.05) * side;
+      const offset = stadium ? height * 1.36 : lampReach(type) * side;
       pool(
         x + dx * offset,
         z + dz * offset,
@@ -109,9 +67,8 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
         dz,
         width,
         depth,
-        stadium ? 0 : 215,
-        stadium ? 124 : 0,
-        true,
+        stadium ? 0 : main ? 242 : 188,
+        stadium ? 124 : main ? 78 : 0,
       );
     }
   }
@@ -242,11 +199,27 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
   const night = { value: 0 };
   const trees = { value: visible ? 1 : 0 };
   const materials = new Map<THREE.Material, THREE.Material>();
+  const wallHeights = new Map<THREE.BufferAttribute, THREE.BufferAttribute>();
   parent.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const vehicle = object.userData.roadVehicle;
-    if (!object.userData.ground && !vehicle) return;
     const original = object.material as THREE.Material;
+    const facade = original.userData?.streetFacade;
+    if (!object.userData.ground && !vehicle && !facade) return;
+    if (facade) {
+      // Near and far meshes share the position buffer. Store relative height
+      // once so spill fades at the same storey on hills and in the valley.
+      const pos = object.geometry.getAttribute('position');
+      let heights = wallHeights.get(pos);
+      if (!heights) {
+        const values = new Float32Array(pos.count);
+        for (let i = 0; i < pos.count; i++)
+          values[i] = pos.getY(i) - map.ground(pos.getX(i), pos.getZ(i));
+        heights = new THREE.BufferAttribute(values, 1);
+        wallHeights.set(pos, heights);
+      }
+      object.geometry.setAttribute('aboveStreet', heights);
+    }
     let material = materials.get(original);
     if (!material) {
       // Some paint colours are also used on walls and other maps. Only
@@ -254,11 +227,37 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
       material = object.userData.ownedMaterial ? original : original.clone();
       const compile = original.onBeforeCompile;
       const key = original.customProgramCacheKey();
-      material.customProgramCacheKey = () => key + (vehicle ? ':street-light' : ':ground-shade');
+      material.customProgramCacheKey = () =>
+        key + (vehicle ? ':street-light' : facade ? ':wall-light' : ':ground-shade');
       material.onBeforeCompile = (shader, renderer) => {
         compile.call(original, shader, renderer);
         shader.uniforms.coverage = { value: texture };
         shader.uniforms.night = night;
+        if (facade) {
+          shader.vertexShader =
+            lampUv +
+            'attribute float aboveStreet; varying vec2 wallLight;\n' +
+            shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              `
+              #include <begin_vertex>
+              lampUv = streetUv(position.xz + 4.5 * normal.xz);
+              wallLight = vec2(aboveStreet, 1. - abs(normal.y));`,
+            );
+          shader.fragmentShader =
+            lampColor +
+            'varying vec2 wallLight;\n' +
+            shader.fragmentShader.replace(
+              '#include <emissivemap_fragment>',
+              `
+              #include <emissivemap_fragment>
+              float bounce = 1. - smoothstep(4.,26.,wallLight.x);
+              vec3 skyFill = night * vec3(.047,.058,.078);
+              totalEmissiveRadiance += wallLight.y * diffuseColor.rgb *
+                (skyFill + .49 * bounce * streetLight());`,
+            );
+          return;
+        }
         if (vehicle) {
           shader.vertexShader =
             lampUv +

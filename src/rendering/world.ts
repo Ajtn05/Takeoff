@@ -509,7 +509,13 @@ export class TrainingWorld {
     this.hemisphere.groundColor
       .copy(state.hemiGroundColor)
       .lerp(this.scratchGroundColor.set(groundTint), state.dayFactor * 0.35);
-    this.hemisphere.intensity = state.hemiIntensity;
+    // Indirect urban light reaches the shaded sides of the campus buildings.
+    if (campus)
+      this.hemisphere.groundColor.lerp(
+        this.scratchGroundColor.set('#aa9583'),
+        0.35 * state.nightGlow,
+      );
+    this.hemisphere.intensity = state.hemiIntensity + (campus ? 0.23 * state.nightGlow : 0);
     this.renderer.toneMappingExposure = state.exposure;
     this.clearColor = '#' + state.clearColor.getHexString();
     if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.color.copy(state.campusFogColor);

@@ -3,7 +3,7 @@ import { pointInPolygon } from '../flight/simulation';
 import { facadeFrame } from '../maps/building-geometry';
 import { BLUE_FRONT, type CityBlock, type Design } from '../maps/katipunan';
 import { addFrontages, towerMaterial, type Frontage } from './avenue-finishes';
-import { avenueBatch } from './avenue-geometry';
+import { avenueBatch, backlit } from './avenue-geometry';
 import { drawShopFront, roadSign } from './katipunan-shops';
 import { drawVenue } from './katipunan-venues';
 import { lettering } from './campus-facades';
@@ -109,6 +109,14 @@ export function avenueGeometry(blocks: CityBlock[]) {
           const u = x + w * offset;
           relief(u - 0.04, y - 0.39, 0.08, 0.17, depth + 0.48, '#3e474a');
           face(u - 0.32, y - 0.36, 0.64, 0.22, '#191e22', depth + 0.49);
+          // An upward-tilted floodlight sits below the advertising frame.
+          quad(
+            at(u - 0.29, y - 0.14, depth + 0.49),
+            at(u + 0.29, y - 0.14, depth + 0.49),
+            at(u + 0.29, y - 0.09, depth + 0.34),
+            at(u - 0.29, y - 0.09, depth + 0.34),
+            backlit('#fff6df', 2.1),
+          );
         }
       };
       // The blue fins sit between pairs of windows. Fit complete pairs
@@ -140,7 +148,8 @@ export function avenueGeometry(blocks: CityBlock[]) {
         );
         if (kind === 'crown' && span > 7) {
           band(high - 0.28, 0.28, 0.14, trim);
-          if (design === 'lorenzo' && span > 15) sign('Torre Lorenzo', high - 2.4, 15, 2.4, 0.06);
+          if (design === 'lorenzo' && span > 15)
+            sign('Torre Lorenzo', high - 2.8, Math.min(22, span * 0.9), 2.95, 0.12, 0, 'crown');
           else
             for (let j = 0; j < 4; j++)
               face(-span * 0.33, base + 0.4 + j * 0.19, span * 0.66, 0.1, '#737f83', 0.04);
@@ -166,7 +175,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
           const h = storey * (glass ? 0.76 : 0.43);
           const sill = y + (glass ? 0.12 : storey * 0.32);
           const panes = Math.ceil(span / 1.8);
-          face(left, sill, span, h, glass ? '#375765' : '#333e45', 0.035, glass ? panes : 0);
+          face(left, sill, span, h, glass ? '#375765' : '#333e45', 0.035, panes);
           if (!front && j === 0 && glass && span > 4 && (facesRoad || Math.cos(yaw) > 0.65)) {
             for (let k = 0; k < n; k += baysPerShop) {
               const x = left + (k * span) / n;
@@ -451,6 +460,7 @@ export function avenueGeometry(blocks: CityBlock[]) {
               storey * 0.31,
               '#436077',
               0.06,
+              1,
             );
         }
         continue;
@@ -622,6 +632,7 @@ export function buildAvenue(env: TrainingEnvironment, blocks: CityBlock[]) {
         (g, c, p) => env.mesh(g, c, p),
         true,
         s.style,
+        true,
       );
   }
   addFrontages(allPanels, env.group);

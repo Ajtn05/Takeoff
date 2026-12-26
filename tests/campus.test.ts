@@ -20,7 +20,8 @@ import {
   facadeFrame,
   type Vertex,
 } from '../src/maps/landmarks';
-import { loadCampus, type CampusData } from '../src/maps/maps';
+import { loadCampus, type CampusData, type TrainingMap } from '../src/maps/maps';
+import { frontFrame } from '../src/maps/campus-architecture';
 import { campusRoadWidth, roadSpans } from '../src/maps/campus-roads';
 import {
   GENERIC_PROFILE,
@@ -89,6 +90,56 @@ test('academic wings match the campus footprints and pitched roofs cover them wi
   assert.equal(buildingParts(feature(25766748))[0].floors, 2);
   assert.equal(buildingParts(feature(25766555))[0].floors, 5);
   assert.equal(buildingParts(feature(25766537))[0].floors, 4);
+});
+
+test('New Rizal Library main facade, tower and portico face west toward Katipunan', () => {
+  const rizal = feature(160456354);
+  const parts = buildingParts(rizal);
+  const front = parts.find((p) => p.sign?.[1] === 'Rizal Library')!;
+  assert.equal(front.sign![0], 4);
+  const frame = frontFrame(front.points, front.sign![0]);
+  assert.ok(Math.sin(frame.yaw) < -0.9);
+  assert.ok(frame.point(0, -1)[0] < -317.5);
+  const left = frame.point(-frame.span / 2, 0),
+    right = frame.point(frame.span / 2, 0);
+  assert.ok(left[1] < right[1]);
+  const tower = parts.find((p) => p.kind === 'crown')!;
+  assert.equal(tower.underside, 20.4);
+  assert.equal(tower.height, 22.1);
+  assert.ok(Math.min(...tower.points.map(([x]) => x)) < -316);
+  assert.ok(footprintCenter(tower.points)[0] < -305);
+  const canopy = parts.find((p) => p.kind === 'canopy')!;
+  const canopyXs = canopy.points.map(([x]) => x);
+  assert.ok(Math.max(...canopyXs) <= -316.8);
+  assert.ok(Math.min(...canopyXs) < -322);
+  const columns = parts.filter((p) => p.kind === 'column');
+  assert.equal(columns.length, 2);
+  for (const column of columns) assert.ok(footprintCenter(column.points)[0] < -320);
+  const scene = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial();
+  const colors = new Set<string>();
+  let meshes = 0;
+  buildCampusBuilding(
+    rizal,
+    { ground: () => 0 } as unknown as TrainingMap,
+    scene,
+    (geometry, color, position, parent) => {
+      assert.ok(geometry.getAttribute('position').array.every(Number.isFinite), rizal.name);
+      colors.add(color);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...position);
+      parent.add(mesh);
+      meshes++;
+      return mesh;
+    },
+  );
+  assert.ok(meshes > 0);
+  assert.ok(colors.has('#ad5844'));
+  assert.ok(colors.has('#dcd9ce'));
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+  });
+  material.dispose();
 });
 
 test('Gesù mirrors the field-facing shell, glazing, cross and seven supports about one axis', () => {

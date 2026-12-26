@@ -95,13 +95,16 @@ export function collegeParts({ id, points: p }: CampusFeature): BuildingPart[] |
       ];
     }
     case 160456354: {
+      // First Pacific Hall faces west over the parking and Katipunan, while
+      // the glazed atrium and wings open east toward the campus court.
       const front = wing([4, 5, 6, 7, 8, 9, 3], 'library', 5, 20.4, '#e6e3d9', '#d4d2c9', [
-        1,
+        4,
         'Rizal Library',
       ]);
       const back = wing([0, 1, 2, 3, 9, 10], 'library', 5, 19.6, '#dedccc', concrete);
+      const frame = frontFrame(front.points, 4);
       const tower = block(
-        rectangle(frontFrame(front.points, 1), -5.65, 3.45, 5.9, 6.9),
+        rectangle(frame, -15.75, 3.45, 5.9, 6.9),
         'crown',
         1,
         22.1,
@@ -109,7 +112,7 @@ export function collegeParts({ id, points: p }: CampusFeature): BuildingPart[] |
         concrete,
       );
       tower.underside = 20.4;
-      return [front, back, tower, ...portico(front, 16.4, 6.9, 4.65, -1.55, 2, brick)];
+      return [front, back, tower, ...portico(front, 17, 6.9, 4.05, -4.15, 2, brick)];
     }
     case 25766706: {
       const special = wing(

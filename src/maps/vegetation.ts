@@ -84,6 +84,50 @@ export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint
     ],
   },
   {
+    name: 'Xavier Hall front garden',
+    spacing: 16,
+    points: [
+      [-82, -54],
+      [-70, -56],
+      [-38, -40],
+      [-10, -24],
+      [-2, -14],
+      [-12, -8],
+      [-30, -14],
+      [-52, -26],
+      [-72, -40],
+      [-82, -46],
+    ],
+  },
+  {
+    name: 'Xavier and Berchmans fields',
+    spacing: 16,
+    points: [
+      [-58, 2],
+      [-58, 88],
+      [20, 88],
+      [32, 76],
+      [32, 44],
+      [28, 24],
+      [30, 8],
+      [20, 2],
+    ],
+  },
+  {
+    name: 'Cervini Field perimeter',
+    spacing: 16,
+    points: [
+      [8, 4],
+      [104, 4],
+      [112, 40],
+      [108, 92],
+      [100, 114],
+      [52, 116],
+      [10, 114],
+      [4, 60],
+    ],
+  },
+  {
     name: 'Residence and eastern woodland',
     spacing: 17,
     points: [
@@ -182,14 +226,17 @@ export const SATELLITE_GROVES: { name: string; spacing: number; points: MapPoint
   },
 ];
 const OPEN_LAWNS: MapPoint[][] = [
-  // Bellarmine lawn, the oval surrounding the football pitch, and observatory lawn.
+  // Central open grass of Bellarmine Field, inset ~16 m from Parade Loop,
+  // Father Masterson Drive and University Road. The perimeter ring between
+  // this polygon and the walkways frames the field without closing it off.
   [
-    [-30, -132],
-    [60, -132],
-    [69, -54],
-    [25, -11],
-    [-27, -29],
-    [-44, -70],
+    [-33.2, -63.4],
+    [10.6, -140.1],
+    [84.2, -99.0],
+    [50.7, -38.3],
+    [37.8, -18.4],
+    [21.9, -29.3],
+    [-24.6, -54.9],
   ],
   [
     [-416, 239],
@@ -254,6 +301,110 @@ function overlapsBounded(x: number, z: number, poly: BoundedPolygon): boolean {
   );
 }
 
+// Bellarmine Field perimeter ring, ~10 m inside the surrounding road
+// centerlines and just inside the walkway setback. Trees are sampled along
+// this path before the general grove grid so all four sides stay lined.
+const BELLARMINE_RING: MapPoint[] = [
+  [-40.6, -62.4],
+  [8.3, -148.2],
+  [92.3, -101.3],
+  [55.9, -35.2],
+  [39.5, -10.0],
+  [18.8, -24.2],
+  [-28.2, -50.0],
+];
+// Accent trees in the Xavier Hall front lawn, the open field between Xavier,
+// Berchmans, EDSA Walk and Gonzaga, and the Cervini Field perimeter. They are
+// planted before the grove grid so each area is represented even where the
+// groves would otherwise be blocked by paths and setbacks.
+const XAVIER_FRONT_TREES: MapPoint[] = [
+  [-80, -43],
+  [-66, -49],
+  [-54, -39],
+  [-37, -31],
+  [-26, -22],
+  [-14, -16],
+  [-2, -10],
+];
+const XAVIER_FIELD_TREES: MapPoint[] = [
+  [-50, 22],
+  [9, 39],
+  [25, 47],
+  [-45, 62],
+  [7, 58],
+  [-35, 80],
+  [1, 78],
+];
+const CERVINI_PERIMETER_TREES: MapPoint[] = [
+  [88, 16],
+  [109, 61],
+  [22, 115],
+];
+
+// Keep the preferred launch pads and their facade sightlines open to match
+// the two field-edge practice starts (Gesù in the middle of Bellarmine
+// Field, Xavier on its University Road edge).
+const LAUNCH_OPENINGS: {
+  pad: MapPoint;
+  clearance: number;
+  target: MapPoint;
+}[] = [
+  { pad: [38.413, -62.949], clearance: 12, target: [121.877, -21.476] },
+  { pad: [-12, -53], clearance: 9, target: [-33.2, -15.6] },
+];
+
+function blocksLaunch(tree: AcaciaTree, ground: GroundSampler): boolean {
+  const obstacle = acaciaObstacle(tree);
+  for (const { pad, clearance, target } of LAUNCH_OPENINGS) {
+    const [px, pz] = pad;
+    if (
+      px > obstacle.min[0] - clearance &&
+      px < obstacle.max[0] + clearance &&
+      pz > obstacle.min[2] - clearance &&
+      pz < obstacle.max[2] + clearance
+    )
+      return true;
+    const dx = target[0] - px,
+      dz = target[1] - pz;
+    const nearX = Math.min(px, target[0]) - 24 <= tree.x && tree.x <= Math.max(px, target[0]) + 24;
+    const nearZ = Math.min(pz, target[1]) - 24 <= tree.z && tree.z <= Math.max(pz, target[1]) + 24;
+    if (!nearX || !nearZ) continue;
+    const steps = Math.ceil(Math.hypot(dx, dz) / 0.5);
+    const base = ground(px, pz) + 3.065;
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps,
+        x = px + dx * t,
+        z = pz + dz * t;
+      if (x <= obstacle.min[0] || x >= obstacle.max[0]) continue;
+      if (z <= obstacle.min[2] || z >= obstacle.max[2]) continue;
+      for (let h = 0; h <= 14; h += 2) if (obstacle.intersects?.(x, base + h, z, 0, 0)) return true;
+    }
+  }
+  return false;
+}
+
+function plantPath(
+  add: (x: number, z: number) => boolean,
+  points: MapPoint[],
+  spacing: number,
+  start: number,
+) {
+  const path = [...points, points[0]];
+  let travelled = 0,
+    next = start;
+  for (let i = 1; i < path.length; i++) {
+    const [ax, az] = path[i - 1],
+      [bx, bz] = path[i];
+    const length = Math.hypot(bx - ax, bz - az);
+    while (next <= travelled + length) {
+      const t = (next - travelled) / length;
+      add(ax + (bx - ax) * t, az + (bz - az) * t);
+      next += spacing;
+    }
+    travelled += length;
+  }
+}
+
 // Hash protected areas once. A two-point feature is an open street
 // segment with a setback; a one-point feature reserves a trunk radius.
 export class PlantingGrid {
@@ -310,9 +461,12 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
   const collegeLane = data.features.find((f) => f.id === COLLEGE_LANE);
   for (const p of data.trees) grid.add([p], 14);
   const add = (x: number, z: number) => {
-    if (!pointInPolygon(x, z, data.boundary) || grid.blocked(x, z)) return;
-    trees.push(createAcacia(x, z, ground));
+    if (!pointInPolygon(x, z, data.boundary) || grid.blocked(x, z)) return false;
+    const tree = createAcacia(x, z, ground);
+    if (blocksLaunch(tree, ground)) return false;
+    trees.push(tree);
     grid.add([[x, z]], 14);
+    return true;
   };
   if (collegeLane) {
     for (const [, , b, a] of redBrickRoad(collegeLane)) {
@@ -321,6 +475,9 @@ export function campusTrees(data: CampusData, ground: GroundSampler): AcaciaTree
         add(a[0] + ((b[0] - a[0]) * d) / length - 1.45, a[1] + ((b[1] - a[1]) * d) / length);
     }
   }
+  plantPath(add, BELLARMINE_RING, 17.2, 8);
+  for (const [x, z] of [...XAVIER_FRONT_TREES, ...XAVIER_FIELD_TREES, ...CERVINI_PERIMETER_TREES])
+    add(x, z);
   // Plant roadside trunks first: canopies meet overhead while the road surface stays clear.
   for (const f of data.features.filter((f) => f.kind === 'road' && !f.area && !isWalk(f))) {
     for (let i = 1; i < f.points.length; i++) {

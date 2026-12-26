@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { campusTrees, createAcacia, acaciaObstacle } from '../src/maps/vegetation';
 import { campusRoadWidth, COLLEGE_LANE, redBrickRoad, SEC_LINKS } from '../src/maps/campus-roads';
+import { buildingHeight, GESU_ID } from '../src/maps/landmarks';
+import { buildingBase } from '../src/maps/residences';
 import { buildCampusTrees } from '../src/rendering/trees';
 import {
   initialState,
@@ -11,6 +13,7 @@ import {
   GENERIC_PROFILE,
   pointInPolygon,
   overlapsFootprint,
+  type MapPoint,
 } from '../src/flight/simulation';
 import { neutralControls } from '../shared/protocol';
 import type { CampusData } from '../src/maps/maps';
@@ -19,6 +22,21 @@ const data = JSON.parse(
   readFileSync(new URL('../public/data/ateneo-campus.json', import.meta.url), 'utf8'),
 ) as CampusData;
 const bounds = { minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000, ceiling: 80 };
+const feature = (id: number) => data.features.find((f) => f.id === id)!;
+const plantedTrees = campusTrees(data, () => 0);
+
+function distanceToSegment([x, z]: MapPoint, [ax, az]: MapPoint, [bx, bz]: MapPoint) {
+  const dx = bx - ax,
+    dz = bz - az,
+    t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+  return Math.hypot(x - ax - t * dx, z - az - t * dz);
+}
+function distanceToPath(point: MapPoint, path: MapPoint[]) {
+  let best = Infinity;
+  for (let i = 1; i < path.length; i++)
+    best = Math.min(best, distanceToSegment(point, path[i - 1], path[i]));
+  return best;
+}
 
 test('shorter acacias retain a clear flight corridor beneath spreading branches', () => {
   const tree = createAcacia(0, 0, () => 0),
@@ -105,6 +123,162 @@ test('satellite vegetation is deterministic and trunks leave buildings, fields a
               campusRoadWidth(feature) / 2 + 1.2,
           );
         }
+    }
+  }
+});
+
+test('Bellarmine Field keeps its central lawn open inside a perimeter ring on all four sides', () => {
+  const corners: MapPoint[] = [
+    feature(795991882).points[0],
+    feature(205611775).points[0],
+    feature(25468791).points[0],
+    feature(25468789).points[3],
+  ];
+  const sides = [
+    { name: 'NW', path: feature(304158699).points.slice(3) },
+    {
+      name: 'NE',
+      path: [...feature(795991872).points]
+        .reverse()
+        .concat([...feature(205611775).points].reverse().slice(1)),
+    },
+    { name: 'SE', path: feature(25468791).points },
+    {
+      name: 'SW',
+      path: [...feature(25468789).points].reverse().concat([feature(795991882).points[0]]),
+    },
+  ];
+  const sideCounts = new Map(sides.map(({ name }) => [name, 0]));
+  const ring = plantedTrees.filter((tree) => {
+    if (!pointInPolygon(tree.x, tree.z, corners)) return false;
+    const nearest = sides
+      .map((side) => ({ name: side.name, distance: distanceToPath([tree.x, tree.z], side.path) }))
+      .sort((a, b) => a.distance - b.distance)[0];
+    if (nearest.distance > 25) return false;
+    sideCounts.set(nearest.name, sideCounts.get(nearest.name)! + 1);
+    return true;
+  });
+  assert.ok(ring.length >= 16, `Bellarmine perimeter trees: ${ring.length}`);
+  for (const [name, count] of sideCounts)
+    assert.ok(count >= 3, `Bellarmine ${name} side trees: ${count}`);
+
+  const centerX = corners.reduce((sum, [x]) => sum + x, 0) / corners.length,
+    centerZ = corners.reduce((sum, [, z]) => sum + z, 0) / corners.length;
+  const nearestCenter = Math.min(
+    ...plantedTrees.map((tree) => Math.hypot(tree.x - centerX, tree.z - centerZ)),
+  );
+  assert.ok(nearestCenter > 40, `nearest tree to Bellarmine centre: ${nearestCenter.toFixed(1)} m`);
+});
+
+test('trees stand in front of Xavier Hall along University Road', () => {
+  const front = plantedTrees.filter(
+    (tree) => tree.x >= -85 && tree.x <= -5 && tree.z >= -60 && tree.z <= -10,
+  );
+  assert.ok(front.length >= 4, `Xavier Hall front trees: ${front.length}`);
+  const entrance: MapPoint = [-33.2, -15.6];
+  assert.ok(
+    front.filter((tree) => Math.hypot(tree.x - entrance[0], tree.z - entrance[1]) < 25).length >= 2,
+    'trees beside the Xavier Hall entrance',
+  );
+});
+
+test('trees fill the open field beside Xavier Hall toward Gonzaga Hall', () => {
+  const field = plantedTrees.filter(
+    (tree) => tree.x >= -58 && tree.x <= 32 && tree.z >= 2 && tree.z <= 90,
+  );
+  assert.ok(field.length >= 6, `Xavier Hall field trees: ${field.length}`);
+  assert.ok(
+    field.filter((tree) => tree.z >= 60).length >= 2,
+    'trees extending through the field toward Gonzaga Hall',
+  );
+});
+
+test('Cervini Field keeps its turf clear inside a perimeter tree ring', () => {
+  const field = feature(608076945).points;
+  const closed = [...field, field[0]];
+  const centerX = field.reduce((sum, [x]) => sum + x, 0) / field.length,
+    centerZ = field.reduce((sum, [, z]) => sum + z, 0) / field.length;
+  const perimeter = plantedTrees.filter(
+    (tree) =>
+      !pointInPolygon(tree.x, tree.z, field) && distanceToPath([tree.x, tree.z], closed) <= 25,
+  );
+  assert.ok(perimeter.length >= 10, `Cervini Field perimeter trees: ${perimeter.length}`);
+  for (const { name, count } of [
+    { name: 'north', count: perimeter.filter((tree) => tree.z > centerZ).length },
+    { name: 'south', count: perimeter.filter((tree) => tree.z < centerZ).length },
+    { name: 'east', count: perimeter.filter((tree) => tree.x > centerX).length },
+    { name: 'west', count: perimeter.filter((tree) => tree.x < centerX).length },
+  ])
+    assert.ok(count >= 3, `Cervini ${name} side trees: ${count}`);
+  for (const tree of plantedTrees)
+    assert.equal(overlapsFootprint(tree.x, tree.z, field, 5), false, 'Cervini Field turf');
+  assert.equal(
+    plantedTrees.some((tree) => pointInPolygon(tree.x, tree.z, field)),
+    false,
+    'no tree inside Cervini Field',
+  );
+});
+
+test('campus trees keep the field-edge launch pads and their facade sightlines open', () => {
+  const openings = [
+    {
+      name: 'Church of the Gesù',
+      featureId: GESU_ID,
+      pad: [38.413, -62.949] as MapPoint,
+      clearance: 12,
+      target: [121.877, -21.476] as MapPoint,
+    },
+    {
+      name: 'Xavier Hall',
+      featureId: 25766748,
+      pad: [-12, -53] as MapPoint,
+      clearance: 9,
+      target: [-33.2, -15.6] as MapPoint,
+    },
+  ];
+  const obstacles = plantedTrees.map((tree) => ({ tree, ...acaciaObstacle(tree) }));
+  for (const { name, featureId, pad, clearance, target } of openings) {
+    const [px, pz] = pad;
+    for (const { tree, min, max } of obstacles)
+      assert.ok(
+        px <= min[0] - clearance ||
+          px >= max[0] + clearance ||
+          pz <= min[2] - clearance ||
+          pz >= max[2] + clearance,
+        `${name} pad blocked by tree at ${tree.x.toFixed(1)}, ${tree.z.toFixed(1)}`,
+      );
+    const facade = data.features.find((f) => f.id === featureId)!;
+    const targetY = buildingBase(facade, () => 0) + buildingHeight(facade) / 2;
+    const eyeY = 3.065,
+      dx = target[0] - px,
+      dz = target[1] - pz,
+      steps = Math.ceil(Math.hypot(dx, dz) / 0.2);
+    const corridor = obstacles.filter(
+      (o) =>
+        o.max[0] >= Math.min(px, target[0]) &&
+        o.min[0] <= Math.max(px, target[0]) &&
+        o.max[2] >= Math.min(pz, target[1]) &&
+        o.min[2] <= Math.max(pz, target[1]),
+    );
+    for (let step = 1; step < steps; step++) {
+      const t = step / steps,
+        x = px + dx * t,
+        z = pz + dz * t,
+        y = eyeY + (targetY - eyeY) * t;
+      const hit = corridor.find(
+        (o) =>
+          x > o.min[0] &&
+          x < o.max[0] &&
+          z > o.min[2] &&
+          z < o.max[2] &&
+          y > o.min[1] &&
+          y < o.max[1] &&
+          o.intersects?.(x, y, z, 0, 0),
+      );
+      assert.ok(
+        !hit,
+        `${name} sightline blocked by tree at ${hit?.tree.x.toFixed(1)}, ${hit?.tree.z.toFixed(1)}`,
+      );
     }
   }
 });

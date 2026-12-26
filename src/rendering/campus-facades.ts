@@ -236,16 +236,10 @@ export function buildFacades(
     const mid = length / 2;
     const at = (u: number, y: number, offset: number) => vertex(u - mid, base + y, -offset);
     const outside = at(mid, 0, 0.08);
-    if (
-      parts.some(
-        (p) =>
-          p !== model &&
-          !p.underside &&
-          p.wallHeight >= model.wallHeight &&
-          pointInPolygon(outside[0], outside[2], p.points),
-      )
-    )
-      continue;
+    const cover = parts.find(
+      (p) => p !== model && !p.underside && pointInPolygon(outside[0], outside[2], p.points),
+    );
+    if (cover && (cover.wallHeight >= model.wallHeight || kind === 'library')) continue;
 
     const panel = (
       width: number,
@@ -418,25 +412,120 @@ export function buildFacades(
       entry(mid - 22, name, 8);
       continue;
     }
-    if (kind === 'library' && name) {
-      // First Pacific Hall, viewed from the eastern drop-off.
-      const axis = mid - 5.65;
-      panel(5.9, h, 0.34, brick, axis, h / 2);
-      window(axis, 8.65, 2.56, 17.15, CLASSROOM, 0.36);
-      for (const side of [-1, 1]) panel(0.13, 17.8, 0.6, cream, axis + side * 1.38, 8.9);
-      seal(axis, 19.22, 1.09, 0.4);
-      panel(11.8, 14.62, 0.58, '#dcd9ce', mid + 6.2, 12.4);
-      for (let j = 0; j < 11; j++)
-        panel(11.75, 0.04, 0, '#b5b0a2', mid + 6.2, 5.3 + j * 1.35, 0.593);
-      for (let j = 0; j < 5; j++)
-        panel(0.035, 14.6, 0, '#b5b0a2', mid + 1.3 + j * 2.45, 12.4, 0.597);
-      window(mid + 7.05, 14.1, 10.75, 2.36, CLASSROOM, 0.62);
-      window(mid - 0.28, 16.6, 4.46, 2.32, CLASSROOM, 0.08);
-      panel(5, 0.23, 1.38, cream, mid - 0.28, 17.93);
-      panel(3.4, 15.45, 0.28, brick, length - 1.7, 9.65);
-      window(mid - 1, 2.04, 13.6, 4, CLASSROOM, 0.41);
-      lettering('Rizal Library', 4.8, 0.74, at(mid - 0.18, 13.88, 0.12), yaw, draw);
-      lettering('First Pacific Hall', 7.65, 0.8, at(mid + 6.45, 11.75, 0.66), yaw, draw);
+    if (kind === 'library') {
+      if (name) {
+        // First Pacific Hall, viewed from Katipunan and the west parking.
+        const tower = 3.1,
+          rizal = 10.6,
+          hall = 21.75;
+        panel(5.9, h, 0.42, brick, tower, h / 2);
+        window(tower, 8.9, 2.5, 17.4, CLASSROOM, 0.44);
+        for (const side of [-1, 1]) panel(0.42, 17.9, 0.6, cream, tower + side * 1.46, 8.95);
+        for (let f = 1; f < floors; f++) panel(2.5, 0.08, 0.06, '#4e585b', tower, f * level, 0.465);
+        panel(0.07, 17.4, 0.06, '#4e585b', tower, 8.9, 0.465);
+        seal(tower, 19.22, 1.12, 0.48);
+        window(rizal, 16.4, 5.2, 1.65, CLASSROOM, 0.08);
+        panel(5.9, 0.32, 1.5, '#d8d4c7', rizal, 17.5);
+        panel(5.5, 0.09, 1.32, '#8f8b7f', rizal, 17.3);
+        lettering('Rizal Library', 4.8, 0.74, at(rizal, 13.9, 0.12), yaw, draw);
+        panel(13.5, 15.85, 0.58, '#dcd9ce', hall, 13.1);
+        for (let j = 0; j < 12; j++) panel(13.44, 0.04, 0, '#b5b0a2', hall, 5.4 + j * 1.35, 0.593);
+        for (let j = 1; j < 5; j++) panel(0.035, 15.75, 0, '#b5b0a2', 15 + j * 2.7, 13.1, 0.597);
+        const winU = 23.7,
+          winY = 14.1,
+          winW = 8.2,
+          winH = 2.2,
+          frameTone = '#e9e6da';
+        window(winU, winY, winW, winH, CLASSROOM, 0.62);
+        panel(winW + 0.6, 0.18, 0.22, frameTone, winU + 0.1, winY + winH / 2 + 0.09, 0.69);
+        panel(winW + 0.6, 0.18, 0.22, frameTone, winU + 0.1, winY - winH / 2 - 0.09, 0.69);
+        panel(0.18, winH, 0.22, frameTone, winU - winW / 2 - 0.09, winY, 0.69);
+        panel(0.36, winH, 0.22, frameTone, winU + winW / 2 + 0.18, winY, 0.69);
+        lettering('First Pacific Hall', 7.8, 0.8, at(22.9, 11.75, 0.66), yaw, draw);
+        window(hall, 4.4, 12.4, 1.2, CLASSROOM, 0.1);
+        window(14.7, 1.65, 16.2, 3, CLASSROOM, 0.12);
+        panel(9.1, 16.2, 0.3, brick, 33.1, 8.1);
+        window(33.1, 17.65, 8.7, 2.35, CLASSROOM, 0.085);
+        panel(9.2, 1.3, 0.44, '#ece8dc', 33.1, 19.6);
+        continue;
+      }
+      const nx = Math.sin(yaw),
+        nz = Math.cos(yaw),
+        joints = (cols: number) => {
+          for (let f = 1; f < floors; f++)
+            panel(length - 0.2, 0.03, 0, '#c9c5b7', mid, f * level, 0.03);
+          for (let j = 1; j < cols; j++)
+            panel(0.03, h - 0.3, 0, '#c9c5b7', (j * length) / cols, h / 2, 0.033);
+        };
+      if (model.sign) {
+        if (length < 10) {
+          // Recessed full-height glazed atrium link.
+          window(mid, h / 2, length - 0.5, h - 0.4, CLASSROOM, 0.06);
+          for (const u of [0.17, length - 0.17]) panel(0.34, h, 0.5, cream, u, h / 2);
+          for (let j = 1; j < 4; j++)
+            panel(0.14, h - 0.4, 0.22, '#bfc0b8', (j * length) / 4, h / 2, 0.15);
+          for (let f = 1; f < floors; f++)
+            panel(length - 0.6, 0.14, 0.22, '#bfc0b8', mid, f * level, 0.15);
+        } else {
+          // South Wing: lobby colonnade, ribbon windows and open fifth-floor loggia.
+          const inset = 1,
+            inner = length - inset * 2,
+            bays = Math.max(3, Math.round(length / 5.4));
+          window(mid, 1.72, inner - 0.5, 3.15, CLASSROOM, 0.07);
+          for (let j = 0; j <= bays; j++) {
+            const u = 0.55 + (j * (length - 1.1)) / bays;
+            panel(0.48, 3.75, 0.56, cream, u, 1.875);
+          }
+          panel(inner + 0.1, 0.56, 0.62, cream, mid, 3.92);
+          for (let f = 1; f < 4; f++) {
+            const y = f * level + level * 0.55,
+              high = level * 0.45;
+            window(mid, y, inner, high, CLASSROOM, 0.075);
+            panel(inner + 0.3, 0.16, 0.48, cream, mid, y + high / 2 + 0.08);
+            panel(inner + 0.24, 0.14, 0.38, cream, mid, y - high / 2 - 0.07);
+          }
+          const topY = 4 * level + level * 0.5,
+            topHigh = level * 0.62,
+            posts = Math.max(3, Math.round(length / 4.2));
+          panel(inner + 0.2, 0.38, 0.58, cream, mid, 16.56);
+          window(mid, topY, inner - 0.1, topHigh, CLASSROOM, 0.06);
+          for (let j = 0; j <= posts; j++) {
+            const u = 0.55 + (j * (length - 1.1)) / posts;
+            panel(0.26, topHigh + 0.15, 0.32, cream, u, topY);
+          }
+          panel(inner + 0.1, 0.34, 0.56, cream, mid, h - 0.38);
+        }
+      } else if (nx < -0.5) {
+        // North Wing west facade: cream panels and a tall glazed stair strip.
+        joints(4);
+        panel(2.9, 15.2, 0.24, cream, 3.3, 11);
+        window(3.3, 11, 2.25, 14.6, CLASSROOM, 0.27);
+        for (let f = 1; f < floors; f++) panel(2.25, 0.09, 0.1, '#4e585b', 3.3, f * level, 0.29);
+        panel(0.07, 14.6, 0.1, '#4e585b', 3.3, 11, 0.29);
+      } else if (nx > 0.5) {
+        // North Wing east facade: recessed horizontal louvered bays.
+        const margin = 1.8,
+          bayW = (length - margin * 2 - 0.8) / 2,
+          centers = [margin + bayW / 2, length - margin - bayW / 2];
+        for (let f = 1; f < floors; f++) {
+          const y = f * level + level * 0.54,
+            high = level * 0.52;
+          for (const u of centers) {
+            window(u, y, bayW, high, JALOUSIE, 0.075);
+            panel(bayW + 0.26, 0.16, 0.4, cream, u, y + high / 2 + 0.08);
+            panel(bayW + 0.26, 0.16, 0.4, cream, u, y - high / 2 - 0.08);
+          }
+        }
+        for (const u of [margin * 0.55, mid, length - margin * 0.55])
+          panel(0.46, h - 0.4, 0.48, cream, u, (h - 0.4) / 2);
+      } else if (nz > 0.5 && length > 5) {
+        // North Wing courtyard return wall carries the library lettering.
+        joints(3);
+        lettering('Rizal Library', 4.4, 0.58, at(mid, 7.2, 0.1), yaw, draw);
+      } else {
+        // Plain paneled cream returns and the north elevation.
+        joints(length > 8 ? Math.round(length / 4.9) : 2);
+      }
       continue;
     }
     if (kind === 'xavier' || kind === 'quad' || kind === 'faber' || kind === 'oldLibrary') {
@@ -614,7 +703,7 @@ export function buildFacades(
           const u = spacing(j + 0.5),
             w = step * (som ? 0.77 : lab ? 0.82 : 0.94);
           window(u, center, w, high, color, 0.17);
-          if (science || som || kind === 'library' || lab || kind === 'institute')
+          if (science || som || lab || kind === 'institute')
             panel(w + 0.22, 0.14, 0.68, som ? '#737871' : cream, u, center + high / 2 + 0.1);
         }
         if (arcade || gallery) band(y + level - 0.18, 0.34, 0.55);

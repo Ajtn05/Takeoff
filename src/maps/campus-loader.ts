@@ -179,12 +179,12 @@ export async function loadCampus(): Promise<TrainingMap> {
     },
     {
       featureId: 160456354,
-      focus: [-283.4, -10.4],
-      preferredPad: { x: -255, z: -30.5, clearance: 9 },
-      observerOffset: [86, 37, 22],
+      focus: [-317.05, -13.8],
+      preferredPad: { x: -345, z: -14, clearance: 9 },
+      observerOffset: [-58, 36, 26],
       name: 'Rizal Library',
-      approach: 90,
-      tip: 'Frame the library and surrounding paths. Compare a low facade shot with a higher establishing view.',
+      approach: 270,
+      tip: 'Frame the First Pacific Hall facade and surrounding trees. Compare a low facade shot with a higher establishing view.',
     },
     {
       ...centeredView(GYM_ID, 3, 47, 0),

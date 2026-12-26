@@ -8,6 +8,7 @@ import type { CampusTraffic } from './traffic';
 import { buildPracticeAids } from './practice-scene';
 
 type MapBuilder = (environment: TrainingEnvironment) => void;
+type LampMaterial = THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
 
 export class TrainingEnvironment extends SceneBuilder {
   subject = new THREE.Group();
@@ -26,6 +27,8 @@ export class TrainingEnvironment extends SceneBuilder {
   private treesEnabled = true;
   private builtMap?: TrainingMap;
   private selectedLandmark?: { group: THREE.Group; lod?: THREE.LOD };
+  private nightGlow = 0;
+  private nightLampMaterials: LampMaterial[] = [];
   private builders = new Map<TrainingMap['id'], MapBuilder>([['park', buildPark]]);
   async preloadMap(id: TrainingMap['id']): Promise<void> {
     if (this.builders.has(id)) return;
@@ -113,6 +116,7 @@ export class TrainingEnvironment extends SceneBuilder {
     this.courseMarkers.clear();
     this.forest = undefined;
     this.traffic = undefined;
+    this.nightLampMaterials = [];
     this.shade?.texture.dispose();
     this.shade = undefined;
     this.subject = new THREE.Group();
@@ -126,6 +130,21 @@ export class TrainingEnvironment extends SceneBuilder {
     this.selectLandmark(spot.featureId);
     this.group.add(this.aidsGroup);
     buildPracticeAids(this);
+    this.group.traverse((object) => {
+      if (
+        !(object instanceof THREE.Mesh) ||
+        object.userData.nightLamp !== true ||
+        Array.isArray(object.material) ||
+        !(
+          object.material instanceof THREE.MeshLambertMaterial ||
+          object.material instanceof THREE.MeshStandardMaterial
+        ) ||
+        this.nightLampMaterials.includes(object.material)
+      )
+        return;
+      this.nightLampMaterials.push(object.material);
+    });
+    this.setNightGlow(this.nightGlow);
     this.builtMap = map;
   }
   setCourseProgress(next: number): void {
@@ -168,6 +187,11 @@ export class TrainingEnvironment extends SceneBuilder {
       this.rallyDust.instanceMatrix.needsUpdate = true;
     }
     return true;
+  }
+  setNightGlow(glow: number): void {
+    const clamped = THREE.MathUtils.clamp(glow, 0, 1);
+    this.nightGlow = clamped;
+    for (const material of this.nightLampMaterials) material.emissiveIntensity = clamped * 2.2;
   }
   setTreesVisible(visible: boolean): void {
     this.treesEnabled = visible;

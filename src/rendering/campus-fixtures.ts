@@ -85,6 +85,10 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     string,
     { geometry: THREE.BufferGeometry; instances: { color: string; matrix: THREE.Matrix4 }[] }
   >();
+  const lensBatches = new Map<
+    string,
+    { geometry: THREE.BufferGeometry; instances: { matrix: THREE.Matrix4 }[] }
+  >();
   const fence = netting(env.group, true),
     net = netting(env.group, false);
   const geoIds = new Map<THREE.BufferGeometry, number>([
@@ -95,6 +99,15 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   function add(geometry: THREE.BufferGeometry, color: string) {
     transform.updateMatrix();
     const cellKey = `${geoIds.get(geometry)}|${Math.floor(transform.position.x / 480)},${Math.floor(transform.position.z / 480)}`;
+    if (color === lens) {
+      let batch = lensBatches.get(cellKey);
+      if (!batch) {
+        batch = { geometry, instances: [] };
+        lensBatches.set(cellKey, batch);
+      }
+      batch.instances.push({ matrix: transform.matrix.clone() });
+      return;
+    }
     let batch = batches.get(cellKey);
     if (!batch) {
       batch = { geometry, instances: [] };
@@ -243,6 +256,11 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   }
   net.build();
   const material = new THREE.MeshLambertMaterial();
+  const lensMaterial = new THREE.MeshLambertMaterial({
+    color: lens,
+    emissive: '#ffdf9c',
+    emissiveIntensity: 0,
+  });
   const tint = new THREE.Color();
   for (const { geometry, instances } of batches.values()) {
     const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
@@ -254,6 +272,18 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
     mesh.computeBoundingBox();
     mesh.computeBoundingSphere();
     mesh.castShadow = mesh.receiveShadow = mesh.userData.ownedMaterial = true;
+    mesh.raycast = () => {};
+    env.group.add(mesh);
+  }
+  for (const { geometry, instances } of lensBatches.values()) {
+    const mesh = new THREE.InstancedMesh(geometry, lensMaterial, instances.length);
+    mesh.name = 'Campus lamp lenses';
+    instances.forEach(({ matrix }, i) => mesh.setMatrixAt(i, matrix));
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+    mesh.castShadow = mesh.receiveShadow = false;
+    mesh.userData.ownedMaterial = true;
+    mesh.userData.nightLamp = true;
     mesh.raycast = () => {};
     env.group.add(mesh);
   }

@@ -91,6 +91,67 @@ export const locationPanel = () =>
         ><select id="flight-speed" aria-label="Flight speed limit"></select>
       </label>
     </div>
+    <div class="panel-group time-group">
+      <button id="time-clock-sync" class="toggle-row" type="button" aria-pressed="true">
+        ${icon('clock')}<span>Sync to clock</span><i aria-hidden="true"></i>
+      </button>
+      <div class="panel-field time-control">
+        <label for="time-of-day">
+          <span>Time of day</span>
+          <span class="time-readout">
+            <strong id="time-display">12:00</strong>
+            <small id="time-phase">Midday</small>
+          </span>
+        </label>
+        <input
+          id="time-of-day"
+          type="range"
+          min="0"
+          max="1439"
+          step="1"
+          value="720"
+          aria-label="Time of day"
+        />
+      </div>
+      <div class="time-presets" role="group" aria-label="Time of day presets">
+        <button
+          type="button"
+          class="time-preset"
+          data-time-preset="dawn"
+          data-hours="6"
+          aria-pressed="false"
+        >
+          Dawn
+        </button>
+        <button
+          type="button"
+          class="time-preset"
+          data-time-preset="noon"
+          data-hours="12"
+          aria-pressed="false"
+        >
+          Noon
+        </button>
+        <button
+          type="button"
+          class="time-preset"
+          data-time-preset="sunset"
+          data-hours="18"
+          aria-pressed="false"
+        >
+          Sunset
+        </button>
+        <button
+          type="button"
+          class="time-preset"
+          data-time-preset="night"
+          data-hours="22"
+          aria-pressed="false"
+        >
+          Night
+        </button>
+      </div>
+    </div>
     <div class="panel-group location-info">
       <span id="map-boundary">240 × 240 m · ${PRACTICE_MAP.bounds.ceiling} m ceiling</span>
       <p id="map-tip"></p>

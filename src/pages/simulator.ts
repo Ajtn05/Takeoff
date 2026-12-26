@@ -28,6 +28,15 @@ import { PhotoGallery } from '../ui/photo-gallery';
 import { readPreference, savePreference } from '../ui/storage';
 import { launchSpot } from '../maps/launch';
 import { TrainingWorld, type ObserverMode } from '../rendering/world';
+import {
+  TIME_OF_DAY_STORAGE_KEY,
+  clockHours,
+  formatTimeOfDay,
+  hoursFromMinutes,
+  minutesFromHours,
+  parseDayNightConfig,
+  type DayNightConfig,
+} from '../rendering/day-night';
 import { loadCampusTextures, loadParkTextures } from '../rendering/campus-textures';
 import { bindFullscreen } from '../ui/fullscreen';
 import { flightObstacles, PRACTICE_MAP, type TrainingMap } from '../maps/core';
@@ -87,6 +96,43 @@ export async function mount(app: HTMLElement): Promise<void> {
   let graphicsLost = false;
   let treesVisible = readPreference('trainer-trees-visible') !== 'false';
   world.setTreesVisible(treesVisible);
+  let timeConfig = parseDayNightConfig(readPreference(TIME_OF_DAY_STORAGE_KEY));
+  const syncTimeControls = (state = world.getDayNightState()) => {
+    const synced = timeConfig.mode === 'clock';
+    getElement('time-clock-sync').setAttribute('aria-pressed', String(synced));
+    getElement<HTMLInputElement>('time-of-day').value = String(state.minutes);
+    getElement('time-display').textContent = formatTimeOfDay(state.hours);
+    getElement('time-phase').textContent = state.phaseLabel;
+    for (const button of app.querySelectorAll<HTMLButtonElement>('[data-time-preset]')) {
+      const minutes = minutesFromHours(Number(button.dataset.hours));
+      button.setAttribute('aria-pressed', String(!synced && state.minutes === minutes));
+    }
+  };
+  const applyTimeConfig = (next: DayNightConfig, persist = true) => {
+    timeConfig = next;
+    const state = world.setTimeOfDay(timeConfig);
+    syncTimeControls(state);
+    if (persist) savePreference(TIME_OF_DAY_STORAGE_KEY, JSON.stringify(timeConfig));
+  };
+  applyTimeConfig(timeConfig, false);
+  getElement('time-clock-sync').addEventListener('click', () => {
+    applyTimeConfig(
+      timeConfig.mode === 'clock'
+        ? { mode: 'custom', hours: world.getDayNightState().hours }
+        : { mode: 'clock', hours: clockHours() },
+    );
+  });
+  getElement<HTMLInputElement>('time-of-day').oninput = (event) => {
+    applyTimeConfig({
+      mode: 'custom',
+      hours: hoursFromMinutes(Number((event.target as HTMLInputElement).value)),
+    });
+  };
+  for (const button of app.querySelectorAll<HTMLButtonElement>('[data-time-preset]')) {
+    button.addEventListener('click', () => {
+      applyTimeConfig({ mode: 'custom', hours: Number(button.dataset.hours) });
+    });
+  }
   let obstacles = flightObstacles(activeMap, treesVisible);
   let rallyObstacles: Obstacle[] = [];
   const syncObstacles = (next: Obstacle[]) => {
@@ -722,6 +768,13 @@ export async function mount(app: HTMLElement): Promise<void> {
     }
     if (now - lastStatus > STATUS_INTERVAL_MS) {
       lastStatus = now;
+      if (timeConfig.mode === 'clock') {
+        const updated = world.syncClockTime(new Date());
+        if (updated) {
+          timeConfig.hours = updated.hours;
+          syncTimeControls(updated);
+        }
+      }
       const status = telemetry();
       pairing?.send({ type: 'status', status });
       instruments.render({

@@ -102,6 +102,12 @@ const probes = {
   garden: new THREE.Uniform<THREE.Texture | null>(null),
 };
 
+const reflectionTint = new THREE.Uniform(new THREE.Color(0.79, 0.9, 1));
+
+export function setCampusReflectionTint(color: THREE.ColorRepresentation): void {
+  reflectionTint.value.set(color);
+}
+
 let reflectionDesiredTrees = true;
 
 export function setCampusReflections(trees: boolean, onReady?: () => void) {
@@ -128,8 +134,9 @@ export function reflectCampus(
   intensity: string,
 ) {
   shader.uniforms.localSky = probes[scene];
+  shader.uniforms.localSkyTint = reflectionTint;
   shader.fragmentShader =
-    'uniform sampler2D localSky;\n' +
+    'uniform sampler2D localSky;\nuniform vec3 localSkyTint;\n' +
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       /* glsl */ `
@@ -139,7 +146,7 @@ export function reflectCampus(
       vec3 ray = transformDirectionByInverseViewMatrix(reflect(-eye, normal),viewMatrix);
       float grazing = pow(1. - saturate(dot(eye,normal)), 3.);
       vec3 surroundings = texture2D(localSky, equirectUv(ray), 1.).rgb;
-      outgoingLight = mix(outgoingLight, surroundings * vec3(.79,.90,1.),
+      outgoingLight = mix(outgoingLight, surroundings * localSkyTint,
         min(.85, gloss * (.58 + .49 * grazing)));
     }
     #include <opaque_fragment>

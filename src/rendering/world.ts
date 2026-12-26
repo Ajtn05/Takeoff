@@ -13,10 +13,26 @@ import { aircraftEnvelope, isHelicopter, type AircraftModel } from '../flight/ai
 import { poseAircraft, type Aircraft } from './airframe';
 import { PRACTICE_MAP, type TrainingMap, type PhotoSpot } from '../maps/core';
 import { createDrone } from './drone';
-import { campusSky, CAMPUS_HAZE, createSky, HORIZON } from './sky';
-import { campusTextures, setCampusReflections } from './campus-textures';
+import {
+  createDynamicCampusSky,
+  createDynamicSky,
+  CAMPUS_HAZE,
+  HORIZON,
+  type DynamicCampusSky,
+  type DynamicTrainingSky,
+} from './sky';
+import { campusTextures, setCampusReflections, setCampusReflectionTint } from './campus-textures';
 import { CAMPUS_SHADOW_RADIUS, CampusShadows } from './campus-shadows';
 import { TrainingEnvironment } from './training-environment';
+import {
+  clockHours,
+  defaultDayNightConfig,
+  evaluateDayNight,
+  minutesFromHours,
+  resolveDayNightHours,
+  type DayNightConfig,
+  type DayNightState,
+} from './day-night';
 
 export type ObserverMode = 'fixed' | 'follow' | 'closeup' | 'overview';
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -53,22 +69,39 @@ export function sunShadowFrame(
   y: number,
   z: number,
   ground: (x: number, z: number) => number,
+  direction?: THREE.Vector3,
 ): {
   position: [number, number, number];
   target: [number, number, number];
   far: number;
 } {
+  let offsetX = SUN_OFFSET_X;
+  let offsetY = SUN_OFFSET_Y;
+  let offsetZ = SUN_OFFSET_Z;
+  if (direction) {
+    const dir = direction.clone().normalize();
+    dir.y = Math.max(0.22, dir.y);
+    dir.normalize();
+    offsetX = dir.x * SUN_RAY_LENGTH;
+    offsetY = dir.y * SUN_RAY_LENGTH;
+    offsetZ = dir.z * SUN_RAY_LENGTH;
+  }
   const localGround = ground(x, z);
   const altitude = Math.max(0, y - localGround);
-  const targetX = x - (SUN_OFFSET_X / SUN_OFFSET_Y) * altitude;
-  const targetZ = z - (SUN_OFFSET_Z / SUN_OFFSET_Y) * altitude;
+  const targetX = x - (offsetX / offsetY) * altitude;
+  const targetZ = z - (offsetZ / offsetY) * altitude;
   const shadowGround = Math.min(localGround, ground(targetX, targetZ));
-  const rayToGround = ((y + SUN_OFFSET_Y - shadowGround) * SUN_RAY_LENGTH) / SUN_OFFSET_Y;
+  const rayToGround = ((y + offsetY - shadowGround) * SUN_RAY_LENGTH) / offsetY;
   return {
-    position: [x + SUN_OFFSET_X, y + SUN_OFFSET_Y, z + SUN_OFFSET_Z],
+    position: [x + offsetX, y + offsetY, z + offsetZ],
     target: [targetX, localGround, targetZ],
     far: Math.max(250, Math.ceil((rayToGround + 120) / 40) * 40),
   };
+}
+
+function cyclicHourDiff(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 24;
+  return Math.min(diff, 24 - diff);
 }
 export class TrainingWorld {
   readonly scene = new THREE.Scene();
@@ -131,8 +164,17 @@ export class TrainingWorld {
   private spot = PRACTICE_MAP.spots[0];
   private sun = new THREE.DirectionalLight('#fff1d1', 3.2);
   private hemisphere = new THREE.HemisphereLight('#dceaff', '#647147', 1.4);
-  private trainingSky: THREE.CubeTexture;
-  private daylight?: ReturnType<typeof campusSky>;
+  private trainingSky: DynamicTrainingSky;
+  private campusSkyDome?: DynamicCampusSky;
+  private dayNightConfig: DayNightConfig = defaultDayNightConfig();
+  private dayNightState: DayNightState = evaluateDayNight(
+    resolveDayNightHours(this.dayNightConfig),
+  );
+  private lastSkyHours = NaN;
+  private lastBakedSkyMap: TrainingMap['id'] | '' = '';
+  private lastReflectionHours = NaN;
+  private clearColor = '#0d2631';
+  private scratchGroundColor = new THREE.Color();
   private districtShadows = new CampusShadows();
   private droneMarker = new THREE.Sprite(
     new THREE.SpriteMaterial({ color: '#b7f7d4', depthTest: false }),
@@ -281,7 +323,7 @@ export class TrainingWorld {
     observerView.addEventListener('contextmenu', (event) => {
       if (this.observerMode === 'fixed') event.preventDefault();
     });
-    this.trainingSky = this.createTrainingSky();
+    this.trainingSky = createDynamicSky(this.renderer);
     this.scene.add(this.hemisphere);
     this.sun.intensity = 2.2;
     const sun = this.sun;
@@ -337,11 +379,12 @@ export class TrainingWorld {
       // Render targets lose their contents when the GPU context is lost.
       // Rebuild both the visible sky and the convolved reflection map.
       this.trainingSky.dispose();
-      this.daylight?.background.dispose();
-      this.daylight?.reflection.dispose();
-      this.trainingSky = this.createTrainingSky();
-      this.daylight = undefined;
-      this.applySky();
+      this.campusSkyDome?.dispose();
+      this.trainingSky = createDynamicSky(this.renderer);
+      this.campusSkyDome = undefined;
+      this.lastBakedSkyMap = '';
+      this.lastReflectionHours = NaN;
+      this.applyDayNight(this.dayNightState.hours, true);
       this.districtShadows.dirty = true;
       this.renderer.shadowMap.needsUpdate = true;
       this.display?.invalidate();
@@ -431,20 +474,97 @@ export class TrainingWorld {
     if (traffic) traffic.withMaterialsVisible(compile);
     else compile();
   }
-  private createTrainingSky() {
-    return createSky(this.renderer, new THREE.Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z));
+  getDayNightState(): DayNightState {
+    return this.dayNightState;
   }
-  private applySky(): void {
+  setTimeOfDay(config: DayNightConfig, date = new Date()): DayNightState {
+    this.dayNightConfig = { mode: config.mode, hours: resolveDayNightHours(config, date) };
+    this.applyDayNight(this.dayNightConfig.hours, true);
+    return this.dayNightState;
+  }
+  syncClockTime(date = new Date()): DayNightState | undefined {
+    if (this.dayNightConfig.mode !== 'clock') return undefined;
+    const hours = clockHours(date);
+    if (
+      Number.isFinite(this.lastSkyHours) &&
+      minutesFromHours(hours) === minutesFromHours(this.lastSkyHours)
+    )
+      return undefined;
+    this.dayNightConfig.hours = hours;
+    this.applyDayNight(hours, false);
+    return this.dayNightState;
+  }
+  private applyDayNight(hours: number, force = false): void {
+    const state = evaluateDayNight(hours);
+    this.dayNightState = state;
+    const canvas = this.renderer.domElement;
+    canvas.dataset.timeMode = this.dayNightConfig.mode;
+    canvas.dataset.timePhase = state.phase;
+    canvas.dataset.timeHours = state.hours.toFixed(2);
     const campus = this.map.id === 'ateneo';
-    if (campus && !this.daylight) {
-      const panorama = campusTextures.sky!;
-      this.daylight = campusSky(this.renderer, panorama, campusTextures.horizon!);
-      // Keep the decoded panorama for context restoration and free its GPU copy.
-      panorama.dispose();
+    this.sun.color.copy(state.sunColor);
+    this.sun.intensity = campus ? state.campusSunIntensity : state.sunIntensity;
+    this.hemisphere.color.copy(state.hemiSkyColor);
+    const groundTint = campus ? '#b4ab94' : this.map.id === 'park' ? '#aaa497' : '#647147';
+    this.hemisphere.groundColor
+      .copy(state.hemiGroundColor)
+      .lerp(this.scratchGroundColor.set(groundTint), state.dayFactor * 0.35);
+    this.hemisphere.intensity = state.hemiIntensity;
+    this.renderer.toneMappingExposure = state.exposure;
+    this.clearColor = '#' + state.clearColor.getHexString();
+    if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.color.copy(state.campusFogColor);
+    else if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.copy(state.fogColor);
+    setCampusReflectionTint(state.campusReflectionTint);
+    this.scene.environmentIntensity = campus ? state.campusEnvironmentIntensity : 1;
+    this.environment.setNightGlow(state.nightGlow);
+    const skyNeedsUpdate =
+      this.lastBakedSkyMap !== this.map.id ||
+      !Number.isFinite(this.lastSkyHours) ||
+      cyclicHourDiff(hours, this.lastSkyHours) >= 1e-4;
+    if (campus) {
+      if (!this.campusSkyDome && campusTextures.sky && campusTextures.horizon) {
+        this.campusSkyDome = createDynamicCampusSky(
+          this.renderer,
+          campusTextures.sky,
+          campusTextures.horizon,
+        );
+      }
+      if (this.campusSkyDome) {
+        const updateReflection =
+          !Number.isFinite(this.lastReflectionHours) ||
+          cyclicHourDiff(hours, this.lastReflectionHours) >= 0.25;
+        if (skyNeedsUpdate || updateReflection) {
+          this.campusSkyDome.update(state, updateReflection);
+          if (updateReflection) this.lastReflectionHours = hours;
+        }
+        this.scene.background = this.campusSkyDome.background.texture;
+        this.scene.environment = this.campusSkyDome.reflection.texture;
+        this.lastBakedSkyMap = this.map.id;
+      }
+    } else {
+      if (skyNeedsUpdate) this.trainingSky.update(state);
+      this.scene.background = this.trainingSky.texture;
+      this.scene.environment = null;
+      this.lastBakedSkyMap = this.map.id;
     }
-    this.scene.background = campus ? this.daylight!.background.texture : this.trainingSky;
-    this.scene.environment = campus ? this.daylight!.reflection.texture : null;
-    this.scene.environmentIntensity = campus ? 0.54 : 1;
+    const center = this.lastState ?? {
+      x: this.spot.pad.x,
+      y: this.map.ground(this.spot.pad.x, this.spot.pad.z),
+      z: this.spot.pad.z,
+    };
+    if (campus) {
+      const moved = this.districtShadows.setLightDirection(state.lightDirection);
+      if (moved || force) {
+        this.positionSun(center.x, center.y, center.z);
+        if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+      }
+    } else {
+      this.positionSun(center.x, center.y, center.z);
+      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.lastSkyHours = hours;
+    this.dirty = true;
+    this.display?.invalidate();
   }
   preloadMap(id: TrainingMap['id']): Promise<void> {
     return this.environment.preloadMap(id);
@@ -468,12 +588,6 @@ export class TrainingWorld {
       });
       this.districtShadows.dirty = true;
     }
-    this.applySky();
-    this.sun.color.set(campus ? '#fff0d7' : '#fff1d1');
-    this.sun.intensity = campus ? 3.15 : 2.2;
-    this.hemisphere.color.set(campus ? '#c6defc' : '#dceaff');
-    this.hemisphere.groundColor.set(campus ? '#b4ab94' : map.id === 'park' ? '#aaa497' : '#647147');
-    this.hemisphere.intensity = campus ? 1.45 : 1.4;
     const park = map.id === 'park';
     const bias = campus ? 0.00012 : park ? 0.000035 : 0.001;
     this.sun.shadow.bias = this.display ? bias : -bias;
@@ -492,7 +606,6 @@ export class TrainingWorld {
     this.camera.updateProjectionMatrix();
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;
     this.observer.updateProjectionMatrix();
-    this.positionSun(spot.pad.x, map.ground(spot.pad.x, spot.pad.z), spot.pad.z);
     const shadowRadius = park ? 36 : campus ? CAMPUS_SHADOW_RADIUS : 100;
     Object.assign(this.sun.shadow.camera, {
       left: -shadowRadius,
@@ -502,8 +615,9 @@ export class TrainingWorld {
       near: 1,
     });
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.resetFixedView();
     this.lastState = undefined;
+    this.applyDayNight(this.dayNightState.hours, true);
+    this.resetFixedView();
     this.clearFollowCustom(true);
     this.lastTrafficCam.set(NaN, NaN, NaN);
     this.trafficShadowDirty = false;
@@ -526,7 +640,7 @@ export class TrainingWorld {
       this.districtShadows.positionSun(this.sun, x, y, z);
       far = 1100;
     } else {
-      const frame = sunShadowFrame(x, y, z, this.map.ground);
+      const frame = sunShadowFrame(x, y, z, this.map.ground, this.dayNightState.lightDirection);
       this.sun.position.set(...frame.position);
       this.sun.target.position.set(...frame.target);
       far = frame.far;
@@ -1102,11 +1216,11 @@ export class TrainingWorld {
       this.districtShadows.bake(this.renderer, this.environment.group, this.sun);
     if (this.display) {
       const canvas = this.renderer.domElement;
-      this.display.begin(this.renderer, canvas.width, canvas.height, '#0d2631');
+      this.display.begin(this.renderer, canvas.width, canvas.height, this.clearColor);
     } else {
       this.renderer.setViewport(0, 0, this.cachedStageW, this.cachedStageH);
       this.renderer.setRenderTarget(null);
-      this.renderer.setClearColor('#0d2631');
+      this.renderer.setClearColor(this.clearColor);
       this.renderer.clear();
     }
     this.renderer.setScissorTest(true);

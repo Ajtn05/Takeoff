@@ -30,13 +30,15 @@ function depthTarget(width: number, height: number, reverse: boolean) {
 }
 
 export const CAMPUS_SHADOW_RADIUS = 100;
-const right = new THREE.Vector3(0, 1, 0).cross(CAMPUS_SUN).normalize();
-const up = new THREE.Vector3().crossVectors(CAMPUS_SUN, right);
+const DISTRICT_CENTER = new THREE.Vector3(360, 65, 0);
 
 // A district-wide depth map and a much finer local one hold the static
 // scenery. Three's ordinary directional shadow draws only traffic and
 // aircraft. Both cameras and still photos share the three depth maps.
 export class CampusShadows {
+  private readonly lightDirection = CAMPUS_SUN.clone();
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
   private readonly camera = new THREE.OrthographicCamera(-1170, 1170, 1720, -1720, 1, 3500);
   private readonly matrix = new THREE.Matrix4();
   private readonly depth = { value: null as THREE.DepthTexture | null };
@@ -56,14 +58,43 @@ export class CampusShadows {
   private target?: THREE.WebGLRenderTarget;
   private local?: THREE.WebGLRenderTarget;
   private localDirty = true;
+  private reverseDepth = false;
   dirty = true;
 
   constructor() {
-    const center = new THREE.Vector3(360, 65, 0);
+    this.updateSunBasis();
+  }
+
+  private updateSunBasis() {
+    if (Math.abs(this.lightDirection.y) > 0.99) this.right.set(0, 0, 1);
+    else this.right.set(0, 1, 0);
+    this.right.cross(this.lightDirection).normalize();
+    this.up.crossVectors(this.lightDirection, this.right);
     this.camera.up.set(0, 0, -1);
-    this.camera.position.copy(center).addScaledVector(CAMPUS_SUN, 1750);
-    this.camera.lookAt(center);
+    this.camera.position.copy(DISTRICT_CENTER).addScaledVector(this.lightDirection, 1750);
+    this.camera.lookAt(DISTRICT_CENTER);
     this.camera.updateMatrixWorld();
+  }
+
+  private updateMatrix() {
+    this.matrix
+      .makeScale(0.5, 0.5, this.reverseDepth ? 1 : 0.5)
+      .setPosition(0.5, 0.5, this.reverseDepth ? 0 : 0.5)
+      .multiply(this.camera.projectionMatrix)
+      .multiply(this.camera.matrixWorldInverse);
+  }
+
+  setLightDirection(direction: THREE.Vector3): boolean {
+    const next = direction.clone().normalize();
+    next.y = Math.max(0.22, next.y);
+    next.normalize();
+    if (this.lightDirection.dot(next) > Math.cos(0.015)) return false;
+    this.lightDirection.copy(next);
+    this.updateSunBasis();
+    if (this.target) this.updateMatrix();
+    this.center.set(NaN, NaN, NaN);
+    this.dirty = this.localDirty = true;
+    return true;
   }
 
   positionSun(sun: THREE.DirectionalLight, x: number, y: number, z: number) {
@@ -73,12 +104,12 @@ export class CampusShadows {
     // leaf edges stable and avoids repeated refreshes at a grid boundary.
     const texel = (2 * CAMPUS_SHADOW_RADIUS) / sun.shadow.mapSize.x;
     this.center.copy(this.position);
-    for (const axis of [right, up]) {
+    for (const axis of [this.right, this.up]) {
       const d = this.center.dot(axis);
       this.center.addScaledVector(axis, Math.round(d / texel) * texel - d);
     }
     sun.target.position.copy(this.center);
-    sun.position.copy(this.center).addScaledVector(CAMPUS_SUN, 400);
+    sun.position.copy(this.center).addScaledVector(this.lightDirection, 400);
     this.localDirty = true;
   }
 
@@ -211,11 +242,8 @@ export class CampusShadows {
         setReverseProjection(this.camera);
         setReverseProjection(sun.shadow.camera);
       }
-      this.matrix
-        .makeScale(0.5, 0.5, reverse ? 1 : 0.5)
-        .setPosition(0.5, 0.5, reverse ? 0 : 0.5)
-        .multiply(this.camera.projectionMatrix)
-        .multiply(this.camera.matrixWorldInverse);
+      this.reverseDepth = reverse;
+      this.updateMatrix();
       const height = Math.min(renderer.capabilities.maxTextureSize, 4096);
       this.target = depthTarget(Math.round(height * 0.75), height, reverse);
       this.depth.value = this.target.depthTexture;

@@ -1,3 +1,4 @@
+import type { Obstacle } from '../flight/simulation';
 import type { GroundSampler } from './terrain';
 
 export type Point3 = [number, number, number];
@@ -82,4 +83,69 @@ export function createAcacia(x: number, z: number, ground: GroundSampler): Acaci
     shade,
   });
   return { x, z, base, height, limbs, crowns };
+}
+
+export function acaciaObstacle(tree: AcaciaTree): Obstacle {
+  const { limbs, crowns } = tree;
+  const min: Point3 = [Infinity, Infinity, Infinity];
+  const max: Point3 = [-Infinity, -Infinity, -Infinity];
+  for (const limb of limbs)
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(
+        min[axis],
+        limb.from[axis] - limb.bottomRadius,
+        limb.to[axis] - limb.topRadius,
+      );
+      max[axis] = Math.max(
+        max[axis],
+        limb.from[axis] + limb.bottomRadius,
+        limb.to[axis] + limb.topRadius,
+      );
+    }
+  for (const crown of crowns)
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], crown.center[axis] - crown.radii[axis]);
+      max[axis] = Math.max(max[axis], crown.center[axis] + crown.radii[axis]);
+    }
+  return {
+    name:
+      tree.form === 'shrub'
+        ? 'shrub'
+        : tree.form === 'palm' && tree.setting !== 'terrace'
+          ? 'palm tree'
+          : tree.setting
+            ? 'broadleaf tree'
+            : 'acacia tree',
+    min,
+    max,
+    intersects(x, y, z, radius, halfHeight) {
+      // Ellipsoid crowns leave genuine empty space underneath and between the lobes.
+      if (
+        crowns.some(
+          (c) =>
+            ((x - c.center[0]) / (c.radii[0] + radius)) ** 2 +
+              ((y - c.center[1]) / (c.radii[1] + halfHeight)) ** 2 +
+              ((z - c.center[2]) / (c.radii[2] + radius)) ** 2 <
+            1,
+        )
+      )
+        return true;
+      return limbs.some((l) => {
+        // Scale vertical distance to account for the much flatter aircraft envelope.
+        const vertical = (l.bottomRadius + radius) / (l.bottomRadius + halfHeight);
+        const dx = l.to[0] - l.from[0];
+        const dy = (l.to[1] - l.from[1]) * vertical;
+        const dz = l.to[2] - l.from[2];
+        const px = x - l.from[0];
+        const py = (y - l.from[1]) * vertical;
+        const pz = z - l.from[2];
+        const t = Math.max(
+          0,
+          Math.min(1, (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz)),
+        );
+        const r = l.bottomRadius + (l.topRadius - l.bottomRadius) * t + radius;
+        return (px - t * dx) ** 2 + (py - t * dy) ** 2 + (pz - t * dz) ** 2 < r * r;
+      });
+    },
+  };
 }

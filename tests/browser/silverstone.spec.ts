@@ -7,6 +7,9 @@ test('Silverstone renders the F1 car, tracks airborne laps, freezes, captures an
   test.setTimeout(60_000);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (/GL_INVALID|Shader Error|WebGL: INVALID/i.test(message.text())) errors.push(message.text());
+  });
   await page.goto('/practice');
   await expect(page.locator('#connection-status')).toContainText('Keyboard');
   await selectMap(page, 'silverstone');
@@ -20,6 +23,9 @@ test('Silverstone renders the F1 car, tracks airborne laps, freezes, captures an
   await openPanel(page, 'location');
   await expect(page.locator('#silverstone-credit')).toBeVisible();
   await expect(page.locator('#map-credit')).toBeHidden();
+  // The local clock can change the lighting even when flight is paused.
+  await page.locator('[data-time-preset="noon"]').click();
+  await expect(page.locator('.world-canvas')).toHaveAttribute('data-time-phase', 'midday');
   await closePanel(page);
   await chooseLayout(page, 'inset');
   await page.locator('#takeoff').click();
@@ -34,16 +40,27 @@ test('Silverstone renders the F1 car, tracks airborne laps, freezes, captures an
   await expect(page.locator('#course-next')).toContainText('In frame');
   const stats = await page.locator('#course-progress').innerText();
   await page.mouse.move(0, 0);
-  const frozen = await page
-    .locator('#camera-view')
-    .screenshot({ path: 'test-results/silverstone-camera.png' });
+  // Compare whole pixels inside the camera. The translucent outline at fractional
+  // coordinates can be rounded differently when the browser composites a tooltip.
+  const bounds = (await page.locator('#camera-view').boundingBox())!;
+  const x = Math.ceil(bounds.x);
+  const y = Math.ceil(bounds.y);
+  const clip = {
+    x,
+    y,
+    width: Math.floor(bounds.x + bounds.width) - x,
+    height: Math.floor(bounds.y + bounds.height) - y,
+  };
+  const frozen = await page.screenshot({ clip, path: 'test-results/silverstone-camera.png' });
   // Hover hints must not obscure the inset or change the paused frame.
   const pause = page.locator('#pause');
   await pause.hover();
   await expect
     .poll(() => pause.evaluate((button) => getComputedStyle(button, '::after').visibility))
     .toBe('visible');
-  expect(await page.locator('#camera-view').screenshot()).toEqual(frozen);
+  const hovered = await page.screenshot({ clip });
+  // Compare the PNGs byte for byte without expanding them into a huge array diff.
+  expect(hovered.equals(frozen)).toBe(true);
   expect(await page.locator('#course-progress').innerText()).toBe(stats);
   await setObserver(page, 'overview');
   await page.screenshot({

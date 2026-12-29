@@ -47,6 +47,7 @@ export const GENERIC_PROFILE: FlightProfile = {
 };
 export type MapPoint = [number, number];
 export interface Obstacle {
+  moving?: boolean;
   name: string;
   min: [number, number, number];
   max: [number, number, number];
@@ -225,6 +226,7 @@ function buildObstacleGrid(obstacles: Obstacle[]): ObstacleGrid | null {
     const z0 = o.min[2];
     const z1 = o.max[2];
     if (
+      o.moving ||
       !Number.isFinite(x0) ||
       !Number.isFinite(x1) ||
       !Number.isFinite(z0) ||
@@ -252,6 +254,7 @@ function buildObstacleGrid(obstacles: Obstacle[]): ObstacleGrid | null {
     const z0 = o.min[2];
     const z1 = o.max[2];
     if (
+      o.moving ||
       !Number.isFinite(x0) ||
       !Number.isFinite(x1) ||
       !Number.isFinite(z0) ||

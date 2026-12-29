@@ -6,6 +6,9 @@ export interface CircuitPose {
   z: number;
   heading: number;
   speed: number;
+  // A car taking a corner inside the centreline travels a shorter arc.
+  progressSpeed?: number;
+  wheelDistance?: number;
   lap: number;
 }
 export interface RaceCar {
@@ -20,6 +23,7 @@ export interface RaceCircuit {
   roadWidth: number;
   car: RaceCar;
   carName: string;
+  followers?: { distanceAt: (leadDistance: number) => number; paint: string; number: string }[];
   pose: (distance: number) => CircuitPose;
 }
 
@@ -73,6 +77,18 @@ export function createCircuit(
       Math.min(options.maxSpeed, Math.sqrt(options.cornerAcceleration / Math.max(bend, 0.001))),
     );
   });
+  // Limit both acceleration out of corners and braking on entry. Two passes
+  // propagate the constraints across the finish line in either direction.
+  for (const [step, acceleration] of [
+    [1, 12],
+    [-1, 32],
+  ]) {
+    for (let j = 0; j < 2 * sampleCount; j++) {
+      const i = (sampleCount * 2 + j * step) % sampleCount;
+      const next = (i + step + sampleCount) % sampleCount;
+      speeds[next] = Math.min(speeds[next], Math.sqrt(speeds[i] ** 2 + 2 * acceleration * spacing));
+    }
+  }
   return {
     path,
     length,

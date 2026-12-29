@@ -1,16 +1,13 @@
 import * as THREE from 'three';
 import type { TrainingEnvironment } from './training-environment';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { silverstoneGrounds } from './silverstone-grounds';
+import { silverstoneTrack } from './silverstone-track';
+import { buildSilverstoneBuildings } from './silverstone-buildings';
 import { RALLY_CAR, RALLY_LENGTH, RALLY_ROAD_WIDTH, rallyPose } from '../maps/rally';
-import {
-  SILVERSTONE_CIRCUIT,
-  SILVERSTONE_CORNERS,
-  SILVERSTONE_STRUCTURES,
-  silverstonePoint,
-} from '../maps/silverstone';
+import { SILVERSTONE_CORNERS, silverstonePoint } from '../maps/silverstone';
 import type { RaceCircuit } from '../maps/circuit';
 import { lampLens } from './night-lighting';
-import { buildFormulaCar } from './race-car';
+import { buildFormulaCars } from './race-car';
 
 function rallyRibbon(
   environment: TrainingEnvironment,
@@ -50,108 +47,9 @@ function rallyRibbon(
   return geometry;
 }
 export function buildSilverstone(environment: TrainingEnvironment): void {
-  const circuit = SILVERSTONE_CIRCUIT;
-  const b = environment.map.bounds;
-  const ground = environment.mesh(
-    new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ),
-    '#76985b',
-    [(b.minX + b.maxX) / 2, -0.04, (b.minZ + b.maxZ) / 2],
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.castShadow = false;
-  const surface = (width: number, offset: number, height: number, color: string) => {
-    const road = environment.mesh(
-      rallyRibbon(environment, width, offset, circuit, 0, circuit.path.length - 1, 4),
-      color,
-      [0, height, 0],
-    );
-    road.castShadow = false;
-  };
-  surface(36, 0, 0.01, '#baa98c'); // Gravel runoff
-  surface(23, 0, 0.02, '#397a68'); // Painted runoff
-  surface(circuit.roadWidth, 0, 0.035, '#363c42');
-  for (const side of [-1, 1]) {
-    surface(0.18, side * (circuit.roadWidth / 2 - 0.18), 0.045, '#eaece1');
-    surface(1.25, side * (circuit.roadWidth / 2 + 0.63), 0.05, '#edece2');
-    const sections: THREE.BufferGeometry[] = [];
-    const step = 4;
-    for (let i = 0; i < circuit.path.length - 1; i += step * 2) {
-      sections.push(
-        rallyRibbon(
-          environment,
-          1.25,
-          side * (circuit.roadWidth / 2 + 0.63),
-          circuit,
-          i,
-          Math.min(i + step, circuit.path.length - 1),
-          2,
-        ),
-      );
-    }
-    const curbs = environment.mesh(mergeGeometries(sections), '#cf3b36', [0, 0.055, 0]);
-    curbs.castShadow = false;
-    sections.forEach((geometry) => geometry.dispose());
-  }
-  const start = circuit.pose(0);
-  for (let row = 0; row < 2; row++)
-    for (let col = 0; col < 20; col++) {
-      const right = (col - 9.5) * 0.75;
-      const forward = (row - 0.5) * 0.75;
-      const square = environment.box([0.75, 0.015, 0.75], (row + col) % 2 ? '#f5f4ec' : '#1b2227', [
-        start.x + Math.cos(start.heading) * right + Math.sin(start.heading) * forward,
-        0.065,
-        start.z + Math.sin(start.heading) * right - Math.cos(start.heading) * forward,
-      ]);
-      square.rotation.y = -start.heading;
-      square.castShadow = false;
-    }
-  // The pit lane runs beside Hamilton Straight, with garages on its inside.
-  const [pitX, pitZ] = silverstonePoint(975, 920);
-  const pitLane = environment.box([380, 0.03, 9], '#4d555a', [pitX, 0.01, pitZ]);
-  pitLane.rotation.y = -0.6;
-  pitLane.castShadow = false;
-  for (const structure of SILVERSTONE_STRUCTURES) {
-    const [x, z] = structure.point;
-    const [w, h, d] = structure.size;
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-    group.rotation.y = -structure.heading;
-    environment.group.add(group);
-    environment.box([w, h, d], structure.color, [0, h / 2, 0], group);
-    environment.box([w + 2, 0.4, d + 2], '#c8cdd0', [0, h + 0.2, 0], group);
-    if (structure.name === 'Silverstone Wing') {
-      const windows = environment.box([w - 4, 3, 0.1], '#557079', [0, h - 3, d / 2 + 0.06], group);
-      const uv = windows.geometry.getAttribute('uv');
-      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * Math.round(w / 3));
-      for (const x of [-109, 3, 115]) {
-        const flood = new THREE.SpotLight('#ffefd6', 1850, 88, 1.24, 0.76);
-        flood.position.set(x, h, d / 2 + 1.2);
-        flood.target.position.set(x, 0, d / 2 + 14);
-        group.add(flood, flood.target);
-        const strip = environment.box(
-          [8, 0.15, 0.16],
-          '#eeeadf',
-          [x, h - 0.14, d / 2 + 0.8],
-          group,
-        );
-        lampLens(strip, '#ffefd6');
-      }
-      for (let door = -w / 2 + 10; door < w / 2; door += 14) {
-        environment.box([10, 4, 0.1], '#353f45', [door, 2.2, d / 2 + 0.06], group);
-      }
-    } else {
-      for (let tier = 0; tier < 7; tier++) {
-        environment.box(
-          [w - 4, 0.18, 0.8],
-          '#b0c6d1',
-          [0, h - 1 - tier * 0.9, -d / 2 - 0.12],
-          group,
-        );
-      }
-    }
-    environment.batchStaticMeshes(group);
-    environment.label(structure.name.toUpperCase(), [x, h + 6, z], Math.min(w, 75));
-  }
+  silverstoneGrounds(environment);
+  silverstoneTrack(environment);
+  buildSilverstoneBuildings(environment);
   for (const [name, x, z] of SILVERSTONE_CORNERS) {
     const [px, pz] = silverstonePoint(x, z);
     environment.label(name, [px, 12, pz], 70);
@@ -165,7 +63,7 @@ export function buildSilverstone(environment: TrainingEnvironment): void {
     const [px, pz] = silverstonePoint(x, z);
     environment.label(name, [px, 5, pz], 130);
   }
-  buildFormulaCar(environment);
+  buildFormulaCars(environment);
   environment.batchStaticMeshes(environment.group);
   environment.updateRally(0);
 }

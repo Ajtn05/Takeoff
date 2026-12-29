@@ -105,6 +105,7 @@ export function buildCampusTrees(
   function foliageMaterial(map?: THREE.Texture) {
     const crownMaterial = new THREE.MeshLambertMaterial({
       map: map ?? null,
+      color: map ? 0xffffff : 0x67853e,
       vertexColors: true,
       alphaTest: 0.46,
       side: THREE.DoubleSide,

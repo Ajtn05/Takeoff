@@ -73,6 +73,10 @@ async function loadFinish(key: Finish) {
   await pending;
 }
 
+export async function loadCircuitTextures() {
+  await Promise.allSettled([loadFinish('asphalt')]);
+}
+
 export async function loadParkTextures() {
   // Missing finishes should never prevent keyboard flight.
   const finishes: Finish[] = ['grass', 'leaves', 'bark', 'concrete', 'plaster'];

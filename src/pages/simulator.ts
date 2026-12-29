@@ -37,7 +37,11 @@ import {
   parseDayNightConfig,
   type DayNightConfig,
 } from '../rendering/day-night';
-import { loadCampusTextures, loadParkTextures } from '../rendering/campus-textures';
+import {
+  loadCampusTextures,
+  loadCircuitTextures,
+  loadParkTextures,
+} from '../rendering/campus-textures';
 import { bindFullscreen } from '../ui/fullscreen';
 import { flightObstacles, PRACTICE_MAP, type TrainingMap } from '../maps/core';
 import { bindWorkspace } from '../ui/workspace';
@@ -496,6 +500,7 @@ export async function mount(app: HTMLElement): Promise<void> {
         const [{ RALLY_MAP, SILVERSTONE_MAP }] = await Promise.all([
           import('../maps/circuit-maps'),
           world.preloadMap(targetId),
+          targetId === 'silverstone' && loadCircuitTextures(),
         ]);
         activeMap = targetId === 'rally' ? RALLY_MAP : SILVERSTONE_MAP;
       } else {
@@ -671,14 +676,22 @@ export async function mount(app: HTMLElement): Promise<void> {
       stepBefore.z = state.z;
       const wasFlying = state.mode === 'flying';
       const circuit = activeMap.circuit;
-      if (rally) {
+      if (rally && circuit) {
         prevRallyDistance = rally.distance;
-        if (wasFlying) advanceRally(rally, seconds, circuit!.pose);
+        if (wasFlying) advanceRally(rally, seconds, circuit.pose);
+        const { distance } = rally;
         rallyObstacles[obstacles.length] = rallyCarObstacle(
-          circuit!.pose(rally.distance),
-          circuit!.car,
-          circuit!.carName,
+          circuit.pose(distance),
+          circuit.car,
+          circuit.carName,
         );
+        circuit.followers?.forEach((car, i) => {
+          rallyObstacles[obstacles.length + 1 + i] = rallyCarObstacle(
+            circuit.pose(car.distanceAt(distance)),
+            circuit.car,
+            circuit.carName,
+          );
+        });
       }
       let input = controls!;
       if (source === 'keyboard' && currentEnvelope.fpv && wasFlying) {

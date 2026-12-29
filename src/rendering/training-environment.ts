@@ -24,6 +24,7 @@ export class TrainingEnvironment extends SceneBuilder {
   rallyWheels: THREE.Group[] = [];
   rallyDust?: THREE.InstancedMesh;
   rallyDistance = 0;
+  updateField?: (distance: number) => void;
   private treesEnabled = true;
   private builtMap?: TrainingMap;
   private selectedLandmark?: { group: THREE.Group; lod?: THREE.LOD };
@@ -58,10 +59,9 @@ export class TrainingEnvironment extends SceneBuilder {
       }
       if (object instanceof THREE.InstancedMesh) object.dispose();
       if (object instanceof THREE.Mesh && object.userData.ownedMaterial) {
-        if (object.userData.ownedTexture)
-          (object.material as THREE.MeshStandardMaterial).map?.dispose();
         const material = object.material as THREE.Material;
         if (!disposedMaterial.has(material)) {
+          if (object.userData.ownedTexture) (material as THREE.MeshStandardMaterial).map?.dispose();
           material.dispose();
           disposedMaterial.add(material);
         }
@@ -122,6 +122,7 @@ export class TrainingEnvironment extends SceneBuilder {
     this.map = map;
     this.spot = spot;
     this.rallyWheels = [];
+    this.updateField = undefined;
     this.rallyDust = undefined;
     this.rallyDistance = map.circuit ? NaN : 0;
     this.target.set(...spot.target);
@@ -150,10 +151,14 @@ export class TrainingEnvironment extends SceneBuilder {
     if (!circuit || distance === this.rallyDistance) return false;
     const pose = circuit.pose(distance);
     this.rallyDistance = distance;
+    this.target.set(pose.x, this.map.id === 'silverstone' ? 0.6 : 0.95, pose.z);
+    if (this.updateField) {
+      this.updateField(distance);
+      return true;
+    }
     this.subject.position.set(pose.x, 0, pose.z);
     this.subject.rotation.y = -pose.heading;
     this.rallyWheels.forEach((wheel) => (wheel.rotation.x = -distance / circuit.car.wheelRadius));
-    this.target.set(pose.x, this.map.id === 'silverstone' ? 0.6 : 0.95, pose.z);
     this.subject.updateMatrixWorld(true);
     if (this.rallyDust) {
       // Render zero-sized dust at the start so its shader is ready before flight.

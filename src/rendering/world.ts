@@ -550,7 +550,8 @@ export class TrainingWorld {
     } else {
       if (skyNeedsUpdate) this.trainingSky.update(state);
       this.scene.background = this.trainingSky.texture;
-      this.scene.environment = null;
+      this.scene.environment = this.map.id === 'silverstone' ? this.trainingSky.texture : null;
+      if (this.map.id === 'silverstone') this.scene.environmentIntensity = 0.37;
       this.lastBakedSkyMap = this.map.id;
     }
     const center = this.lastState ?? {
@@ -595,7 +596,8 @@ export class TrainingWorld {
       this.districtShadows.dirty = true;
     }
     const park = map.id === 'park';
-    const bias = campus ? 0.00012 : park ? 0.000035 : 0.001;
+    const silverstone = map.id === 'silverstone';
+    const bias = campus || silverstone ? 0.00012 : park ? 0.000035 : 0.001;
     this.sun.shadow.bias = this.display ? bias : -bias;
     this.sun.shadow.normalBias = campus ? 0.075 : park ? 0.004 : 0;
     this.sun.shadow.radius = campus ? 1.45 : 1;
@@ -603,11 +605,10 @@ export class TrainingWorld {
       'aria-label',
       `${map.name} rendered from the observer and drone cameras`,
     );
-    const silverstone = map.id === 'silverstone';
     this.observerControls.maxDistance = silverstone ? 10000 : 2500;
     this.scene.fog = campus
       ? new THREE.FogExp2(CAMPUS_HAZE, 0.00092)
-      : new THREE.Fog(HORIZON, silverstone ? 2400 : park ? 30 : 400, silverstone ? 6500 : 1500);
+      : new THREE.Fog(HORIZON, silverstone ? 180 : park ? 30 : 400, silverstone ? 3400 : 1500);
     this.camera.far = silverstone ? 8000 : campus ? 3800 : 2500;
     this.camera.updateProjectionMatrix();
     this.observer.far = silverstone ? 16000 : campus ? 12000 : 3000;

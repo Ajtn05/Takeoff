@@ -9,6 +9,8 @@ import {
 } from '../src/maps/silverstone';
 import { advanceRally, initialRallySession, rallyCarObstacle } from '../src/maps/rally';
 import {
+  DRONE_ENVELOPE,
+  findObstacle,
   GENERIC_PROFILE,
   GROUND_HEIGHT,
   initialState,
@@ -86,6 +88,70 @@ test('F1 progression is stable across frame rates and wraps laps without telepor
   const after = circuit.pose(crossing.distance);
   assert.equal(after.lap, 2);
   assert.ok(Math.hypot(after.x - before.x, after.z - before.z) <= 85 / 60 + 0.01);
+});
+
+test('the five-car field stays on the track and holds time gaps through braking and lap wraps', () => {
+  const circuit = SILVERSTONE_CIRCUIT;
+  const followers = circuit.followers!;
+  assert.equal(followers.length, 4);
+  const session = initialRallySession();
+  let smallestGap = Infinity,
+    largestGap = 0;
+  const dt = 1 / 120;
+  for (let frame = 0; frame < 100 * 120; frame++) {
+    const distance = session.distance;
+    const pose = circuit.pose(distance);
+    advanceRally(session, dt, circuit.pose);
+    const next = circuit.pose(session.distance);
+    assert.ok(Math.abs(Math.hypot(next.x - pose.x, next.z - pose.z) / dt - pose.speed) < 0.25);
+    if (frame % 12 !== 0) continue;
+    let ahead = pose;
+    for (const follower of followers) {
+      const d = follower.distanceAt(distance);
+      const car = circuit.pose(d);
+      const gap = Math.hypot(car.x - ahead.x, car.z - ahead.z);
+      assert.ok(gap > circuit.car.length);
+      assert.ok(
+        Math.abs(follower.distanceAt(distance + circuit.length) - d - circuit.length) < 1e-6,
+      );
+      if (ahead === pose) {
+        smallestGap = Math.min(smallestGap, gap);
+        largestGap = Math.max(largestGap, gap);
+      }
+      ahead = car;
+    }
+    const nearest = circuit.path.reduce(
+      (best, p) => Math.min(best, (pose.x - p.x) ** 2 + (pose.z - p.z) ** 2),
+      Infinity,
+    );
+    assert.ok(Math.sqrt(nearest) + circuit.car.width / 2 < circuit.roadWidth / 2);
+    assert.equal(
+      findObstacle(
+        SILVERSTONE_MAP.obstacles,
+        { ...pose, y: 0.65 },
+        { ...DRONE_ENVELOPE, radius: 2.9 },
+        pose.heading,
+      ),
+      undefined,
+    );
+  }
+  assert.ok(circuit.pose(session.distance).lap >= 2);
+  assert.ok(largestGap > 2 * smallestGap);
+});
+
+test('the collision grid follows moving cars and leaves the road under the start gantry clear', () => {
+  const circuit = SILVERSTONE_CIRCUIT;
+  const car = (distance: number) =>
+    rallyCarObstacle(circuit.pose(distance), circuit.car, circuit.carName);
+  const obstacles = [...SILVERSTONE_MAP.obstacles, car(0)];
+  const hit = (distance: number, y: number) =>
+    findObstacle(obstacles, { ...circuit.pose(distance), y }, DRONE_ENVELOPE, 0)?.name;
+  assert.equal(hit(0, 0.6), circuit.carName);
+  obstacles[obstacles.length - 1] = car(3900);
+  assert.equal(hit(0, 0.6), undefined);
+  assert.equal(hit(3900, 0.6), circuit.carName);
+  assert.equal(hit(27, 3), undefined);
+  assert.equal(hit(27, 7.5), 'Start light gantry');
 });
 
 test('Silverstone launch clears scenery and F1 collision uses its own rotated car envelope', () => {

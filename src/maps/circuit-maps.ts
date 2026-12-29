@@ -1,4 +1,7 @@
-import type { MapPoint } from '../flight/simulation';
+import type { MapPoint, Obstacle } from '../flight/simulation';
+import { acaciaObstacle } from './tree-model';
+import { circuitTrees, paddock } from './silverstone-grounds';
+import { barrierObstacles, gantry } from './silverstone-track';
 import { FLAT_GROUND } from './terrain';
 import { RALLY_BOUNDS, RALLY_PAD, RALLY_CIRCUIT, rallyPose } from './rally';
 import {
@@ -29,27 +32,46 @@ export const RALLY_MAP: TrainingMap = {
   ],
 };
 
+function structureObstacle({
+  name,
+  point: [x, z],
+  size: [w, h, d],
+  heading,
+  bottom = 0,
+}: {
+  name: string;
+  point: MapPoint;
+  size: readonly number[];
+  heading: number;
+  bottom?: number;
+}): Obstacle {
+  const c = Math.cos(heading);
+  const s = Math.sin(heading);
+  const footprint: MapPoint[] = [
+    [-w / 2, -d / 2],
+    [w / 2, -d / 2],
+    [w / 2, d / 2],
+    [-w / 2, d / 2],
+  ].map(([right, depth]) => [x + right * c - depth * s, z + right * s + depth * c]);
+  return {
+    name,
+    footprint,
+    min: [Math.min(...footprint.map((p) => p[0])), bottom, Math.min(...footprint.map((p) => p[1]))],
+    max: [Math.max(...footprint.map((p) => p[0])), h, Math.max(...footprint.map((p) => p[1]))],
+  };
+}
+const trees = circuitTrees();
 const silverstoneStart = SILVERSTONE_CIRCUIT.pose(0);
 export const SILVERSTONE_MAP: TrainingMap = {
   id: 'silverstone',
   name: 'Silverstone · Formula One',
   bounds: SILVERSTONE_BOUNDS,
-  obstacles: SILVERSTONE_STRUCTURES.map(({ name, point: [x, z], size: [w, h, d], heading }) => {
-    const c = Math.cos(heading);
-    const s = Math.sin(heading);
-    const footprint: MapPoint[] = [
-      [-w / 2, -d / 2],
-      [w / 2, -d / 2],
-      [w / 2, d / 2],
-      [-w / 2, d / 2],
-    ].map(([right, depth]) => [x + right * c - depth * s, z + right * s + depth * c]);
-    return {
-      name,
-      footprint,
-      min: [Math.min(...footprint.map((p) => p[0])), 0, Math.min(...footprint.map((p) => p[1]))],
-      max: [Math.max(...footprint.map((p) => p[0])), h, Math.max(...footprint.map((p) => p[1]))],
-    };
-  }),
+  trees,
+  obstacles: [
+    ...barrierObstacles,
+    ...trees.map(acaciaObstacle),
+    ...[...SILVERSTONE_STRUCTURES, ...paddock, ...gantry].map(structureObstacle),
+  ],
   ground: FLAT_GROUND,
   circuit: SILVERSTONE_CIRCUIT,
   spots: [
@@ -57,12 +79,13 @@ export const SILVERSTONE_MAP: TrainingMap = {
       id: 'silverstone-tracking',
       name: 'Hamilton Straight · F1 tracking',
       pad: SILVERSTONE_PAD,
+      initialGimbal: -6,
       heading: Math.atan2(
         silverstoneStart.x - SILVERSTONE_PAD.x,
         SILVERSTONE_PAD.z - silverstoneStart.z,
       ),
       target: [silverstoneStart.x, 0.6, silverstoneStart.z],
-      tip: 'Track a Formula One car on an approximate full-size 5.891 km Silverstone GP circuit, with 1 km of open approach space on every side. The car runs at 30–85 m/s (108–306 km/h). Select Tracking helicopter in Drone parameters to keep pace at up to 90 m/s; choose 85 m/s in the speed menu to match the car’s maximum. Use Map overview to learn the circuit, then yaw and camera tilt to frame the car. Pause freezes the car; Reset restarts the lap.',
+      tip: 'Track the red No. 07 among five Formula One cars on an approximate full-size 5.891 km Silverstone GP circuit, with 1 km of open approach space on every side. The car runs at 30–85 m/s (108–306 km/h). Select Tracking helicopter in Drone parameters to keep pace at up to 90 m/s; choose 85 m/s in the speed menu to match the car’s maximum. Use Map overview to learn the circuit, then yaw and camera tilt to frame the red car. Pause freezes the field. Reset restarts the lap.',
     },
   ],
 };

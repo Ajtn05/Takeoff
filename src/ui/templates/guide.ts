@@ -79,12 +79,12 @@ export const guideDialog = () =>
           </p>
           <p>
             Choose <strong>Silverstone · Formula One</strong> for the approximate full-size Grand
-            Prix circuit, with a moving open-wheel car. Select
-            <strong>Tracking helicopter</strong> in Drone parameters for a 90 m/s aircraft that can
-            keep pace with the car. The speed menu includes 85 m/s to match its maximum pace.
-            Silverstone has 1 km of open approach space beyond the circuit on every side. Use Map
-            overview to learn the corners, then turn and tilt to frame the car. All maps have a 300
-            m simulator ceiling.
+            Prix circuit. Track the red No. 07 among five cars. Only the red car counts toward your
+            framing streak. Select <strong>Tracking helicopter</strong> in Drone parameters for a 90
+            m/s aircraft that can keep pace with the car. The speed menu includes 85 m/s to match
+            its maximum pace. Silverstone has 1 km of open approach space beyond the circuit on
+            every side. Use Map overview to learn the corners, then turn and tilt to frame the car.
+            All maps have a 300 m simulator ceiling.
           </p>
           <details>
             <summary>Starting a local server</summary>

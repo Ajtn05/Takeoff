@@ -1,6 +1,6 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { FLIGHT_CEILING, type FlightBounds, type Obstacle } from '../flight/simulation';
-import type { RaceCar, RaceCircuit } from './circuit';
+import type { CircuitPose, RaceCar, RaceCircuit } from './circuit';
 
 export const RALLY_BOUNDS: FlightBounds = {
   minX: -370,
@@ -63,13 +63,7 @@ const speeds = tangents.map((_, i) => {
   return Math.max(10, Math.min(22, Math.sqrt(5 / Math.max(bend, 0.001))));
 });
 
-export interface RallyPose {
-  x: number;
-  z: number;
-  heading: number;
-  speed: number;
-  lap: number;
-}
+export type RallyPose = CircuitPose;
 export function rallyPose(distance: number): RallyPose {
   const progress = (((distance % RALLY_LENGTH) + RALLY_LENGTH) % RALLY_LENGTH) / spacing;
   const i = Math.floor(progress) % sampleCount;
@@ -119,8 +113,9 @@ export function advanceRally(session: RallySession, dt: number, pose = rallyPose
   const steps = Math.ceil(dt * 120);
   const step = dt / steps;
   for (let i = 0; i < steps; i++) {
-    const middle = session.distance + (pose(session.distance).speed * step) / 2;
-    session.distance += pose(middle).speed * step;
+    const start = pose(session.distance);
+    const middle = pose(session.distance + ((start.progressSpeed ?? start.speed) * step) / 2);
+    session.distance += (middle.progressSpeed ?? middle.speed) * step;
   }
 }
 export function recordTracking(session: RallySession, dt: number, framed: boolean): void {
@@ -142,6 +137,7 @@ export function rallyCarObstacle(
   const hz = (car.width * Math.abs(s) + car.length * Math.abs(c)) / 2;
   return {
     name,
+    moving: true,
     min: [pose.x - hx, 0, pose.z - hz],
     max: [pose.x + hx, car.height, pose.z + hz],
     intersects: (x, y, z, radius, halfHeight) => {

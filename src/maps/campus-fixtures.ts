@@ -2,44 +2,38 @@ import { overlapsFootprint, type MapPoint, type Obstacle } from '../flight/simul
 import { campusRoadWidth, isWalk, roadSpans } from './campus-roads';
 import type { CampusData, PhotoSpot } from './maps';
 import { GESU_FRONT, STATUE_OFFSET } from './landmarks';
-import { rectangle, type Vertex } from './building-geometry';
+import { masterson } from './masterson';
+import { utilityLines } from './power-lines';
+import { rectangle } from './building-geometry';
 import { solid } from './katipunan';
 import { avenueMedian, between, distanceToSegmentSq } from './streets';
 import type { Neighborhood } from './surroundings';
 import type { GroundSampler } from './terrain';
+import { courtRafters, hoopObstacles, type Rafter } from './basketball';
+import { COURTS, facilityParts } from './campus-facilities';
+import { communicationTowers } from './communication-towers';
+import { LS_POOL, poolObstacles } from './swimming';
 import { waitingSheds, type WaitingShed } from './waiting-sheds';
 import { PlantingGrid, type AcaciaTree } from './vegetation';
 
-export const MORO_LORENZO = 25775205;
-
-export function pitchFrame(points: MapPoint[]) {
-  const [a, , c, d] = points;
-  const dx = d[0] - a[0],
-    dz = d[1] - a[1],
-    length = Math.hypot(dx, dz);
-  const cx = (a[0] + c[0]) / 2,
-    cz = (a[1] + c[1]) / 2;
-  const at = (x: number, z: number): MapPoint => [
-    cx + (dz * x + dx * z) / length,
-    cz + (-dx * x + dz * z) / length,
-  ];
-  const oval = (r: number) => {
-    const path: MapPoint[] = [];
-    for (const side of [1, -1])
-      for (let i = 0; i <= 24; i++) {
-        const angle = (i * Math.PI) / 24;
-        path.push(at(side * r * Math.cos(angle), side * (44 + r * Math.sin(angle))));
-      }
-    return [...path, path[0]];
-  };
-  return { at, length, oval };
-}
+import {
+  MORO_LORENZO,
+  HS_FOOTBALL,
+  LS_TENNIS,
+  TRACK_EDGE,
+  goalObstacles,
+  pitchFrame,
+  stadiumObstacles,
+  tennisLayout,
+  tennisObstacles,
+  trackOutline,
+} from './athletics';
 
 interface Pole {
   point: MapPoint;
   height: number;
   yaw: number;
-  type: 'stadium' | 'avenue' | 'median' | 'campus' | 'street' | 'arterial';
+  type: 'stadium' | 'field' | 'avenue' | 'median' | 'campus' | 'street' | 'arterial';
   deckHeight?: number;
 }
 
@@ -48,81 +42,13 @@ export function lampReach(type: Pole['type']) {
   return type === 'campus' ? 1.27 : type === 'street' ? 1.95 : 3.05;
 }
 
-// OSM way 1171329391 along the commercial frontage, from the gym to
-// Gate 3.5. The pole heights, spacing of the arms and sag are estimates.
-export const UTILITY_POLES: MapPoint[] = [
-  [-438.19, 592.06],
-  [-515.3, 568.19],
-  [-509.87, 464.22],
-  [-504.66, 354],
-  [-499.23, 267.41],
-  [-494.25, 158.59],
-  [-489.03, 45.24],
-  [-484.26, -63.58],
-  [-476.67, -183.72],
-];
-export const CROSSARMS = [17.6, 19.78, 21.96];
-const WIRE_RADIUS = 0.029;
-
-function utilityLine(ground: GroundSampler, obstacles: Obstacle[]) {
-  const cables: [Vertex, Vertex][] = [];
-  for (const [index, [x, z]] of UTILITY_POLES.entries()) {
-    const y = ground(x, z);
-    obstacles.push({
-      name: 'utility pole',
-      min: [x - 0.24, y, z - 0.24],
-      max: [x + 0.24, y + 22.9, z + 0.24],
-    });
-    for (const h of CROSSARMS) {
-      obstacles.push({
-        name: 'utility crossarm',
-        min: [x - 2.1, y + h - 0.21, z - 0.21],
-        max: [x + 2.1, y + h + 0.44, z + 0.21],
-      });
-      if (!index) continue;
-      const [px, pz] = UTILITY_POLES[index - 1];
-      const py = ground(px, pz);
-      for (const dx of [-2, 2]) {
-        const at = (t: number): Vertex => [
-          px + dx + (x - px) * t,
-          py + h + (y - py) * t - 6.4 * t * (1 - t),
-          pz + (z - pz) * t,
-        ];
-        for (let i = 0; i < 8; i++) {
-          const a = at(i / 8),
-            b = at((i + 1) / 8);
-          cables.push([a, b]);
-          // Check only the narrow, sloping wire. The gaps between cables
-          // and the air beneath the sagging span stay open to the drone.
-          const u = b[0] - a[0],
-            v = b[2] - a[2];
-          const r = WIRE_RADIUS;
-          obstacles.push({
-            name: 'overhead cable',
-            min: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.min(a[2], b[2]) - r],
-            max: [Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2]) + r],
-            intersects: (x, y, z, radius, hh) => {
-              const t = Math.max(
-                0,
-                Math.min(1, ((x - a[0]) * u + (z - a[2]) * v) / (u * u + v * v)),
-              );
-              return (
-                (x - a[0] - u * t) ** 2 + (z - a[2] - v * t) ** 2 < (r + radius) ** 2 &&
-                Math.abs(y - a[1] - (b[1] - a[1]) * t) < hh + r
-              );
-            },
-          });
-        }
-      }
-    }
-  }
-  return { cables, radius: WIRE_RADIUS };
-}
-
 export interface CampusFixtures {
   shelters: WaitingShed[];
   poles: Pole[];
-  utility: ReturnType<typeof utilityLine>;
+  rafters: Rafter[];
+  towers: ReturnType<typeof communicationTowers>;
+  masterson: ReturnType<typeof masterson>;
+  utility: ReturnType<typeof utilityLines>;
   fences: { a: MapPoint; b: MapPoint; height: number; perimeter: boolean }[];
   obstacles: Obstacle[];
 }
@@ -138,14 +64,6 @@ export function campusFixtures(
 ): CampusFixtures {
   const obstacles: Obstacle[] = [];
   const shelters = waitingSheds(data, ground, obstacles);
-  const fixtures: CampusFixtures = {
-    poles: [],
-    fences: [],
-    shelters,
-    obstacles,
-    utility: utilityLine(ground, obstacles),
-  };
-  const { poles, fences } = fixtures;
   const base = ground(...GESU_FRONT.point(0, -STATUE_OFFSET));
   obstacles.push(
     solid(
@@ -308,7 +226,25 @@ export function campusFixtures(
     return false;
   };
 
+  const fixtures: CampusFixtures = {
+    poles: [],
+    fences: [],
+    shelters,
+    obstacles,
+    rafters: [],
+    towers: communicationTowers(data, ground, obstacles),
+    masterson: masterson(data, ground, obstacles),
+    utility: utilityLines(
+      data,
+      ground,
+      obstacles,
+      city,
+      (x, z) => !blocked(x, z, 0.5) && !nearTree(x, z),
+    ),
+  };
+  const { poles, fences } = fixtures;
   const spacing = new PlantingGrid();
+  for (const pole of fixtures.utility.poles) spacing.add([pole.point], 1.65);
   function pole(
     point: MapPoint,
     yaw: number,
@@ -318,36 +254,40 @@ export function campusFixtures(
   ) {
     const [x, z] = point,
       y = deckHeight ?? ground(x, z),
-      stadium = type === 'stadium';
+      stadium = type === 'stadium',
+      field = type === 'field';
     if (
       !stadium &&
+      !field &&
       (spacing.blocked(x, z) ||
         (deckHeight === undefined && (blocked(x, z, 0.32) || nearTree(x, z))))
     )
       return false;
     spacing.add([point], type === 'street' ? 12 : 15);
     poles.push({ point, yaw, type, height, deckHeight });
-    const r = stadium ? 0.27 : 0.115;
-    const name = stadium ? 'field floodlight' : 'street lamp';
+    const r = stadium ? 0.27 : field ? 0.16 : 0.115;
+    const name = stadium || field ? 'field floodlight' : 'street lamp';
     obstacles.push({ name, min: [x - r, y, z - r], max: [x + r, y + height, z + r] });
     const end = (u: number, v: number): MapPoint => [
       x + Math.cos(yaw) * u + Math.sin(yaw) * v,
       z - Math.sin(yaw) * u + Math.cos(yaw) * v,
     ];
-    const w = stadium ? 2.3 : 0.24,
-      d = stadium ? 0.5 : lampReach(type) + 0.54;
-    const back = stadium ? -0.5 : type === 'median' ? -d : 0;
+    const w = stadium ? 2.3 : field ? 1.37 : 0.24,
+      d = stadium || field ? 0.5 : lampReach(type) + 0.54;
+    const back = stadium || field ? -0.5 : type === 'median' ? -d : 0;
     obstacles.push(
       solid(
         [end(-w, back), end(w, back), end(w, d), end(-w, d)],
         y + height - (stadium ? 1.18 : 0.68),
-        y + height + (stadium ? 1.13 : 0.23),
+        y + height + (stadium ? 1.13 : field ? 0.46 : 0.23),
         name,
       ),
     );
     return true;
   }
-  function fence(points: MapPoint[], perimeter: boolean) {
+  function fence(points: MapPoint[], type: 'perimeter' | 'track' | 'tennis') {
+    const perimeter = type === 'perimeter';
+    const height = perimeter ? 2.16 : type === 'tennis' ? 3.6 : 1.35;
     for (let i = 1; i < points.length; i++) {
       const u = points[i - 1],
         v = points[i];
@@ -357,9 +297,12 @@ export function campusFixtures(
           b = between(u, v, (j + 1) / n);
         const [x, z] = between(a, b, 0.5);
         // Leave access to the gates, footbridges and both track straights.
-        if (perimeter ? blocked(x, z, 2.1) : Math.abs(z - 301) < 2.6 || Math.abs(z - 396) < 2.4)
+        if (
+          perimeter
+            ? blocked(x, z, 2.1)
+            : type === 'track' && (Math.abs(z - 301) < 2.6 || Math.abs(z - 396) < 2.4)
+        )
           continue;
-        const height = perimeter ? 2.16 : 1.35;
         fences.push({ a, b, height, perimeter });
         obstacles.push(
           solid(
@@ -373,7 +316,7 @@ export function campusFixtures(
     }
   }
   const pitch = data.features.find((f) => f.id === MORO_LORENZO)!;
-  const { at, oval, length } = pitchFrame(pitch.points);
+  const { at } = pitchFrame(pitch.points);
   const [cx, cz] = at(0, 0);
   for (const side of [-1, 1]) {
     // Keep both end towers at the tangents of the oval. Farther around
@@ -382,23 +325,33 @@ export function campusFixtures(
       const p = at(48.1 * side, z);
       pole(p, Math.atan2(cx - p[0], cz - p[1]), 'stadium', 22.5);
     }
-    const z = (side * length) / 2;
-    const footprint = [
-      at(-3.72, z),
-      at(3.72, z),
-      at(3.72, z + side * 1.9),
-      at(-3.72, z + side * 1.9),
-    ];
-    const y = ground(...at(0, z));
-    const goal = solid(footprint, y, y + 2.56, 'goal net');
-    goal.intersects = (x, h, v, r, hh) =>
-      h + hh > y + 2.36 ||
-      [0, 1, 2].some(
-        (i) => distanceToSegmentSq(x, v, footprint[i + 1], footprint[(i + 2) % 4]) < (0.1 + r) ** 2,
-      );
-    obstacles.push(goal);
   }
-  fence(oval(46.3), false);
+  const boundary = trackOutline(pitch.points, TRACK_EDGE + 0.82);
+  fence([...boundary, boundary[0]], 'track');
+  stadiumObstacles(pitch.points, ground(cx, cz), obstacles);
+  for (const feature of data.features) {
+    if (feature.kind === 'pitch' && feature.type === 'soccer')
+      goalObstacles(feature, ground, obstacles);
+    if (feature.id === HS_FOOTBALL) {
+      // Smaller three-lamp banks in the verges outside the grass oval.
+      const [x, z] = pitchFrame(feature.points).at(0, 0);
+      for (const px of [356.3, 445.4])
+        for (const pz of [-599, -519]) pole([px, pz], Math.atan2(x - px, z - pz), 'field', 15.4);
+    }
+    if (feature.kind === 'pool' || feature.id === LS_POOL)
+      poolObstacles(feature, ground(...feature.points[0]), obstacles);
+    if (COURTS.has(feature.id)) {
+      const roof = facilityParts(feature)[0];
+      const base = ground(...feature.points[0]);
+      hoopObstacles(feature, roof, base, obstacles);
+      fixtures.rafters.push(...courtRafters(feature, roof, base, obstacles));
+    }
+    if (feature.id === LS_TENNIS) {
+      const { frame, fence: enclosure } = tennisLayout(feature.points);
+      fence(enclosure, 'tennis');
+      tennisObstacles(feature.points, ground(...frame.point(0, 0)), obstacles);
+    }
+  }
   for (const { street, spans } of city.paths) {
     if (!street.avenue || street.bridge || !street.cycleLane) continue;
     const north = street.points[0][1] > street.points.at(-1)![1];
@@ -420,7 +373,7 @@ export function campusFixtures(
       }
       if (north && low < 585 && high > -157) {
         const t = 1 + 2.62 / street.width;
-        fence([between(a, d, t), between(b, c, t)], true);
+        fence([between(a, d, t), between(b, c, t)], 'perimeter');
       }
     }
   }

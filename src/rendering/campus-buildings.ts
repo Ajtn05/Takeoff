@@ -16,7 +16,7 @@ import { beam, mix, triangleMesh } from './architectural-detail';
 import { churchDetail, churchPlaza } from './campus-church';
 import { residenceDetail } from './campus-residences';
 import { sportsDetail } from './campus-sports';
-import { COURTS, LS_POOL } from '../maps/campus-facilities';
+import { COURTS } from '../maps/campus-facilities';
 import { gymDetail } from './campus-gym';
 
 export type DrawMesh = (
@@ -123,7 +123,7 @@ export function buildCampusBuilding(
   const parts = buildingParts(feature);
   if (feature.id === GESU_ID) churchPlaza(base, draw, parent);
   if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
-  if (feature.id === LS_POOL || COURTS.has(feature.id)) sportsDetail(feature, base, draw);
+  if (COURTS.has(feature.id)) sportsDetail(feature, parts[0], base, draw);
   for (const model of parts) {
     ridgeCaps(model, base, detail);
     if (model.solar || model.kind === 'innovation') solarArray(model, base, draw);
@@ -165,6 +165,15 @@ export function buildCampusBuilding(
       bevelEnabled: false,
     });
     walls.rotateX(-Math.PI / 2);
+    // ExtrudeGeometry chooses X or Z globally for each edge. Project onto
+    // the actual tangent so oblique classroom wings retain the brick scale.
+    const pos = walls.getAttribute('position'),
+      n = walls.getAttribute('normal'),
+      uv = walls.getAttribute('uv');
+    for (let j = 0; j < pos.count; j++) {
+      if (Math.abs(n.getY(j)) < 0.01)
+        uv.setXY(j, pos.getX(j) * n.getZ(j) - pos.getZ(j) * n.getX(j), pos.getY(j));
+    }
     draw(walls, model.color, [0, lowest, 0]);
     if (model.roof.length) {
       draw(roofGeometry(model), model.roofColor, [0, base, 0]);

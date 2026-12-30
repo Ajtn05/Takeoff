@@ -1,5 +1,14 @@
 import { overlapsFootprint } from '../flight/simulation';
-import { COURTS, LS_COURTS, LS_POOL } from './campus-facilities';
+import { COURTS, LS_COURTS, LS_POOL, HS_COURTS } from './campus-facilities';
+import {
+  LS_TENNIS,
+  MORO_LORENZO,
+  OCAMPO,
+  HS_FOOTBALL,
+  HS_TRACK,
+  TRACK_EDGE,
+  trackOutline,
+} from './athletics';
 import { GESU_ID, GYM_ID } from './landmarks';
 import type { CampusFeature } from './maps';
 import { residenceParts } from './residences';
@@ -12,25 +21,32 @@ export function gradeCampus(grid: TerrainGrid, features: CampusFeature[]) {
   const levels = new Float64Array(grid.heights.length),
     weights = new Float64Array(levels.length);
   const fixed: CampusFeature[] = [];
-  // The pool and the adjacent Loyola courts share grid nodes. Give the
-  // entire sports terrace one elevation so neither playing surface clips.
-  const sports = features
-    .filter((f) => f.id === LS_POOL || f.id === LS_COURTS)
-    .flatMap((f) => f.points);
   const mean = (points: CampusFeature['points']) =>
     points.reduce((sum, q) => sum + terrainHeight(grid, ...q), 0) / points.length;
-  const terrace = mean(sports);
+  // Adjacent playing areas share survey cells. Give the entire group the
+  // same height, independent of the order of the ways in the extract.
+  const terraces = new Map<number, number>();
+  const shareLevel = (ids: number[]) => {
+    const sites = features.filter((f) => ids.includes(f.id));
+    if (!sites.length) return;
+    const level = mean(sites.flatMap((f) => f.points));
+    for (const site of sites) terraces.set(site.id, level);
+  };
+  shareLevel([LS_POOL, LS_COURTS, LS_TENNIS]);
+  shareLevel([MORO_LORENZO, OCAMPO]);
+  shareLevel([HS_COURTS, HS_FOOTBALL, HS_TRACK]);
   for (const feature of features) {
-    if (feature.kind !== 'building') continue;
+    const flat = COURTS.has(feature.id) || terraces.has(feature.id) || feature.kind === 'pool';
+    if (feature.kind !== 'building' && !flat) continue;
     if (feature.id === GESU_ID || feature.id === GYM_ID || residenceParts(feature)) {
       fixed.push(feature);
       continue;
     }
-    const p = feature.points;
-    const level = feature.id === LS_POOL || feature.id === LS_COURTS ? terrace : mean(p);
+    const p =
+      feature.id === MORO_LORENZO ? trackOutline(feature.points, TRACK_EDGE + 1) : feature.points;
+    const level = terraces.get(feature.id) ?? mean(p);
     const xs = p.map((q) => q[0]),
       zs = p.map((q) => q[1]);
-    const flat = COURTS.has(feature.id) || feature.id === LS_POOL;
     const firstCol = Math.floor((Math.min(...xs) - grid.minX) / grid.step);
     const lastCol = Math.ceil((Math.max(...xs) - grid.minX) / grid.step);
     const firstRow = Math.floor((Math.min(...zs) - grid.minZ) / grid.step);

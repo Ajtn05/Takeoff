@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MapPoint } from '../flight/simulation';
 import type { CampusFeature } from '../maps/core';
 import { campusRoadWidth, type RoadSpan } from '../maps/campus-roads';
+import { MASTERSON_NORTHBOUND, MASTERSON_TWO_WAY, MASTERSON_JUNCTION } from '../maps/masterson';
 import { strip } from '../maps/streets';
 import { campusTextures } from './campus-textures';
 
@@ -90,6 +91,10 @@ export function campusAsphalt() {
         '#include <map_fragment>',
         /* glsl */ `
       vec3 aggregate = texture2D(map, vMapUv).rgb;
+      // A second grain scale restores close-up aggregate below the aerial scan.
+      float grit=texture2D(map, vMapUv.yx*8.65).r;
+      float scaleWear=texture2D(map, vMapUv.yx*.216).g;
+      diffuseColor.rgb *= vec3(1.06,1.015,.94)*(.72+grit*1.73+.77*scaleWear);
       float repair = texture2D(map, mat2(.41,.27,-.27,.41) * vMapUv).g;
       float stone = dot(aggregate, vec3(.3,.5,.2));
       diffuseColor.rgb *= (.27 + stone * 4. + repair * 1.35);
@@ -105,7 +110,15 @@ export function campusAsphalt() {
         diffuseColor.rgb *= 1. - (.08 + repair*.68)*tread*step(0.,shoulder)
           - .26*(1. - smoothstep(.04,.39,edge));
         float bike = 1. - smoothstep(-.1,.005,shoulder);
-        diffuseColor.rgb *= mix(vec3(1.),vec3(.84,1.29,1.1),bike);
+        diffuseColor.rgb *= mix(vec3(1.),vec3(.99,1.08,1.01),bike);
+        // Patch edges and tar seams break up long uniform stretches.
+        vec2 metres=vMapUv*25.;
+        vec2 joint=abs(fract(metres*vec2(.117,.153)+vec2(repair,stone)*.13+.5)-.5);
+        float cut=1.-smoothstep(.0007,.003+fwidth(metres.y)*.05,min(joint.x,joint.y));
+        diffuseColor.rgb*=1.-cut*.45*smoothstep(.07,.19,scaleWear)*(1.-smoothstep(.025,.14,fwidth(metres.y)));
+        float debris=1.-smoothstep(.07,.72,edge);
+        float dry=smoothstep(.19,.31,grit+stone*.31);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,.204,.075),dry*debris*.76);
       }
       `,
       );
@@ -188,6 +201,28 @@ export function loopDetail(f: CampusFeature, spans: RoadSpan[], junctions: Junct
             paint,
             0.076,
           );
+      }
+      // The yellow dashes along Masterson mark the bike lanes.
+      if ([MASTERSON_NORTHBOUND, MASTERSON_TWO_WAY, MASTERSON_JUNCTION].includes(f.id)) {
+        for (const side of f.oneway ? [1] : [-1, 1]) {
+          const center = side === 1 ? 1 - 1.35 / width : 1.35 / width;
+          for (let d = -(distance % 3.65); d < end; d += 3.65) {
+            const lo = Math.max(start, d),
+              hi = Math.min(end, d + 1.17);
+            if (hi > lo)
+              pave(
+                strip(
+                  span,
+                  center - 0.057 / width,
+                  center + 0.057 / width,
+                  lo / length,
+                  hi / length,
+                ),
+                '#d4ac50',
+                0.077,
+              );
+          }
+        }
       }
       // Direction markers sit in the driving lanes, clear of the cycle strip.
       for (let s = 27 - (distance % 62); s < end - 3; s += 62) {

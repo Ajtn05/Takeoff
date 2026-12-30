@@ -201,7 +201,8 @@ export async function loadCampus(): Promise<TrainingMap> {
       focus: [-121, 431],
       preferredPad: { x: -135, z: 472, clearance: 9 },
       name: 'Manila Observatory',
-      tip: 'Frame the curved observatory shutters above the field, then climb to see the smaller radio dome to the east.',
+      observerOffset: [-67, 29, 95],
+      tip: 'Line up the three roof peaks at the west end, then climb to reveal the radio dome and towers to the east.',
     },
     {
       featureId: 25766486,

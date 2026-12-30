@@ -16,7 +16,7 @@ import type { RaceCircuit } from './circuit';
 
 export interface CampusFeature {
   id: number;
-  kind: 'building' | 'road' | 'pitch' | 'green' | 'parking';
+  kind: 'building' | 'road' | 'pitch' | 'track' | 'pool' | 'green' | 'parking';
   name: string;
   points: MapPoint[];
   courtyard?: MapPoint[];
@@ -34,9 +34,16 @@ export interface CampusFeature {
   oneway?: boolean;
   crossings?: number[];
 }
+export interface PowerSupport {
+  id: number;
+  point: MapPoint;
+  kind: 'pole' | 'lattice' | 'frame';
+}
 export interface CampusData {
+  powerLines: { id: number; supports: PowerSupport[] }[];
   boundary: MapPoint[];
   features: CampusFeature[];
+  communicationTowers: MapPoint[];
   trees: MapPoint[];
 }
 export interface PhotoSpot {

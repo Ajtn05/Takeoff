@@ -1,13 +1,20 @@
 import * as THREE from 'three';
 import type { MapPoint } from '../flight/simulation';
 import type { Vertex } from '../maps/building-geometry';
+import { lampReach } from '../maps/campus-fixtures';
 import {
-  CROSSARMS,
-  MORO_LORENZO,
-  pitchFrame,
-  UTILITY_POLES,
-  lampReach,
-} from '../maps/campus-fixtures';
+  FIELD_LIFT,
+  GOAL,
+  footballEnds,
+  LS_TENNIS,
+  NET_HALF,
+  TENNIS_CENTERS,
+  netHeight,
+  tennisLayout,
+} from '../maps/athletics';
+import { walkLights } from '../maps/campus-roads';
+import { RAFTER_DEPTH } from '../maps/basketball';
+import { campusTextures } from './campus-textures';
 import { nightEmission } from './night-lighting';
 import type { TrainingEnvironment } from './training-environment';
 
@@ -221,10 +228,35 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
       heads.push({ point, color: type === 'street' ? '#ffd18c' : '#fff0d3', size: 2.35 });
       continue;
     }
+    if (type === 'field') {
+      tube(at(0, 0), at(0, h), 0.16, steel, true);
+      panel(at(0, h - 0.28), [2.69, 0.13, 0.16], steel, yaw);
+      for (const u of [-1, 1]) tube(at(0, h - 1.85), at(u * 1.23, h - 0.28), 0.049, steel);
+      for (const u of [-1.05, 0, 1.05]) {
+        panel(at(u, h, 0.11), [0.59, 0.57, 0.38], trim, yaw, 0.53);
+        const point = at(u, h - 0.11, 0.3);
+        panel(point, [0.54, 0.51, 0.04], floodLens, yaw, 0.53);
+        heads.push({ point, color: '#dbeaff', size: 3.15 });
+      }
+      continue;
+    }
     const w = stadium ? 0.95 : campus ? 0.36 : 0.51;
     panel(at(0, 0.21), [w, 0.49, w], '#89887d', yaw);
     panel(at(0, 0.48), [w * 0.79, 0.09, w * 0.79], trim, yaw);
     tube(at(0, 0.49), at(0, h - 0.18), stadium ? 0.28 : campus ? 0.093 : 0.129, steel, true);
+    if (campus) {
+      // Squared return and flat LED housing along Father Masterson Drive.
+      const reach = lampReach(type);
+      tube(at(0, h - 0.25), at(0, h), 0.054, steel);
+      tube(at(0, h), at(0, h, reach), 0.048, steel);
+      panel(at(0, h, reach), [0.31, 0.099, 0.83], trim, yaw);
+      const point = at(0, h - 0.063, reach);
+      panel(point, [0.263, 0.051, 0.66], lens, yaw);
+      panel(at(0, 1.34, 0.097), [0.164, 0.39, 0.08], '#59615e', yaw);
+      panel(at(0, 1.37, 0.143), [0.12, 0.12, 0.02], '#d7c888', yaw);
+      heads.push({ point, color: '#ffe4b4', size: 2.25 });
+      continue;
+    }
     if (stadium) {
       for (const u of [-1.35, 0, 1.35])
         heads.push({ point: at(u, h, 0.58), color: '#dbeaff', size: 4.1 });
@@ -256,7 +288,21 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
       }
       tube(at(-2.21, h + 0.12, -0.72), at(2.21, h + 0.12, -0.72), 0.041, steel);
     } else {
+      // Cast pedestal, striped guards and steel inspection hatch.
       panel(at(0, 1.05, 0.1), [0.14, 0.4, 0.05], trim, yaw);
+      for (let i = 0; i < 2; i++) {
+        panel(at(0, 0.26, 0.258 - i * 0.516), [0.136, 0.5, 0.012], '#d8a038', yaw, 0, -0.51);
+        panel(
+          at(0.258 - i * 0.516, 0.26),
+          [0.136, 0.5, 0.012],
+          '#d8a038',
+          yaw + Math.PI / 2,
+          0,
+          -0.51,
+        );
+      }
+      for (let i = 0; i < 2; i++)
+        tube(at(0, 1.59 + i * 0.23), at(0, 1.69 + i * 0.23), 0.134, i ? '#eee8db' : '#bc5536');
       for (const side of type === 'median' ? [-1, 1] : [1]) {
         const r = lampReach(type) * side;
         tube(at(0, h - 0.72), at(0, h - 0.14, r * 0.46), 0.062, steel);
@@ -265,29 +311,47 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
         panel(at(0, h, r), [0.48, 0.17, 1.07], trim, yaw, -side * 0.09);
         const point = at(0, h - 0.11, r);
         panel(point, [0.42, 0.09, 0.86], lens, yaw, -side * 0.09);
-        heads.push({ point, color: campus ? '#ffcf8b' : '#ffebc6', size: campus ? 2.25 : 3.05 });
+        heads.push({ point, color: '#ffebc6', size: 3.05 });
       }
     }
   }
 
-  lampHalos(env, heads);
-  const point = (p: MapPoint, h: number): Vertex => [p[0], ground(...p) + h, p[1]];
-  for (const p of UTILITY_POLES) {
-    tube(point(p, 0), point(p, 22.9), 0.24, '#928f87', true);
-    const [x, z] = p;
-    for (const h of CROSSARMS) {
-      const y = ground(...p) + h;
-      tube([x, y + 0.19, z], [x, y + 0.58, z], 0.201, trim);
-      for (const s of [-1, 1]) {
-        tube([x, y + 0.38, z], [x + 1.96 * s, y, z], 0.074, trim);
-        tube([x, y - 0.14, z], [x + 1.52 * s, y + 0.084, z], 0.038, trim);
-        for (let i = 0; i < 4; i++) {
-          const u = x + s * (1.28 + i * 0.164);
-          tube([u, y - 0.028, z], [u + 0.068 * s, y - 0.041, z], 0.119, '#434b50');
-        }
-      }
+  for (const { a, b, radius, color } of fixtures!.towers.struts) tube(a, b, radius, color);
+  for (const { center, yaw } of fixtures!.towers.aerials)
+    panel(center, [0.34, 1.9, 0.17], '#ced0cb', yaw);
+  for (const { a, b, light } of fixtures!.rafters) {
+    const p = (t: number, drop: number): Vertex => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t - drop,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+    const upper = 0.075,
+      lower = RAFTER_DEPTH - 0.075;
+    for (const h of [upper, lower]) tube(p(0, h), p(1, h), 0.077, trim);
+    for (const t of [0, 1]) tube(p(t, upper), p(t, lower), 0.046, trim);
+    const steps = 2 * Math.ceil(Math.hypot(a[0] - b[0], a[2] - b[2]) / 4.2);
+    for (let i = 0; i < steps; i++)
+      tube(
+        p(i / steps, i % 2 ? lower : upper),
+        p((i + 1) / steps, i % 2 ? upper : lower),
+        0.046,
+        trim,
+      );
+    panel(light, [0.42, 0.13, 0.42], floodLens);
+  }
+  for (const walk of env.map.walks!) {
+    const w = walk.postWidth + 0.038;
+    for (const [x, z] of walkLights(walk)) {
+      const y = ground(x, z) + walk.clearance - 0.43;
+      panel([x, y + 0.066, z], [w + 0.042, 0.057, w + 0.042], trim);
+      panel([x, y, z], [w, 0.086, w], lens);
+      heads.push({ point: [x, y, z], color: '#ffe2be', size: 1.16 });
     }
   }
+  lampHalos(env, heads);
+  const point = (p: MapPoint, h: number): Vertex => [p[0], ground(...p) + h, p[1]];
+  for (const { a, b, radius, color, taper } of fixtures!.utility.pieces)
+    tube(a, b, radius, color, taper);
   for (const [a, b] of fixtures!.utility.cables) tube(a, b, fixtures!.utility.radius, '#34393e');
   for (const { a, b, height: h, perimeter } of fixtures!.fences) {
     const dx = b[0] - a[0],
@@ -314,32 +378,75 @@ export function buildCampusFixtures(env: TrainingEnvironment) {
   }
   fence.build();
 
-  const { at, length } = pitchFrame(data!.features.find((f) => f.id === MORO_LORENZO)!.points);
-  for (const side of [-1, 1]) {
-    const goal = (u: number, h: number, d = 0) => point(at(u, side * (length / 2 + d)), h + 0.052);
-    for (const edge of [-3.66, 3.66]) {
-      tube(goal(edge, 0), goal(edge, 2.44), 0.066, white);
-      tube(goal(edge, 2.44), goal(edge, 2.44, 0.75), 0.045, white);
-      tube(goal(edge, 2.44, 0.75), goal(edge, 0, 1.9), 0.041, white);
-      tube(goal(edge, 0, 1.9), goal(edge, 0), 0.043, white);
-      net.panel(goal(edge, 0), goal(edge, 0, 1.9), goal(edge, 2.44, 0.75), goal(edge, 2.44));
+  for (const f of data!.features) {
+    if (f.id === LS_TENNIS) {
+      const { frame, depth } = tennisLayout(f.points);
+      for (const center of TENNIS_CENTERS) {
+        const at = (u: number, h: number) =>
+          point(frame.point(center + u, depth / 2), FIELD_LIFT + h);
+        for (const sign of [-1, 1])
+          tube(at(sign * NET_HALF, 0), at(sign * NET_HALF, 1.07), 0.052, enamel);
+        for (let i = -6; i < 6; i++) {
+          const u = (i * NET_HALF) / 6,
+            v = ((i + 1) * NET_HALF) / 6;
+          const a = at(u, netHeight(u) - 0.033),
+            b = at(v, netHeight(v) - 0.033);
+          net.panel(at(u, 0), at(v, 0), b, a);
+          tube(a, b, 0.033, white);
+        }
+        tube(at(0, 0), at(0, netHeight(0)), 0.022, white);
+      }
     }
-    tube(goal(-3.66, 2.44), goal(3.66, 2.44), 0.066, white);
-    tube(goal(-3.66, 0, 1.9), goal(3.66, 0, 1.9), 0.045, white);
-    net.panel(
-      goal(-3.66, 0, 1.9),
-      goal(3.66, 0, 1.9),
-      goal(3.66, 2.44, 0.75),
-      goal(-3.66, 2.44, 0.75),
-    );
-    net.panel(goal(-3.66, 2.44, 0.75), goal(3.66, 2.44, 0.75), goal(3.66, 2.44), goal(-3.66, 2.44));
-    for (const x of [-32.38, 32.38]) {
-      tube(goal(x, 0), goal(x, 1.58), 0.024, white);
-      panel(goal(x + 0.18, 1.43), [0.38, 0.3, 0.027], '#f2b326', -0.43);
+    if (f.kind !== 'pitch' || f.type !== 'soccer') continue;
+    for (const frame of footballEnds(f)) {
+      const { halfWidth: w, bar, depth, topDepth, post } = GOAL;
+      const goal = (u: number, h: number, d = 0) => point(frame.point(u, d), h + FIELD_LIFT);
+      for (const edge of [-w, w]) {
+        tube(goal(edge, 0), goal(edge, bar), post, white);
+        tube(goal(edge, bar), goal(edge, bar, topDepth), 0.045, white);
+        tube(goal(edge, bar, topDepth), goal(edge, 0, depth), 0.041, white);
+        tube(goal(edge, 0, depth), goal(edge, 0), 0.043, white);
+        net.panel(goal(edge, 0), goal(edge, 0, depth), goal(edge, bar, topDepth), goal(edge, bar));
+      }
+      tube(goal(-w, bar), goal(w, bar), post, white);
+      tube(goal(-w, 0, depth), goal(w, 0, depth), 0.045, white);
+      net.panel(
+        goal(-w, 0, depth),
+        goal(w, 0, depth),
+        goal(w, bar, topDepth),
+        goal(-w, bar, topDepth),
+      );
+      net.panel(goal(-w, bar), goal(w, bar), goal(w, bar, topDepth), goal(-w, bar, topDepth));
+      for (const x of [-frame.span / 2, frame.span / 2]) {
+        tube(goal(x, 0), goal(x, 1.58), 0.024, white);
+        panel(goal(x + 0.18, 1.43), [0.38, 0.3, 0.027], '#f2b326', frame.yaw - 0.24);
+      }
     }
   }
   net.build();
-  const material = new THREE.MeshLambertMaterial();
+  const material = new THREE.MeshLambertMaterial({ map: campusTextures.concrete });
+  // Keep the scale of grime constant on a twenty-metre pole and a ten
+  // centimetre bracket. Instanced tubes have highly non-uniform transforms.
+  material.customProgramCacheKey = () => 'weathered-fixtures';
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'varying vec3 hardware;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nhardware=(instanceMatrix*vec4(position,1.)).xyz;',
+      );
+    shader.fragmentShader =
+      'varying vec3 hardware;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      vec2 st=vec2(hardware.x+.73*hardware.z,hardware.y+.34*hardware.z);
+      vec3 stain=texture2D(map,st*vec2(1.52,.21)).rgb;
+      float fine=texture2D(map,st*3.05).r;
+      diffuseColor.rgb*=.67+1.12*stain+.52*fine;
+    `,
+      );
+  };
   const lensMaterial = new THREE.MeshLambertMaterial({ color: lens });
   const stadiumMaterial = new THREE.MeshLambertMaterial({ color: floodLens });
   nightEmission(lensMaterial, '#ffdc9e', 2.2);

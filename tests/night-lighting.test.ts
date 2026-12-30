@@ -60,7 +60,22 @@ test('campus light pools follow the arms of the street lamps and the aim of the 
       ],
     },
     trees: [],
+    walks: [
+      {
+        name: 'Covered walkway',
+        roofs: [],
+        posts: [
+          [60, 0],
+          [66, 0],
+          [72, 0],
+        ],
+        clearance: 3.1,
+        thickness: 0.3,
+        postWidth: 0.24,
+      },
+    ],
     fixtures: {
+      rafters: [],
       poles: [
         { point: [0, 0], yaw: Math.PI / 2, height: 6, type: 'campus' },
         { point: [1417, 26], yaw: Math.PI / 2, height: 10, type: 'avenue' },
@@ -88,5 +103,7 @@ test('campus light pools follow the arms of the street lamps and the aim of the 
   assert.ok(sample(200, 30, 3) > sample(200, 0, 3));
   assert.equal(sample(200, 30, 2), 0);
   assert.equal(sample(200, -70, 3), 0);
+  assert.ok(sample(60, 0, 2) > 0 && sample(60, 0, 3) > 0);
+  assert.ok(sample(72, 0, 2) > sample(66, 0, 2));
   texture.dispose();
 });

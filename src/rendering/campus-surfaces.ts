@@ -97,7 +97,22 @@ function photovoltaic() {
   });
 }
 
+// Alternating pairs of narrow pavers with a concrete band across the
+// footpath. UVs run along each mapped pavement, including the miters.
+function brickPath() {
+  return tile(512, 3.84, 3.84, [12, 10, 6, 8, 6, 7, 10, 11], (x, y, grain) => {
+    if (y < 12) return (y === 0 || y === 11 ? 119 : 205) + grain;
+    const transpose = ((x >> 5) + (y >> 5)) % 2;
+    const u = transpose ? y : x,
+      v = transpose ? x : y;
+    const joint = Math.min(u % 32, v % 16, 31 - (u % 32), 15 - (v % 16));
+    const salt = ((u >> 5) * 17 + (v >> 4) * 3) % 19;
+    return (joint < 1 ? 116 : joint === 1 ? 238 : 203) + salt + grain;
+  });
+}
+
 const finishes = {
+  brickPath,
   granules: () => tile(256, 5, 5, [12, 8, 8, 9, 12, 19, 43], (_, __, grain) => 229 + grain),
   plaza: () => paving(true),
   path: () => paving(false),
@@ -125,6 +140,7 @@ export const weatheredRoof: Record<string, string> = {
   '#8d4544': '#905045',
 };
 const palette: Record<Finish, string[]> = {
+  brickPath: ['#955b46'],
   granules: ['#697e73', '#44779b', '#c4c1ac', '#e4e0cb', '#ac9c81', '#d4ac50'],
   plaza: ['#bdafa0'],
   path: ['#c9c2b1'],
@@ -149,6 +165,10 @@ const palette: Record<Finish, string[]> = {
 };
 
 const textures = new Map<Finish, THREE.DataTexture>();
+export function roofFinish(map: THREE.Texture) {
+  return map === textures.get('roofing');
+}
+
 export function campusSurface(color: string) {
   for (const finish of Object.keys(palette) as Finish[]) {
     if (!palette[finish].includes(color)) continue;

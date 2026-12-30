@@ -1,5 +1,9 @@
 import type { MapPoint } from '../flight/simulation';
 import type { CampusFeature } from './maps';
+import { between } from './streets';
+import { CELL_SITE } from './communication-towers';
+import { LS_POOL, poolCover } from './swimming';
+export { LS_POOL };
 import {
   footprintCenter,
   pitched,
@@ -29,16 +33,17 @@ const pale = '#e0ddd3',
 // Parallel roof trusses span the courts. Keep the deck open all the way to
 // the underside of each slope and put columns along the actual eave lines.
 export const LS_COURTS = 25775153;
+export const HS_COURTS = 25848758;
 export const COURTS = new Map([
   // OSM id -> longitudinal edge, spans, eave, rise
   [LS_COURTS, [0, 2, 8.1, 3.1]], // Loyola Schools
   [107394777, [1, 1, 7.4, 2.9]], // Arrupe
-  [25848758, [4, 1, 9.3, 4.5]], // High School
+  [HS_COURTS, [4, 1, 9.3, 4.5]], // High School
   [25775192, [7, 1, 7.8, 3.8]], // Grade School
 ]);
 function covered(feature: CampusFeature, edge: number, bays: number, eave: number, rise: number) {
   const p = feature.points;
-  const roof = foldedRoof(block(p, 'court', 1, eave, '#5e6566', red), rise, edge, bays);
+  const roof = foldedRoof(block(p, 'court', 1, eave, '#bfc4c1', red), rise, edge, bays);
   roof.thickness = 0.32;
   roof.underside = eave - roof.thickness;
   const parts = [roof];
@@ -55,11 +60,6 @@ function covered(feature: CampusFeature, edge: number, bays: number, eave: numbe
     }
   }
   return parts;
-}
-
-export const LS_POOL = 107394760;
-export function poolFrame(points: MapPoint[]) {
-  return frontFrame(points, 11);
 }
 
 function courtyardHalls(f: CampusFeature): BuildingPart[] {
@@ -169,31 +169,53 @@ export function facilityParts(f: CampusFeature): BuildingPart[] {
     front = edge,
   ) => foldedRoof(hall(kind, levels, h, wall, roof, front), rise);
   switch (id) {
+    case CELL_SITE:
+      return [block(p, 'service', 1, f.height!, ivory, zinc)];
     case LS_POOL: {
       const deck = hall('pool', 1, 0.14, concrete, '#d7cbb2');
       const room = block(p.slice(3, 11), 'service', 1, 3.65, ivory, '#657b72');
       // Keep the strip of changing rooms along the far side of the deck.
       deck.points = [...p.slice(0, 4), ...p.slice(10)];
-      return [deck, foldedRoof(room, 0.8)];
+      return [deck, foldedRoof(room, 0.8), ...poolCover(p)];
     }
     case 25850724: {
-      // Field elevation: low western return, tall stair bay and long
-      // laboratory with two barrel shutters above the observation room.
-      const west = block([p[0], p[1], p[6], p[7]], 'observatory', 3, 10.6, ivory, pale);
-      const main = block([p[1], p[2], p[5], p[6]], 'observatory', 3, 10.9, ivory, pale, [
-        0,
-        'Manila Observatory',
+      // From the field, three shallow gables cap the wide west return.
+      // The long laboratory ends in a flat, stepped terrace above the
+      // brick bays. Make both cuts on the original surveyed wall lines.
+      const westEnd = between(p[1], p[2], 20.55 / 87.96);
+      const south = between(p[1], p[2], 74.7 / 87.96);
+      const north = between(p[6], p[5], 54.15 / 72.53);
+      const west = block([p[0], p[1], westEnd, p[6], p[7]], 'observatory', 3, 13.65, ivory, pale);
+      const main = block([westEnd, south, north, p[6]], 'observatory', 4, 14, ivory, pale, [
+        2,
+        f.name,
       ]);
-      const frame = frontFrame(main.points, 0);
-      const tower = block(rectangle(frame, -14, 6.15, 13, 9.1), 'crown', 1, 14.4, ivory, pale);
-      tower.underside = main.height;
-      const shutters = [1.8, 8.75].map((u) => {
-        const cover = block(rectangle(frame, u, 5.6, 6.9, 8.6), 'crown', 1, 12.3, pale, '#f4f4ef');
-        cover.underside = main.height;
-        return foldedRoof(cover, 3.7, 1, 1, true);
-      });
-      const end = block(p.slice(2, 6), 'observatory', 3, 10.9, brick, zinc);
-      return [west, main, end, tower, ...shutters, ...portico(main, 10.5, 4, 3.75, -22)];
+      const east = block([south, ...p.slice(2, 6), north], 'observatory', 4, 14, brick, zinc);
+      const parts = [foldedRoof(west, 1.05, 0, 3), foldedRoof(main, 1.16, 0), east];
+      // Leave the terrace flyable inside its low parapet.
+      for (let i = 0; i < east.points.length - 1; i++) {
+        const frame = frontFrame(east.points, i);
+        const parapet = block(
+          rectangle(frame, 0, 0.15, frame.span, 0.24),
+          'crown',
+          1,
+          14.64,
+          brick,
+          ivory,
+        );
+        parapet.underside = east.height;
+        const rail = block(
+          rectangle(frame, 0, 0.15, frame.span, 0.06),
+          'crown',
+          1,
+          15.16,
+          ivory,
+          ivory,
+        );
+        rail.underside = 15.1;
+        parts.push(parapet, rail);
+      }
+      return parts;
     }
     case 496027115:
       return [radioDome(p)];

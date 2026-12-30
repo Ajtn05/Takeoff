@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { campusSurface, scannedMaterial, SOLAR, weatheredRoof } from './campus-surfaces';
+import {
+  campusSurface,
+  roofFinish,
+  scannedMaterial,
+  SOLAR,
+  weatheredRoof,
+} from './campus-surfaces';
 import { residenceMaterial } from './residence-materials';
 import { facadeCanvas, facadeTexture, roomLighting } from './facade-lighting';
 import { nightEmission } from './night-lighting';
@@ -43,8 +49,40 @@ export function campusMaterial(
   const scan = scannedMaterial(color);
   if (scan) return scan;
   const map = campusSurface(color);
-  if (map && color !== SOLAR)
-    return new THREE.MeshLambertMaterial({ color: weatheredRoof[color] ?? color, map });
+  if (map && color !== SOLAR) {
+    const finish = new THREE.MeshLambertMaterial({ color: weatheredRoof[color] ?? color, map });
+    if (roofFinish(map)) {
+      finish.customProgramCacheKey = () => 'standing-seam-roof';
+      finish.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <map_fragment>',
+            `
+          #include <map_fragment>
+          // The second, larger scale carries uneven sun bleaching from
+          // one sheet to the next without repeating the fastener pattern.
+          float bleach=texture2D(map,vMapUv*vec2(.319,.082)+.354).r;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.56,.458,.345),.12*smoothstep(.56,.94,bleach));
+        `,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `
+          #include <normal_fragment_maps>
+          // Corrugations run downhill. Filter the narrow ridges down to
+          // the scanned tint as soon as they fall below a pixel.
+          vec2 uvX=dFdx(vMapUv),uvY=dFdy(vMapUv);
+          vec3 ribDir=dFdy(vViewPosition)*uvX.y-dFdx(vViewPosition)*uvY.y;
+          ribDir*=sign(uvX.x*uvY.y-uvY.x*uvX.y)*inversesqrt(max(1.e-20,dot(ribDir,ribDir)));
+          float ribs=vMapUv.x*32.;
+          float roll=sin(6.283185*ribs)*(1.-smoothstep(.08,.45,fwidth(ribs)));
+          normal=normalize(normal+.24*roll*ribDir);
+        `,
+          );
+      };
+    }
+    return finish;
+  }
   const glass = ['#486873', '#365c70', '#284859', '#243e4d', SOLAR].includes(color);
   // Reserve specular environment lookups for glazing and solar panels.
   const material = glass

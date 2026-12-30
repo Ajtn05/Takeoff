@@ -14,6 +14,7 @@ import {
   type CoveredWalk,
 } from '../maps/campus-roads';
 import type { TrainingEnvironment } from './training-environment';
+import { MASTERSON_NORTHBOUND, MASTERSON_TWO_WAY, MASTERSON_JUNCTION } from '../maps/masterson';
 import { DORM_CIRCLE } from '../maps/residences';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from '../maps/landmarks';
 import type { RoadPose } from '../maps/traffic';
@@ -236,6 +237,7 @@ export function buildPaving(environment: TrainingEnvironment) {
   const occupied = new PlantingGrid();
   for (const { pad } of spots) occupied.add([[pad.x, pad.z]], 2.48);
   for (const { point } of environment.map.fixtures!.poles) occupied.add([point], 1.38);
+  for (const pole of environment.map.fixtures!.utility.poles) occupied.add([pole.point], 0.95);
   for (const [x, z] of GYM_PLANTERS) {
     const bed = (r: number): MapPoint[] =>
       Array.from({ length: 12 }, (_, k) => [
@@ -327,6 +329,8 @@ export function buildPaving(environment: TrainingEnvironment) {
     if (f.type === 'steps') color = '#a7a59a';
     if (f.surface === 'gravel') color = '#ac9c81';
     if (f.surface?.startsWith('brick')) color = '#ae7258';
+    if ([287491043, 287491045, 608098333, 338434370, 795991875, 608098351].includes(f.id))
+      color = '#955b46';
     if (f.area) {
       pave(f.points, color, 0.05);
       continue;
@@ -342,9 +346,18 @@ export function buildPaving(environment: TrainingEnvironment) {
     if (f.cycleLane) {
       loopDetail(f, spans, junctions, pave);
       // The direction of each one-way OSM way defines the right-hand lane.
-      for (const side of f.oneway ? [1] : [-1, 1])
-        for (const stripe of roadSpans(f.points, 0.12, side * (width / 2 - 1.35)))
-          pave(stripe, paint, 0.076);
+      const masterson = [MASTERSON_NORTHBOUND, MASTERSON_TWO_WAY, MASTERSON_JUNCTION].includes(
+        f.id,
+      );
+      for (const side of f.oneway ? [1] : [-1, 1]) {
+        if (masterson) {
+          for (const stripe of roadSpans(f.points, 0.102, side * (width / 2 - 0.18)))
+            pave(stripe, paint, 0.078);
+        } else {
+          for (const stripe of roadSpans(f.points, 0.12, side * (width / 2 - 1.35)))
+            pave(stripe, paint, 0.076);
+        }
+      }
     }
     for (const i of f.crossings ?? []) {
       const [x, z] = f.points[i],
@@ -375,6 +388,17 @@ export function buildPaving(environment: TrainingEnvironment) {
       0.068,
     );
   }
+  // Keep-clear box at the Parade Loop turn.
+  const { frame } = environment.map.fixtures!.masterson.north;
+  const corners = [
+    frame.point(-3.44, 19.2),
+    frame.point(3.44, 19.2),
+    frame.point(3.44, 27.1),
+    frame.point(-3.44, 27.1),
+  ];
+  for (const span of roadSpans([...corners, corners[0]], 0.14)) pave(span, '#d4ac50', 0.088);
+  for (let i = 0; i < 2; i++)
+    pave(roadSpans([corners[i], corners[i + 2]], 0.12)[0], '#d4ac50', 0.088);
   aisleParking(environment, pave, park);
   shopParking(environment, pave, park);
   const city = environment.map.surroundings!.data;

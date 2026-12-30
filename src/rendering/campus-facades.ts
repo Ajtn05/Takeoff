@@ -399,23 +399,49 @@ export function buildFacades(
       if (name) entry(mid, name, 6.4, 3.72);
       continue;
     }
-    if (kind === 'observatory' && name) {
-      // Thin ribbon windows flank the four-storey bay facing the lawn.
-      for (let f = 0; f < 3; f++) {
-        const y = level * (f + 0.53);
-        window(mid, y, length - 0.8, level * 0.48, JALOUSIE);
-        band(y + level * 0.28, 0.14, 0.6);
-        band(y - level * 0.25, 0.12, 0.38);
+    if (kind === 'observatory') {
+      // The lawn side has slim sunshades over the laboratory windows.
+      // The recessed galleries and brick screens face the drive instead.
+      if (floors === 3 && i === 0) {
+        band(h - 3.57, 0.17, 1.04);
+        window(mid, h - 1.82, length * 0.74, 1.04, JALOUSIE);
+        for (let j = 0; j < 12; j++) {
+          const u = ((j + 0.5) * length) / 12;
+          window(u, (h - 3.95) / 2, 0.56, h - 4.42, SASH);
+          panel(0.17, h - 3.64, 0.74, cream, u - 0.49, (h - 3.64) / 2);
+        }
+        continue;
       }
-      const u = mid - 14;
-      panel(13, 14.4, 0.7, cream, u, 7.2);
-      panel(3.4, 13.6, 0.18, '#744238', u - 4.44, 7.2, 0.78);
-      for (let f = 0; f < 4; f++) {
-        window(u + 1.76, 1.78 + 3.56 * f, 8.57, 2.95, CLASSROOM, 0.73);
-        panel(9.2, 0.23, 1.18, cream, u + 1.76, 3.43 + f * 3.56);
+      const terrace = model.color === brick;
+      const bays = Math.max(1, Math.round(length / (floors === 3 ? 6.86 : 4.5)));
+      const w = length / bays;
+      const stair = name ? Math.floor(bays * 0.57) : -1;
+      for (let j = 0; j < bays; j++) {
+        const u = (j + 0.5) * w;
+        if (j === stair) {
+          panel(w, h, 0.93, '#c8caca', u, h / 2);
+          lettering(name!, w - 0.16, 0.6, at(u, h - 1.72, 0.95), yaw, draw);
+          continue;
+        }
+        for (let f = 0; f < floors; f++) {
+          const y = f * level;
+          if (name && f) {
+            window(u, y + level * 0.52, w - 0.3, level * 0.92, CLASSROOM);
+            panel(w - 0.28, 0.92, 0.14, brick, u, y + 0.51, 0.66);
+            panel(w, 0.11, 0.2, cream, u, y + 1.02, 0.66);
+          } else {
+            const high = !f || terrace ? 1.27 : level * 0.49;
+            window(u, y + level * 0.61, w - 0.46, high, JALOUSIE);
+          }
+          if (f) panel(w - 0.08, 0.14, name ? 1 : 0.71, cream, u, y);
+        }
       }
-      for (let j = 0; j < 5; j++) panel(0.26, 14.1, 0.56, cream, u - 2.59 + j * 2.18, 7.1, 0.95);
-      entry(mid - 22, name, 8);
+      for (let j = 0; j <= bays; j++) panel(0.32, h, 0.76, cream, j * w, h / 2);
+      if (terrace) {
+        const posts = Math.ceil(length / 2.6);
+        for (let j = 0; j <= posts; j++)
+          panel(0.067, 0.51, 0.067, cream, (j * length) / posts, h + 0.88, -0.15);
+      }
       continue;
     }
     if (kind === 'library') {
@@ -659,14 +685,10 @@ export function buildFacades(
     if (length < 4.2) continue;
     const som = kind === 'som',
       science = kind === 'science',
-      obs = kind === 'observatory',
       lab = kind === 'laboratory',
       school = kind === 'school' || kind === 'grade',
       gallery = ['mvp', 'gallery', 'delaCosta', 'faura', 'leong', 'social', 'ricci'].includes(kind);
-    const bays = Math.max(
-      1,
-      Math.round(length / (obs ? 3.7 : science ? 6.1 : som ? 5.4 : school ? 5.9 : 4.8)),
-    );
+    const bays = Math.max(1, Math.round(length / (science ? 6.1 : som ? 5.4 : school ? 5.9 : 4.8)));
     const step = (length - 0.52) / bays;
     const spacing = (j: number) => 0.26 + j * step;
     if (kind === 'ricci' && length < 18) {
@@ -689,18 +711,11 @@ export function buildFacades(
     } else {
       for (let f = 0; f < floors; f++) {
         const y = f * level;
-        const arcade = !underside && !f && (gallery || science || som || school || obs);
+        const arcade = !underside && !f && (gallery || science || som || school);
         const high =
-          level *
-          (arcade ? 0.82 : som || kind === 'leong' ? 0.71 : science ? 0.42 : obs ? 0.64 : 0.52);
+          level * (arcade ? 0.82 : som || kind === 'leong' ? 0.71 : science ? 0.42 : 0.52);
         const center = y + (arcade ? high / 2 : level * 0.565);
-        const color = arcade
-          ? CLASSROOM
-          : science || school || obs
-            ? JALOUSIE
-            : lab
-              ? SASH
-              : CLASSROOM;
+        const color = arcade ? CLASSROOM : science || school ? JALOUSIE : lab ? SASH : CLASSROOM;
         const fascia = kind === 'faura' || kind === 'delaCosta' ? 1.07 : gallery ? 0.73 : 0.29;
         if (f || underside) band(y + fascia * 0.31, fascia, gallery ? 0.54 : 0.38);
         if (kind === 'grade') band(y + 0.53, 1.05, 0.11, brick);
@@ -716,7 +731,7 @@ export function buildFacades(
       }
       const pier = som || kind === 'mvp' || kind === 'ricci' ? '#ad5844' : cream;
       for (let j = 0; j <= bays; j++) {
-        const w = som ? Math.min(1.2, step * 0.23) : lab ? 0.51 : obs ? 0.19 : 0.31;
+        const w = som ? Math.min(1.2, step * 0.23) : lab ? 0.51 : 0.31;
         const ph = som ? h - level : h - 0.2;
         panel(w, ph, lab ? 0.76 : 0.46, pier, spacing(j), ph / 2);
         if (som) panel(0.28, level, 0.35, cream, spacing(j), ph + level / 2);

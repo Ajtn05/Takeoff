@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import type { TrainingMap } from '../maps/maps';
+import { LS_POOL, POOL_LIGHTS } from '../maps/swimming';
+import { frontFrame } from '../maps/campus-architecture';
 import { lampReach } from '../maps/campus-fixtures';
 import { campusRoadWidth, COLLEGE_APPROACHES, DORM_PATHS, SEC_LINKS } from '../maps/campus-roads';
 import type { MapPoint } from '../flight/simulation';
+import { campusTextures } from './campus-textures';
+import { walkLights } from '../maps/campus-roads';
 import { noiseTile } from './noise';
 
 const SIZE = 2048;
@@ -49,12 +53,23 @@ function illuminate(pixels: Uint8Array, map: TrainingMap) {
   }
 
   for (const {
+    light: [x, , z],
+  } of map.fixtures!.rafters)
+    pool(x, z, 0, 1, 11, 11, 22, 119);
+  for (const walk of map.walks ?? [])
+    for (const [x, z] of walkLights(walk)) pool(x, z, 0, 1, 5.35, 5.35, 86, 58);
+  const covered = map.data!.features.find((f) => f.id === LS_POOL);
+  if (covered) {
+    const frame = frontFrame(covered.points, 11);
+    for (const [u, d] of POOL_LIGHTS) pool(...frame.point(u, d), 0, 1, 8, 8, 12, 114);
+  }
+  for (const {
     point: [x, z],
     yaw,
     height,
     type,
   } of map.fixtures!.poles) {
-    const stadium = type === 'stadium';
+    const stadium = type === 'stadium' || type === 'field';
     const main = type === 'avenue' || type === 'median' || type === 'arterial';
     const dx = Math.sin(yaw),
       dz = Math.cos(yaw);
@@ -227,12 +242,22 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
   const night = { value: 0 };
   const trees = { value: visible ? 1 : 0 };
   const materials = new Map<THREE.Material, THREE.Material>();
+  const walls = new Map<THREE.Material, THREE.Material>();
   const wallHeights = new Map<THREE.BufferAttribute, THREE.BufferAttribute>();
   parent.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const vehicle = object.userData.roadVehicle;
     const original = object.material as THREE.Material;
-    const facade = original.userData?.streetFacade;
+    const finish = (original as THREE.MeshLambertMaterial).map;
+    const masonry =
+      !object.userData.ground &&
+      !(object instanceof THREE.InstancedMesh) &&
+      !vehicle &&
+      finish &&
+      (finish === campusTextures.plaster ||
+        finish === campusTextures.brick ||
+        finish === campusTextures.concrete);
+    const facade = original.userData?.streetFacade || masonry;
     if (!object.userData.ground && !vehicle && !facade) return;
     if (facade) {
       // Near and far meshes share the position buffer. Store relative height
@@ -248,7 +273,9 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
       }
       object.geometry.setAttribute('aboveStreet', heights);
     }
-    let material = materials.get(original);
+    // A single concrete finish can occur in both the sidewalk and a wall.
+    const cache = facade ? walls : materials;
+    let material = cache.get(original);
     if (!material) {
       // Some paint colours are also used on walls and other maps. Only
       // the selected batches should sample the plan-view texture.
@@ -256,7 +283,14 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
       const compile = original.onBeforeCompile;
       const key = original.customProgramCacheKey();
       material.customProgramCacheKey = () =>
-        key + (vehicle ? ':street-light' : facade ? ':wall-light' : ':ground-shade');
+        key +
+        (vehicle
+          ? ':street-light'
+          : masonry
+            ? ':masonry-light'
+            : facade
+              ? ':wall-light'
+              : ':ground-shade');
       material.onBeforeCompile = (shader, renderer) => {
         compile.call(original, shader, renderer);
         shader.uniforms.coverage = { value: texture };
@@ -284,6 +318,39 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
               totalEmissiveRadiance += wallLight.y * diffuseColor.rgb *
                 (skyFill + .49 * bounce * streetLight());`,
             );
+          if (masonry) {
+            shader.uniforms.soil = { value: soil };
+            shader.uniforms.treeCover = trees;
+            shader.vertexShader =
+              'varying vec3 masonryPos;\n' +
+              shader.vertexShader.replace(
+                '#include <begin_vertex>',
+                `
+              #include <begin_vertex>
+              masonryPos=vec3(dot(position.xz,vec2(normal.z,-normal.x)),position.y,dot(position.xz,normal.xz));
+            `,
+              );
+            shader.fragmentShader =
+              'uniform sampler2D soil; uniform float treeCover; varying vec3 masonryPos;\n' +
+              shader.fragmentShader.replace(
+                '#include <color_fragment>',
+                `
+              #include <color_fragment>
+              // Rain leaves vertical traces on the render. Ground splash,
+              // damp and tree shade build up at the foot of each facade.
+              vec2 uvWall=masonryPos.xy+vec2(.37,.53)*masonryPos.z;
+              float wash=texture2D(soil,uvWall*vec2(.047,.011)).r;
+              float drips=texture2D(soil,uvWall*vec2(.35,.021)).r;
+              float damp=1.-smoothstep(-.22,.28+wash*1.35,wallLight.x);
+              float age=smoothstep(.44,.94,.61*drips+.47*wash);
+              float crown=treeCover*texture2D(coverage,(lampUv-.5)*${LIGHT_SPAN / SIZE}+vec2(${LIGHT_CENTER_X / SIZE + 0.5},.5)).g;
+              float contact=1.-smoothstep(-.16,2.75,wallLight.x);
+              vec3 patina=vec3(1.)-age*vec3(.19,.17,.13)-damp*vec3(.33,.28,.30);
+              patina*=1.-.22*contact-.47*crown*(1.-smoothstep(3.,15.,wallLight.x));
+              diffuseColor.rgb*=mix(vec3(1.),patina,wallLight.y);
+            `,
+              );
+          }
           return;
         }
         if (vehicle) {
@@ -305,7 +372,7 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
           return;
         }
         shader.uniforms.treeCover = trees;
-        if (original.userData.turf) {
+        if (original.userData.turf || original.userData.playingSurface) {
           shader.uniforms.soil = { value: soil };
           shader.fragmentShader = 'uniform sampler2D soil;\n' + shader.fragmentShader;
         }
@@ -337,7 +404,7 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
           `,
           );
       };
-      materials.set(original, material);
+      cache.set(original, material);
     }
     object.material = material;
     object.userData.ownedMaterial = true;

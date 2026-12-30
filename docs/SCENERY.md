@@ -22,7 +22,7 @@ The [northbound avenue photograph](<https://commons.wikimedia.org/wiki/File:Kati
 
 ![A chrome jeepney on Katipunan](images/ateneo-jeepney.webp)
 
-Look east across the trees for **Moro Lorenzo Field**. Six floodlight towers stand outside the blue running track. The goals, corner flags, fence runs and pitch markings share a single rotated coordinate system, so they line up even on sloping terrain. The floodlights come on as daylight fades.
+Look east across the trees for **Moro Lorenzo Field**. Six floodlight towers, stepped bleachers and a scoreboard stand outside the eight-lane 400 m blue running track, alongside Ocampo Field, the High School oval, tennis courts, the roofed Loyola Schools swimming pool, the open Grade School pool and the covered basketball courts. The sports surfaces are leveled in the shared terrain and their goals, nets, hoops, roof trusses and floodlights share collision geometry. The floodlights and court lights come on as daylight fades.
 
 ![Pitch, track, goal nets and floodlights](images/ateneo-moro-lorenzo.webp)
 
@@ -64,7 +64,7 @@ The sculpture is a [procedural model](../src/rendering/sacred-heart.ts) guided b
 
 ## Flight and rendering
 
-- The statue, parked e-jeep, shelter steps, benches, posts, roofs, hanging signs and route maps, fences, goals, light towers and the modeled section of [overhead cables](https://www.openstreetmap.org/way/1171329391) have collision geometry. Moving traffic and the other parked cars are scenery. The cable positions between supports and all wire heights are estimates.
+- The statue, parked e-jeep, shelter steps, benches, posts, roofs, hanging signs and route maps, Father Masterson Drive direction gantries, electrical cabinets and cones, fences, goals, nets, hoops, roof trusses, light towers, Manila Observatory communications towers and the modeled Katipunan overhead power poles and cables have collision geometry. Moving traffic and the other parked cars are scenery. Wire heights, cable sags and the eastern distribution pole positions are estimates.
 - **Campus trees** controls the acacia, narra, mast tree, palm and shrub models together with their collisions. Toggling it also switches the ground shade and reflections. **Low graphics** disables the sun shadow maps and caps display resolution.
 - Surrounding [neighborhood buildings](../src/rendering/surroundings.ts) share a procedural [facade atlas and roof sheets](../src/rendering/district-textures.ts). Houses, walk-ups and low commercial blocks use gable, hip or pyramid metal roofs when a convex footprint and mapped height fit the slope; apartments, larger plans and irregular footprints use flat roofs with concrete copings. Walls stop at the eave and sample facade rows for their building type. Roof vertices never exceed the collision top, and distant cells draw roofs plus walls of buildings whose collision span is at least 12 m.
 - The [morning sky](../src/rendering/sky.ts) combines a cloudy panorama with three eastern ridgelines derived from [SRTM terrain data](https://registry.opendata.aws/terrain-tiles/). The [shadow renderer](../src/rendering/campus-shadows.ts) saves a district-wide map for distant roofs and foliage. Within 100 m of the aircraft, it caches more detailed shadows and refreshes them after 20 m of travel. Aircraft and vehicle shadows update separately. A soft cloud pattern modulates direct light. The lighting follows the selected time of day.

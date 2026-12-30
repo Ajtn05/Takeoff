@@ -162,3 +162,29 @@ export function rectangle(
     point(u - w / 2, depth + d / 2),
   ];
 }
+
+export type Member = { a: Vertex; b: Vertex; radius: number };
+// Clip a sloping member to the height swept by the rotors before finding
+// its nearest horizontal point. The open space between the legs stays open.
+export function touchesMember(
+  { a, b, radius }: Member,
+  x: number,
+  y: number,
+  z: number,
+  r: number,
+  hh: number,
+) {
+  const bottom = y - hh - radius,
+    top = y + hh + radius;
+  if (bottom > b[1] || top < a[1]) return false;
+  const dx = b[0] - a[0],
+    dy = b[1] - a[1],
+    dz = b[2] - a[2];
+  const low = dy ? Math.max(0, (bottom - a[1]) / dy) : 0;
+  const high = dy ? Math.min(1, (top - a[1]) / dy) : 1;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq
+    ? Math.max(low, Math.min(high, ((x - a[0]) * dx + (z - a[2]) * dz) / lengthSq))
+    : 0;
+  return (x - a[0] - dx * t) ** 2 + (z - a[2] - dz * t) ** 2 < (r + radius) ** 2;
+}

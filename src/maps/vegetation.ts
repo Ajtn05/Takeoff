@@ -9,6 +9,7 @@ import {
   redBrickRoad,
   SEC_LINKS,
 } from './campus-roads';
+import { footballEnds, MORO_LORENZO, trackOutline, TRACK_EDGE } from './athletics';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from './landmarks';
 import { BLUE_FRONT } from './katipunan';
 import { POP_APRON, STATIONS, VENUE_BEDS } from './katipunan-venues';
@@ -234,16 +235,6 @@ const OPEN_LAWNS: MapPoint[][] = [
     [-24.6, -54.9],
   ],
   [
-    [-416, 239],
-    [-326, 238],
-    [-306, 272],
-    [-309, 370],
-    [-325, 393],
-    [-407, 391],
-    [-422, 367],
-    [-423, 271],
-  ],
-  [
     [-132, 438],
     [19, 440],
     [23, 483],
@@ -428,7 +419,11 @@ function campusGrid(data: CampusData, setback: number) {
   // A mirrored outline can recede slightly from a mapped corner. Keep
   // trunks clear of both the source footprint and projecting model parts.
   const grid = new PlantingGrid();
+  for (const p of data.communicationTowers) grid.add([p], 11);
   for (const f of data.features) {
+    if (f.id === MORO_LORENZO) grid.add(trackOutline(f.points, TRACK_EDGE), 7);
+    if (f.kind === 'pitch' && f.type === 'soccer')
+      for (const end of footballEnds(f)) grid.add([end.point(0, 1)], 11);
     if (f.kind === 'building') {
       grid.add(f.points, setback);
       for (const part of buildingParts(f))
@@ -438,6 +433,8 @@ function campusGrid(data: CampusData, setback: number) {
     if (f.kind === 'parking' || f.area) grid.add(f.points, 1.2);
     if (
       f.kind === 'pitch' ||
+      f.kind === 'pool' ||
+      f.kind === 'track' ||
       ['Science Education Complex Field', 'Matteo Field', 'Cervini Field'].includes(f.name)
     )
       grid.add(f.points, 5);
@@ -744,6 +741,7 @@ export function roadsidePlanting(
   for (const path of approaches) reserved.road(path, 6);
   for (const s of fixtures.shelters) reserved.add(s.footprint, 1.6);
   for (const { point } of fixtures.poles) reserved.add([point], 1.1);
+  for (const pole of fixtures.utility.poles) reserved.add([pole.point], 2);
   for (const deck of city.decks) if (!deck.street) reserved.add(deck.obstacle.footprint!, 2.2);
   for (const { street, spans } of city.paths) {
     if (!street.avenue) reserved.road(street.points, street.width / 2 + 1.2);

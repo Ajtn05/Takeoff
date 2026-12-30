@@ -47,8 +47,10 @@ def feature_kind(tags):
         return 'parking'
     if 'highway' in tags:
         return 'road'
-    if tags.get('leisure') == 'pitch':
-        return 'pitch'
+    if tags.get('leisure') in ('pitch', 'track'):
+        return tags['leisure']
+    if tags.get('leisure') == 'swimming_pool':
+        return 'pool'
     if (
         tags.get('landuse') == 'forest'
         or (tags.get('landuse') == 'greenfield' and tags.get('name') == 'Cervini Field')
@@ -95,6 +97,29 @@ def convert_campus(area, boundary, retrieved):
         return point_inside_boundary(node['lon'], node['lat'], coordinates)
 
     ways = {e['id']: e for e in area['elements'] if e['type'] == 'way'}
+    # The map extract also carries the full connected ways crossing the
+    # avenue. Keep the supports in and just outside the flight area, never
+    # joining segments across a missing or out-of-bounds node.
+    power_lines = []
+    for way in ways.values():
+        if way.get('tags', {}).get('power') != 'line':
+            continue
+        run = []
+        for ref in [*way['nodes'], None]:
+            node = nodes.get(ref)
+            if node:
+                x, z = project(node)
+                if -1040 < x < 1800 and -1155 < z < 1155:
+                    tags = node.get('tags', {})
+                    kind = 'pole'
+                    if tags.get('power') == 'tower':
+                        kind = 'frame' if tags.get('design') == 'h-frame' else 'lattice'
+                    run.append({'id': ref, 'point': [x, z], 'kind': kind})
+                    continue
+            if len(run) >= 2:
+                power_lines.append({'id': way['id'], 'supports': run})
+            run = []
+
     features = []
     for element in area['elements']:
         tags = element.get('tags', {})
@@ -146,6 +171,8 @@ def convert_campus(area, boundary, retrieved):
             feature['height'] = building_height(tags)
             feature['heightEstimated'] = 'height' not in tags
             feature['type'] = tags['building']
+        elif kind in ('pitch', 'track', 'pool') and 'sport' in tags:
+            feature['type'] = tags['sport']
         elif kind == 'road':
             # The Katipunan footbridges cross the campus boundary. Their
             # elevated decks and both stair landings belong to the street map.
@@ -188,6 +215,14 @@ def convert_campus(area, boundary, retrieved):
         'metersPerDegree': scale,
         'boundary': [project(nodes[node]) for node in outline['nodes'][:-1]],
         'features': features,
+        'powerLines': power_lines,
+        'communicationTowers': [
+            project(element)
+            for element in area['elements']
+            if element['type'] == 'node'
+            and element.get('tags', {}).get('tower:type') == 'communication'
+            and inside(element)
+        ],
         'trees': [
             project(element)
             for element in area['elements']

@@ -7,7 +7,7 @@ import type { TrainingEnvironment } from './training-environment';
 
 // Central differences of a periodic height field make the ripples filter to
 // a flat surface at altitude. Keep low-frequency sediment and grain in BA.
-function rippleTexture() {
+export function rippleTexture() {
   const n = 256;
   const height = noiseTile(n, [1, 0.7, 0.45, 0.34, 0.14, 0.06], 786);
   const grain = noiseTile(n, [22, 18, 19, 22, 30, 32, 34], 104);

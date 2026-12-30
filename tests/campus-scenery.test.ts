@@ -400,7 +400,9 @@ test('the gym shuttle follows the bay grade and leaves the drive and shelter ent
 });
 
 test('overhead wire collisions follow the sag and leave room between runs', () => {
-  const { cables } = map.fixtures!.utility;
+  const { poles, cables } = map.fixtures!.utility;
+  assert.ok(poles.filter((p) => p.kind !== 'distribution').length >= 50);
+  assert.ok(poles.filter((p) => p.kind === 'distribution').length >= 10);
   assert.ok(cables.length > 0);
   const hit = (x: number, y: number, z: number) =>
     findObstacle(map.obstaclesWithoutTrees!, { x, y, z }, DRONE_ENVELOPE, 0)?.name;
@@ -411,6 +413,34 @@ test('overhead wire collisions follow the sag and leave room between runs', () =
     assert.equal(hit(x, y, z), 'overhead cable', [x, y, z].join(', '));
     assert.notEqual(hit(x, y - 0.9, z), 'overhead cable');
     assert.notEqual(hit(x, y + 0.9, z), 'overhead cable');
+  }
+});
+
+test('Father Masterson Drive gantries leave traffic clearance below the signs and protect posts, cabinets and cones', () => {
+  const { north, south, cabinets, cones } = map.fixtures!.masterson;
+  for (const obstacles of [map.obstacles, map.obstaclesWithoutTrees!]) {
+    const hit = ([x, z]: MapPoint, y: number) =>
+      findObstacle(obstacles, { x, y, z }, DRONE_ENVELOPE, 0)?.name;
+    for (const gantry of [north, south]) {
+      const center = gantry.frame.point(0, 0);
+      assert.equal(hit(center, gantry.base + 2.5), undefined);
+      assert.equal(hit(center, gantry.bottom + 0.7), 'direction sign');
+      assert.equal(hit(center, gantry.bottom + 2.2), undefined);
+      for (const { u, y } of gantry.supports)
+        assert.equal(hit(gantry.frame.point(u, 0), y + 2), 'sign post');
+    }
+    assert.equal(cabinets.length, 2);
+    for (const p of cabinets) {
+      const y = map.ground(...p);
+      assert.equal(hit(p, y + 0.9), 'electrical cabinet');
+      assert.equal(hit(p, y + 2.3), undefined);
+    }
+    assert.equal(cones.length, 5);
+    for (const p of cones) {
+      const y = map.ground(...p);
+      assert.equal(hit(p, y + 0.4), 'traffic cone');
+      assert.equal(hit(p, y + 1.3), undefined);
+    }
   }
 });
 

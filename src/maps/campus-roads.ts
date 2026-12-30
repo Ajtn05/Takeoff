@@ -113,6 +113,12 @@ export const SEC_LINKS = [
   ),
 ];
 
+// Compact light collars near the tops of alternating walkway posts.
+// Share the positions with the nighttime pavement illumination.
+export function walkLights(walk: CoveredWalk) {
+  return walk.posts.filter((_, index) => index % 2 === 0);
+}
+
 export interface CoveredWalk {
   name: string;
   roofs: MapPoint[][];

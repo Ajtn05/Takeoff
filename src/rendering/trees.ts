@@ -46,6 +46,7 @@ export function buildCampusTrees(
   parent: THREE.Object3D,
   material: (color: string) => THREE.Material,
   textures: Pick<typeof campusTextures, 'acacia' | 'leaves' | 'palm'> = campusTextures,
+  windTime?: THREE.Uniform<number>,
 ): THREE.Group {
   const forest = new THREE.Group();
   forest.name = 'Loyola Heights and Marikina trees';
@@ -102,6 +103,12 @@ export function buildCampusTrees(
     alphaTest: 0.34,
     side: THREE.DoubleSide,
   });
+  if (windTime) {
+    palmMaterial.customProgramCacheKey = () => 'campus-fronds';
+    palmMaterial.onBeforeCompile = (shader) => {
+      breeze(shader, windTime, 'length(position.xz)');
+    };
+  }
   function foliageMaterial(map?: THREE.Texture) {
     const crownMaterial = new THREE.MeshLambertMaterial({
       map: map ?? null,
@@ -113,17 +120,19 @@ export function buildCampusTrees(
     if (!map) return crownMaterial;
     // Each spray is lit as part of the crown volume on either side, so
     // orbiting past its edge doesn't abruptly turn a sunlit spray dark.
-    crownMaterial.customProgramCacheKey = () => 'campus-crown';
+    crownMaterial.customProgramCacheKey = () => (windTime ? 'campus-crown-breeze' : 'campus-crown');
     crownMaterial.onBeforeCompile = (shader) => {
+      if (windTime)
+        breeze(shader, windTime, 'max(.0, .25 + .6*position.y + .24*length(position.xz))');
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           /* glsl */ `
       // Bias the leaf mip slightly finer so adjacent sprays still show
       // separate leaflets in the aerial view.
-      diffuseColor *= texture2D(map, vMapUv, -.78);
+      diffuseColor *= texture2D(map, vMapUv, ${windTime ? '-.41' : '-.78'});
       float luma = dot(diffuseColor.rgb, vec3(0.24, 0.68, 0.08));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luma), 0.18);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luma), ${windTime ? '.315' : '.18'});
     `,
         )
         .replace(
@@ -134,7 +143,17 @@ export function buildCampusTrees(
           '#include <opaque_fragment>',
           /* glsl */ `
       // Colour transmitted through the thin leaflets in shaded branches.
-      outgoingLight += diffuseColor.rgb * vec3(.112, .145, .103) * smoothstep(.018, .21, luma);
+      ${
+        windTime
+          ? `// Sun through the leaf clusters, strongest looking into the light.
+      #if NUM_DIR_LIGHTS > 0
+        vec3 sun = directionalLights[0].direction;
+        float facing = saturate(dot(sun, -normalize(vViewPosition)));
+        float through = (.073 + .29 * pow(facing, 4.)) * smoothstep(.008,.23,luma);
+        outgoingLight += diffuseColor.rgb * vec3(1.21,1.,.61) * directionalLights[0].color * through;
+      #endif`
+          : 'outgoingLight += diffuseColor.rgb * vec3(.112, .145, .103) * smoothstep(.018, .21, luma);'
+      }
       #include <opaque_fragment>
     `,
         );
@@ -143,13 +162,23 @@ export function buildCampusTrees(
   }
   const crownMaterial = foliageMaterial(textures.leaves);
   const rainMaterial = textures.acacia ? foliageMaterial(textures.acacia) : crownMaterial;
-  const shades = [
-    [0.34, 0.55, 0.82],
-    [0.55, 0.68, 0.79],
-    [0.69, 0.79, 0.87],
-    [0.38, 0.46, 0.77],
-    [0.91, 0.85, 0.68],
-  ].map(([r, g, b]) => new THREE.Color(r, g, b));
+  const shades = (
+    windTime
+      ? [
+          [0.54, 0.56, 0.6],
+          [0.69, 0.64, 0.52],
+          [0.76, 0.77, 0.61],
+          [0.43, 0.47, 0.5],
+          [0.85, 0.76, 0.5],
+        ]
+      : [
+          [0.34, 0.55, 0.82],
+          [0.55, 0.68, 0.79],
+          [0.69, 0.79, 0.87],
+          [0.38, 0.46, 0.77],
+          [0.91, 0.85, 0.68],
+        ]
+  ).map(([r, g, b]) => new THREE.Color(r, g, b));
   const tint = new THREE.Color();
   // Local instance batches let rendering, shadows and camera rays skip distant groves.
   for (const patch of trunkPatches.values()) {
@@ -176,6 +205,12 @@ export function buildCampusTrees(
       scale.set(limb.bottomRadius, length + limb.bottomRadius * 0.94, limb.bottomRadius);
       matrix.compose(position, rotation, scale);
       trunks.setMatrixAt(i, matrix);
+      if (windTime) {
+        // The underside of the canopy shades the upper bark. Trunks
+        // pick up a slightly warmer, irregular tone than the branches.
+        const value = 0.77 + 0.16 * Math.sin(limb.from[0] * 7.3 + limb.from[2]);
+        trunks.setColorAt(i, tint.setRGB(value, value * 0.94, value * 0.82));
+      }
     });
     trunks.computeBoundingBox();
     trunks.computeBoundingSphere();
@@ -242,6 +277,30 @@ export function buildCampusTrees(
     forest.add(canopy);
   }
   return forest;
+}
+
+// Coherent gusts travel across the grove. Displace only the outer
+// leaflets, keeping the cached shadow silhouette within a few centimetres.
+function breeze(
+  shader: THREE.WebGLProgramParametersWithUniforms,
+  time: THREE.Uniform<number>,
+  weight: string,
+) {
+  shader.uniforms.windTime = time;
+  shader.vertexShader =
+    'uniform float windTime;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      /* glsl */ `
+      #include <begin_vertex>
+      vec2 centre = instanceMatrix[3].xz;
+      float wave = dot(centre, vec2(.128, .084)) - windTime * 1.57;
+      float flutter = dot(centre, vec2(.513, -.329)) + windTime * 3.8 + position.x * 2.9;
+      float bend = (${weight}) * (.010 * sin(wave) + .004 * sin(flutter));
+      transformed.xz += bend * normalize(vec2(instanceMatrix[0].x, instanceMatrix[2].x));
+      transformed.y += bend * .56;
+    `,
+    );
 }
 
 // Ten overlapping, fixed sprays occupy each ellipsoidal lobe. The folded

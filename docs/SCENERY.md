@@ -89,8 +89,9 @@ The following sources are available under [Poly Haven's CC0 license](https://pol
 
 ### Generated textures and prompt briefs
 
-Seven textures were created with the built-in image generation tool and converted to WebP. The following briefs summarize the prompts. The renderer adds reflections, shadows and distance filtering.
+Eight textures were created with the built-in image generation tool and converted to WebP. The following briefs summarize the prompts. The renderer adds reflections, shadows and distance filtering.
 
+- [Academic interiors](../src/rendering/textures/academic.webp) — Four unoccupied university interiors in an equal 2 × 2 grid on a wide 2:1 canvas, straight on: a classroom with blue tablet-arm chairs and a chalkboard, a wood-shelved library reading room, a computer lab with rows of monitors, and a study lounge with timber tables, plants and warm sconces.
 - [Billboards](../src/rendering/textures/billboards.webp) — Four edge-to-edge outdoor advertising designs in an equal 2 × 2 grid, straight on. Use a blue high-rise campaign for “Live Up High”, fried chicken and rice on red for “Sarap!”, amber iced coffee for “Kape Tayo!” and a tropical beach for “Tara, Palawan!”.
 - [Broadleaf crown](../src/rendering/textures/canopy.webp) — A dense, round, isolated tropical canopy with a feathery silhouette. Show individual sunlit lime tips, shaded forest-green lower leaves and transparent gaps. Keep the trunk and background out of frame.
 - [Acacia](../src/rendering/textures/acacia.webp) — An isolated Philippine rain-tree branch in diffuse daylight on a transparent square. Arrange six or seven airy clusters of tiny paired oval leaflets on a fan of bipinnate twigs. Keep the slender branching stem at bottom center and all tips in frame.

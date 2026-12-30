@@ -3,16 +3,16 @@ import {
   buildingParts,
   GYM_ID,
   GESU_ID,
-  roofHeight,
   type BuildingPart,
   type RoofFace,
   type Vertex,
 } from '../maps/landmarks';
 import type { CampusFeature, TrainingMap } from '../maps/maps';
 import { buildingBase } from '../maps/residences';
-import { frontFrame, ivory } from '../maps/campus-architecture';
+import { ivory } from '../maps/campus-architecture';
+import { flatRoof, ridgeCaps, roofGeometry, solarArray } from './campus-roofs';
 import { buildFacades } from './campus-facades';
-import { beam, triangleMesh } from './architectural-detail';
+import { beam, mix, triangleMesh } from './architectural-detail';
 import { churchDetail, churchPlaza } from './campus-church';
 import { residenceDetail } from './campus-residences';
 import { sportsDetail } from './campus-sports';
@@ -25,45 +25,32 @@ export type DrawMesh = (
   position: Vertex,
 ) => THREE.Mesh;
 
-// Follow the actual slope of each of the two long roof planes. Narrow gaps
-// expose the red metal roofing between banks of photovoltaic modules.
-function roofDetails(part: BuildingPart, base: number, draw: DrawMesh) {
-  const panels: RoofFace[] = [],
-    ribs: RoofFace[] = [];
-  const lerp = (a: Vertex, b: Vertex, t: number): Vertex => [
-    a[0] + (b[0] - a[0]) * t,
-    0,
-    a[2] + (b[2] - a[2]) * t,
-  ];
+// SEC's paired ribs meet at corresponding stations along each ridge.
+function scienceRibs(part: BuildingPart, base: number, draw: DrawMesh) {
+  const ribs: RoofFace[] = [];
   for (let i = 0; i < part.roof.length - 1; i++) {
     const [a, b, c] = part.roof[i];
     const [start, end, d] = part.roof[i + 1];
     if (start !== c || end !== b) continue;
     const length = Math.hypot(a[0] - b[0], a[2] - b[2]);
     if (length < 22) continue;
-    const point = (u: number, v: number): Vertex => {
-      const [x, , z] = lerp(lerp(a, b, u), lerp(c, d, u), v);
-      return [x, roofHeight(part, x, z) + 0.055, z];
+    // Each hip-to-hip band spans two slightly twisted triangles. Split
+    // each side of the rib where it crosses their shared diagonal b–c.
+    const side = (u: number) => {
+      const low = mix(a, b, u),
+        high = mix(c, d, u);
+      const offset = (p: Vertex) =>
+        (high[0] - low[0]) * (p[2] - low[2]) - (high[2] - low[2]) * (p[0] - low[0]);
+      return [low, mix(b, c, offset(b) / (offset(b) - offset(c))), high];
     };
-    const strip = (target: RoofFace[], u: number, w: number, v: number, h: number) => {
-      const p = point(u, v),
-        q = point(u + w, v),
-        r = point(u + w, v + h),
-        s = point(u, v + h);
-      target.push([p, q, s], [s, q, r]);
-    };
-    if (part.solar) {
-      const columns = Math.round(length / 2.15);
-      for (let col = 1; col < columns - 1; col++)
-        for (let row = 0; row < 3; row++)
-          strip(panels, col / columns, 0.95 / columns, 0.17 + row * 0.25, 0.238);
-    } else if (part.kind === 'science') {
-      const bays = Math.round(length / 6);
-      for (let j = 1; j < bays; j++) strip(ribs, j / bays - 0.11 / length, 0.22 / length, 0, 1);
+    const bays = Math.round(Math.hypot(c[0] - d[0], c[2] - d[2]) / 6);
+    for (let j = 1; j < bays; j++) {
+      const [p, q, r] = side(j / bays - 0.09 / length);
+      const [s, t, u] = side(j / bays + 0.09 / length);
+      ribs.push([p, s, q], [q, s, t], [q, t, r], [r, t, u]);
     }
   }
-  if (panels.length) draw(triangleMesh(panels), '#354357', [0, base, 0]);
-  if (ribs.length) draw(triangleMesh(ribs), '#e8e7df', [0, base, 0]);
+  if (ribs.length) draw(triangleMesh(ribs), '#e8e7df', [0, base + 0.055, 0]);
 }
 
 // Thin trim follows the same eaves as the solid roofs. Keep these in the
@@ -86,25 +73,6 @@ function roofTrim(part: BuildingPart, base: number, draw: DrawMesh) {
       const [x, y, z] = peak[Math.floor(peak.length / 2)];
       beam(draw, base, [x, y, z], [x, y + 0.95, z], 0.074, '#595d5d');
     }
-  }
-  if (kind === 'innovation') {
-    const frame = frontFrame(part.points, part.sign![0]);
-    // Parallel panel banks leave the stepped ends and the central
-    // service aisle clear on the Innovation Wing.
-    const panels: RoofFace[] = [];
-    for (let i = 0; i < 24; i++)
-      for (let j = 0; j < 8; j++) {
-        const u = -24.2 + i * 2.1,
-          d = 1.5 + 2.18 * j + (j >= 4 ? 1.12 : 0);
-        const point = (x: number, z: number) =>
-          frame.vertex(u + x, part.height + 0.09 + z * 0.082, d + z);
-        const a = point(0, 0),
-          b = point(2, 0),
-          c = point(2, 1.92),
-          e = point(0, 1.92);
-        panels.push([a, b, c], [c, e, a]);
-      }
-    draw(triangleMesh(panels), '#354357', [0, base, 0]);
   }
 }
 
@@ -157,6 +125,8 @@ export function buildCampusBuilding(
   if (parts[0].kind === 'residence') residenceDetail(feature, parts, base, detail);
   if (feature.id === LS_POOL || COURTS.has(feature.id)) sportsDetail(feature, base, draw);
   for (const model of parts) {
+    ridgeCaps(model, base, detail);
+    if (model.solar || model.kind === 'innovation') solarArray(model, base, draw);
     if (parts[0].kind !== 'residence') {
       buildFacades(model, parts, base, detail);
       roofTrim(model, base, detail);
@@ -167,7 +137,7 @@ export function buildCampusBuilding(
     if (model.edge || model.kind === 'cupola') {
       if (model.edge)
         draw(profiledWalls(model.edge, lowest - base, model.thickness), model.color, [0, base, 0]);
-      draw(triangleMesh(model.roof), model.roofColor, [0, base, 0]);
+      draw(roofGeometry(model), model.roofColor, [0, base, 0]);
       if (model.thickness) {
         const soffit = triangleMesh(model.roof);
         // Reverse the winding for the underside, keeping the sloping
@@ -197,11 +167,12 @@ export function buildCampusBuilding(
     walls.rotateX(-Math.PI / 2);
     draw(walls, model.color, [0, lowest, 0]);
     if (model.roof.length) {
-      draw(triangleMesh(model.roof), model.roofColor, [0, base, 0]);
-      if (model.solar || model.kind === 'science') roofDetails(model, base, draw);
+      draw(roofGeometry(model), model.roofColor, [0, base, 0]);
+      if (model.kind === 'science') scienceRibs(model, base, draw);
     } else {
       const roof = new THREE.ShapeGeometry(shape);
       roof.rotateX(-Math.PI / 2);
+      flatRoof(roof, model, parts, base, detail);
       draw(roof, model.roofColor, [0, base + model.height + 0.025, 0]);
     }
   }

@@ -4,6 +4,7 @@ import { buildingBase, NORTH, SOUTH } from '../maps/residences';
 import { MORO_LORENZO } from '../maps/campus-fixtures';
 import { buildAthletics } from './athletics';
 import { buildSurroundings } from './surroundings';
+import { applyDistrictGround } from './district-ground';
 import { groundShade } from './campus-shade';
 import { CampusTraffic } from './traffic';
 import { buildCampusFixtures } from './campus-fixtures';
@@ -21,6 +22,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
   const ground = new THREE.Group();
   ground.raycast = createTerrainRaycaster(environment.map.terrain!);
   const interiorMaterial = lawnMaterial(true, false, false);
+  applyDistrictGround(environment.map, interiorMaterial);
   const horizonMaterial = lawnMaterial(true, false, true);
   for (const surface of terrainTiles(environment.map)) {
     const isHorizon = Boolean(surface.userData.horizon);
@@ -98,7 +100,7 @@ export function buildCampus(environment: TrainingEnvironment): void {
         landmark,
         (geometry, color, position, group) => {
           const m = environment.mesh(geometry, color, position, group);
-          if (group === detailGroup) m.castShadow = false;
+          if (group === detailGroup) m.castShadow = castsFacadeShadow(geometry);
           return m;
         },
         detailGroup,
@@ -117,14 +119,18 @@ export function buildCampus(environment: TrainingEnvironment): void {
       environment.group,
       (geometry, color, position, group) => {
         const m = environment.mesh(geometry, color, position, group);
-        if (group === detail) m.castShadow = false;
+        if (group === detail) m.castShadow = castsFacadeShadow(geometry);
         return m;
       },
       detail,
     );
   }
-  environment.forest = buildCampusTrees(environment.map.trees!, environment.group, (color) =>
-    environment.material(color),
+  environment.forest = buildCampusTrees(
+    environment.map.trees!,
+    environment.group,
+    (color) => environment.material(color),
+    undefined,
+    environment.animationTime,
   );
   environment.forest.visible = environment.treesVisible;
   for (const spot of environment.map.spots) {
@@ -143,4 +149,12 @@ export function buildCampus(environment: TrainingEnvironment): void {
   // Spatial batching lets frustum culling, shadow passes and rays skip distant campus blocks.
   environment.batchStaticMeshes(environment.group, 360);
   environment.shade = groundShade(environment.map, environment.group, environment.treesVisible);
+}
+
+// Let projecting piers and cornices shade the window bays. Skip the
+// closely spaced glazing, letters and rails in the cached depth passes.
+function castsFacadeShadow(geometry: THREE.BufferGeometry) {
+  if (!(geometry instanceof THREE.BoxGeometry)) return false;
+  const { width, height, depth } = geometry.parameters;
+  return depth >= 0.31 && Math.max(width, height) > 2;
 }

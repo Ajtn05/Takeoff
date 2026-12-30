@@ -1161,6 +1161,7 @@ export class TrainingWorld {
         this.camera.position.distanceToSquared(this.lastTrafficCam) > 4 ||
         this.observer.position.distanceToSquared(this.lastTrafficObs) > 4;
       if (trafficDt > 0 || trafficCamMoved) {
+        this.environment.animationTime.value += trafficDt;
         const shadowsChanged = traffic.update(
           trafficDt,
           this.camera.position,

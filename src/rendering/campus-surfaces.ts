@@ -4,7 +4,7 @@ import { campusTextures } from './campus-textures';
 
 export const LAWN = '#86ad73';
 export const PITCH = '#89b96d';
-export const RIVER = '#58989c';
+export const SOLAR = '#354357';
 
 // A single diffuse tile per finish keeps the existing material batches and
 // lets mipmapping filter the fine detail out of distant aerial views.
@@ -43,20 +43,57 @@ function tile(
 function paving(plaza: boolean) {
   const span = plaza ? 3.7 : 4;
   const slab = plaza ? 256 : 128;
-  return tile(256, span, span, [9, 7, 6, 5, 6, 9, 16], (x, y, grain) => {
-    const joint = x % slab < 2 || y % slab < 2;
+  const tones = [231, 223, 237, 228];
+  return tile(256, span, span, [13, 9, 7, 5, 6, 10, 15], (x, y, grain) => {
+    const dx = x % slab,
+      dy = y % slab;
+    const joint = Math.min(dx, dy, slab - dx, slab - dy);
     const diagonal = plaza && (Math.abs(x - y) < 2 || Math.abs(x + y - 255) < 2);
-    return (joint || diagonal ? 170 : 239) + grain;
+    const panel = tones[Math.floor(x / slab) + 2 * Math.floor(y / slab)];
+    // Broom-finished concrete, trowelled lips and grime in the saw cuts.
+    const edge = joint < 1 ? -98 : joint < 3 ? 12 : -33 / (1 + joint * 0.38);
+    const broom = !plaza && y % 3 === 1 ? 6 : 0;
+    return (diagonal ? 156 : panel + edge + broom) + grain;
   });
 }
 
 function roofing() {
-  // Sunlit folds, dark seams, slightly different sheets and overlapping ends.
-  const panels = [234, 222, 232, 227, 238, 224, 234, 228];
-  return tile(256, 6.4, 6.4, [8, 6, 4, 4, 5, 5, 7], (x, y, grain) => {
-    const seam = x % 16;
-    const fold = seam < 2 ? -42 : seam < 4 ? 23 : 0;
-    return panels[Math.floor(x / 32)] + fold + grain - (y < 2 ? 30 : 0);
+  // Sixteen 80 cm sheets. Runoff collects along the raised folds and below
+  // the fasteners. Broad, faded strips remain legible in the aerial mipmaps.
+  const panels = [235, 221, 230, 225, 236, 211, 228, 221, 226, 237, 230, 226, 216, 232, 225, 219];
+  const streaks = noiseTile(128, [6, 5, 4, 3, 2], 807);
+  return tile(512, 12.8, 12.8, [10, 7, 6, 5, 4, 4, 6, 8], (x, y, grain) => {
+    const rib = x % 16;
+    const fold = rib < 1 ? -55 : rib < 3 ? 26 : rib === 3 ? -18 : 0;
+    const lap = y % 256;
+    const join = lap < 2 ? -47 : lap === 2 ? 14 : -16 * Math.max(0, 1 - lap / 18);
+    const bolt = (y + 6) % 64;
+    const run = rib === 4 ? (bolt === 0 ? -53 : -20 * Math.max(0, 1 - bolt / 22)) : 0;
+    const streak = streaks[128 * (x % 128) + (y >> 2)];
+    return panels[x >> 5] + fold + join + run + grain + streak;
+  });
+}
+
+function membrane() {
+  // Offset the ends of adjacent membrane rolls on the larger flat roofs.
+  return tile(512, 16, 16, [15, 11, 8, 4, 6, 6, 7, 10], (x, y, grain) => {
+    const row = y >> 5;
+    const seam = Math.min(y % 32, (x + 83 * row) % 256);
+    return 227 + grain - (seam === 0 ? 34 : seam < 3 ? 9 : 0) + (row % 3) * 3;
+  });
+}
+
+function photovoltaic() {
+  // One landscape module, including the aluminium frame, cell gaps and
+  // silver busbars. The glazing still reflects the campus and daylight.
+  return tile(256, 1, 1, [4, 2, 2, 1], (x, y, grain) => {
+    const margin = Math.min(x, 255 - x, y / 2, (255 - y) / 2);
+    if (margin < 2) return margin < 1 ? 122 : 192;
+    const u = (x - 2) % 21,
+      v = (y - 4) % 41;
+    const wire = u === 0 || v < 2 ? 35 : u % 7 === 0 ? 12 : 0;
+    const tone = grain + wire + ((Math.floor(x / 21) * 13 + Math.floor(y / 41) * 3) % 9);
+    return [30 + tone, 43 + tone, 60 + tone];
   });
 }
 
@@ -64,25 +101,36 @@ const finishes = {
   granules: () => tile(256, 5, 5, [12, 8, 8, 9, 12, 19, 43], (_, __, grain) => 229 + grain),
   plaza: () => paving(true),
   path: () => paving(false),
+  steps: () =>
+    tile(
+      256,
+      2,
+      2.56,
+      [11, 10, 8, 7, 6, 8, 16],
+      (_, y, grain) => (y % 32 < 3 ? 120 : y % 32 < 6 ? 252 : 224) + grain,
+    ),
   roofing,
-  river: () =>
-    tile(512, 40, 13, [15, 13, 11, 13, 16, 17, 14, 8], (_, __, wave) => {
-      const glint = Math.max(0, wave - 18);
-      return [206 + wave + glint * 3, 225 + wave, 229 + wave];
-    }),
+  membrane,
+  photovoltaic,
 };
 type Finish = keyof typeof finishes;
+// The mapped reds identify distinct finishes. Weathered paint is paler
+// and warmer than a fresh enamel, especially under full daylight.
+export const weatheredRoof: Record<string, string> = {
+  '#a4434b': '#9d5345',
+  '#a65343': '#ab624c',
+  '#974748': '#935448',
+  '#773e42': '#7c4940',
+  '#924449': '#8e5043',
+  '#8d4544': '#905045',
+};
 const palette: Record<Finish, string[]> = {
-  granules: ['#697e73', '#44779b'],
+  granules: ['#697e73', '#44779b', '#c4c1ac', '#e4e0cb', '#ac9c81', '#d4ac50'],
   plaza: ['#bdafa0'],
   path: ['#c9c2b1'],
+  steps: ['#a7a59a'],
   roofing: [
-    '#a4434b',
-    '#a65343',
-    '#974748',
-    '#773e42',
-    '#924449',
-    '#8d4544',
+    ...Object.keys(weatheredRoof),
     '#a34e38',
     '#c7d0d3',
     '#e5decd',
@@ -91,8 +139,13 @@ const palette: Record<Finish, string[]> = {
     '#aab5b6',
     '#749378',
     '#79967c',
+    '#588077',
+    '#627975',
+    '#657b72',
+    '#b9bba9',
   ],
-  river: [RIVER],
+  membrane: ['#e7e5db', '#deded5', '#c6c4b8', '#dbd8cc', '#957869'],
+  photovoltaic: [SOLAR],
 };
 
 const textures = new Map<Finish, THREE.DataTexture>();
@@ -112,9 +165,10 @@ export function lawnMaterial(terrain = false, pitch = false, fadeHorizon = terra
     // Fade the outer terrain extension into the sky, rather than cutting
     // a straight horizon across the foot of the distant mountains.
     transparent: fadeHorizon,
-    color: terrain ? '#ffffff' : pitch ? '#547d37' : '#517433',
+    color: terrain ? '#ffffff' : pitch ? '#607b43' : '#5a713d',
     map: campusTextures.grass,
   });
+  material.userData.turf = !fadeHorizon;
   material.customProgramCacheKey = () =>
     pitch ? 'mown' : terrain ? (fadeHorizon ? 'terrain-fade' : 'terrain') : 'lawn';
   material.onBeforeCompile = (shader) => {

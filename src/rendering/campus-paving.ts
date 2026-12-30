@@ -17,14 +17,21 @@ import type { TrainingEnvironment } from './training-environment';
 import { DORM_CIRCLE } from '../maps/residences';
 import { buildingParts, GESU_PLAZA, GYM_APRON } from '../maps/landmarks';
 import type { RoadPose } from '../maps/traffic';
-import { GYM_PLANTERS } from '../maps/vegetation';
-import { distanceToSegmentSq } from '../maps/streets';
+import { GYM_PLANTERS, PlantingGrid } from '../maps/vegetation';
 import { POP_UP, POP_APRON, POP_BAYS, popUpFrame } from '../maps/katipunan-venues';
 import { appendTerrainSurface, terrainSurface } from './terrain';
-
-const asphalt = '#656966',
-  paint = '#e4e0cb';
-type Pave = (points: MapPoint[], color: string, lift: number) => void;
+import {
+  asphalt,
+  campusAsphalt,
+  loopDetail,
+  paint,
+  parkingConcrete,
+  roadCoordinates,
+  type Pave,
+  type PavingBatch,
+  type Junctions,
+} from './campus-road-detail';
+import { LAWN } from './campus-surfaces';
 
 function dormitoryDrives(pave: Pave) {
   const loop = (center: MapPoint, r: number) =>
@@ -41,7 +48,7 @@ function dormitoryDrives(pave: Pave) {
     [[170.3, 43.95], 3.9],
   ] as const) {
     pave(loop([...center], r), '#d4ac50', 0.077);
-    pave(loop([...center], r - 0.21), '#789250', 0.085);
+    pave(loop([...center], r - 0.21), LAWN, 0.085);
   }
   for (const span of roadSpans(
     [
@@ -70,33 +77,82 @@ function dormitoryDrives(pave: Pave) {
   }
 }
 
-type Bay = (x: number, z: number, dx: number, dz: number) => void;
+type Bay = (x: number, z: number, dx: number, dz: number, interior?: boolean) => boolean;
+
+// Estimate stalls along straight edges. Test all four corners and reserve
+// the footprint before painting either side, including for an empty bay.
+function parkingRow(
+  lot: MapPoint[],
+  a: MapPoint,
+  b: MapPoint,
+  side: number,
+  setback: number,
+  pave: Pave,
+  park: Bay,
+) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const dx = (b[0] - a[0]) / len,
+    dz = (b[1] - a[1]) / len;
+  const interior = setback > 0;
+  let previous = false;
+  for (let s = 5.8; s < len - 5.3; s += 2.6) {
+    const at = (along: number, depth: number): MapPoint => [
+      a[0] + (s + along) * dx - (setback + depth) * dz * side,
+      a[1] + (s + along) * dz + (setback + depth) * dx * side,
+    ];
+    const near = interior ? 0 : 0.4;
+    const bay = [at(-1.3, near), at(-1.3, 4.95), at(1.3, 4.95), at(1.3, near)];
+    if (
+      !bay.every((p) => pointInPolygon(...p, lot)) ||
+      !park(...at(0, interior ? 2.5 : 2.7), -dz * side, dx * side, interior)
+    ) {
+      previous = false;
+      continue;
+    }
+    if (!previous) pave(roadSpans([bay[0], bay[1]], 0.085)[0], '#c4c1ac', 0.044);
+    pave(roadSpans([bay[2], bay[3]], 0.085)[0], '#c4c1ac', 0.044);
+    previous = true;
+  }
+}
+
+// On large lots the perimeter alone misses most of the parking. Lay out
+// the interior rows from the surveyed aisles, keeping junctions clear.
+function aisleParking(environment: TrainingEnvironment, pave: Pave, park: Bay) {
+  const features = environment.map.data!.features;
+  const lots = features.filter((f) => f.kind === 'parking');
+  for (const road of features) {
+    if (
+      road.kind !== 'road' ||
+      road.type !== 'service' ||
+      road.area ||
+      road.name ||
+      road.cycleLane ||
+      (road.service && road.service !== 'parking_aisle')
+    )
+      continue;
+    const setback = campusRoadWidth(road) / 2 + 0.36;
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1],
+        b = road.points[i];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 19) continue;
+      const lot = lots.find((f) => pointInPolygon((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, f.points));
+      if (!lot) continue;
+      for (const side of [-1, 1]) parkingRow(lot.points, a, b, side, setback, pave, park);
+    }
+  }
+}
 
 function parking(points: MapPoint[], pave: Pave, park: Bay) {
   pave(points, '#898981', 0.036);
-  // Estimate bay spacing along straight edges, within the mapped lot.
   for (let i = 0; i < points.length; i++) {
-    const [x, z] = points[i],
-      [u, v] = points[(i + 1) % points.length];
-    const length = Math.hypot(u - x, v - z);
+    const a = points[i],
+      b = points[(i + 1) % points.length];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (length < 17) continue;
-    const dx = (u - x) / length,
-      dz = (v - z) / length;
-    const side = pointInPolygon((x + u) / 2 - dz, (z + v) / 2 + dx, points) ? 1 : -1;
-    let previous = false;
-    for (let d = 4.5; d < length - 4; d += 2.6) {
-      const at = (s: number): MapPoint => [x + d * dx - s * dz * side, z + d * dz + s * dx * side];
-      if (!pointInPolygon(...at(5), points) || !pointInPolygon(...at(2.5), points)) {
-        previous = false;
-        continue;
-      }
-      if (previous) {
-        const [px, pz] = at(2.7);
-        park(px - 1.3 * dx, pz - 1.3 * dz, -dz * side, dx * side);
-      }
-      previous = true;
-      pave(roadSpans([at(0.65), at(4.9)], 0.085)[0], '#c4c1ac', 0.041);
-    }
+    const dx = (b[0] - a[0]) / length,
+      dz = (b[1] - a[1]) / length;
+    const side = pointInPolygon((a[0] + b[0]) / 2 - dz, (a[1] + b[1]) / 2 + dx, points) ? 1 : -1;
+    parkingRow(points, a, b, side, 0, pave, park);
   }
 }
 
@@ -158,53 +214,65 @@ function canopy(environment: TrainingEnvironment, walk: CoveredWalk) {
 }
 
 export function buildPaving(environment: TrainingEnvironment) {
-  const surfaces = new Map<string, { color: string; positions: number[]; uv: number[] }>();
-  const pave: Pave = (points, color, lift) => {
+  const surfaces = new Map<string, PavingBatch>();
+  function pave(points: MapPoint[], color: string, lift: number, thickness = 0) {
     const [x, z] = points[0];
     const key = `${color}|${Math.floor(x / 360)},${Math.floor(z / 360)}`;
     let batch = surfaces.get(key);
     if (!batch) {
-      batch = { color, positions: [], uv: [] };
+      batch = { color, positions: [], uv: [], lanes: color === asphalt ? [] : undefined };
       surfaces.set(key, batch);
     }
-    appendTerrainSurface(points, environment.map, lift, batch.positions, batch.uv);
-  };
+    const start = batch.positions.length;
+    appendTerrainSurface(points, environment.map, lift, batch.positions, batch.uv, thickness);
+    if (batch.lanes)
+      for (let i = start; i < batch.positions.length; i += 3) batch.lanes.push(0, 0, 0, 0);
+    return { batch, start };
+  }
   const { ground, spots, data } = environment.map;
   const cars: RoadPose[] = [];
   // Several lots overlap drive aisles or have two marked edges facing
   // one another. Reserve space along the length of each accepted car.
-  const occupied: MapPoint[] = spots.map(({ pad }) => [pad.x, pad.z]);
+  const occupied = new PlantingGrid();
+  for (const { pad } of spots) occupied.add([[pad.x, pad.z]], 2.48);
+  for (const { point } of environment.map.fixtures!.poles) occupied.add([point], 1.38);
   for (const [x, z] of GYM_PLANTERS) {
     const bed = (r: number): MapPoint[] =>
       Array.from({ length: 12 }, (_, k) => [
         x + 1.34 * r * Math.cos((k * Math.PI) / 6),
         z + 2.21 * r * Math.sin((k * Math.PI) / 6),
       ]);
-    for (const t of [-1, 0, 1]) occupied.push([x, z + t]);
+    for (const t of [-1, 0, 1]) occupied.add([[x, z + t]], 2.48);
     pave(bed(1), '#b6b1a2', 0.123);
     pave(bed(0.9), '#554c35', 0.129);
   }
-  const roads = data!.features
-    .filter((f) => f.kind === 'road' && !f.area)
-    .flatMap((f) => {
-      const r = campusRoadWidth(f) / 2 + 1;
-      return f.points.slice(1).map((b, i) => ({ a: f.points[i], b, r }));
-    });
-  const sidewalks = environment.map
-    .surroundings!.data.streets.filter((s) => s.avenue && !s.bridge)
-    .flatMap((s) => s.points.slice(1).map((b, i) => ({ a: s.points[i], b, r: s.width / 2 + 3.5 })));
-  roads.push(...sidewalks);
-  const park: Bay = (x, z, dx, dz) => {
+  const junctions: Junctions = new Map();
+  for (const road of data!.features) {
+    if (road.kind !== 'road' || road.area) continue;
+    const width = campusRoadWidth(road);
+    occupied.road(road.points, width / 2 + 1);
+    for (const point of road.points) {
+      const key = point.join(',');
+      const join = junctions.get(key) ?? { point, width: 0, count: 0, walk: 0 };
+      if (isWalk(road)) join.walk = Math.max(join.walk, width);
+      else {
+        join.width = Math.max(join.width, width);
+        join.count++;
+      }
+      junctions.set(key, join);
+    }
+  }
+  for (const street of environment.map.surroundings!.data.streets)
+    if (street.avenue && !street.bridge) occupied.road(street.points, street.width / 2 + 3.5);
+  const park: Bay = (x, z, dx, dz, interior = false) => {
     const seed = Math.sin(19.91 * x + 3.77 * z) * 42391.09;
     if (environment.map.fixtures!.shelters.some((s) => overlapsFootprint(x, z, s.footprint, 3)))
-      return;
-    if (Math.abs(seed % 1) > 0.69) return;
+      return false;
     const footprint: MapPoint[] = [-1.48, 0, 1.48].map((t) => [x + t * dx, z + t * dz]);
-    for (const [u, v] of footprint) {
-      if (occupied.some(([ox, oz]) => (ox - u) ** 2 + (oz - v) ** 2 < 2.48 ** 2)) return;
-      if (roads.some(({ a, b, r }) => distanceToSegmentSq(u, v, a, b) < r * r)) return;
-    }
-    occupied.push(...footprint);
+    if (footprint.some(([u, v]) => occupied.blocked(u, v))) return false;
+    // Reserve empty stalls as well so a crossing row cannot be painted on top.
+    for (const point of footprint) occupied.add([point], 2.48);
+    if (Math.abs(seed % 1) > (interior ? 0.57 : 0.69)) return true;
     const sign = seed > 0 ? -1 : 1;
     const pitch = Math.atan((ground(x + dx * 2, z + dz * 2) - ground(x - dx * 2, z - dz * 2)) / 4);
     cars.push({
@@ -214,6 +282,7 @@ export function buildPaving(environment: TrainingEnvironment) {
       yaw: Math.atan2(-dx * sign, -dz * sign),
       pitch: sign * pitch,
     });
+    return true;
   };
   parking(NORTH_PARKING, pave, park);
   for (let z = 485; z < 551; z += 2.65) {
@@ -238,7 +307,6 @@ export function buildPaving(environment: TrainingEnvironment) {
   pave(GESU_PLAZA, '#bdafa0', 0.062);
   pave(GYM_APRON, '#898981', 0.036);
   for (const link of SEC_LINKS) pave(link, '#c9c2b1', 0.05);
-  const junctions = new Map<string, { point: MapPoint; width: number; count: number }>();
   for (const f of environment.map.data!.features) {
     if (f.kind === 'building') {
       for (const part of buildingParts(f))
@@ -264,16 +332,15 @@ export function buildPaving(environment: TrainingEnvironment) {
       continue;
     }
     const width = campusRoadWidth(f);
-    for (const span of roadSpans(f.points, width)) pave(span, color, path ? 0.05 : 0.065);
-    if (path) continue;
-    for (const point of f.points) {
-      const key = point.join(',');
-      const join = junctions.get(key) ?? { point, width, count: 0 };
-      join.width = Math.max(join.width, width);
-      join.count++;
-      junctions.set(key, join);
+    const spans = roadSpans(f.points, width);
+    let distance = 0;
+    for (const span of spans) {
+      const { batch, start } = pave(span, color, path ? 0.05 : 0.065);
+      distance += roadCoordinates(f, span, distance, batch, start);
     }
+    if (path) continue;
     if (f.cycleLane) {
+      loopDetail(f, spans, junctions, pave);
       // The direction of each one-way OSM way defines the right-hand lane.
       for (const side of f.oneway ? [1] : [-1, 1])
         for (const stripe of roadSpans(f.points, 0.12, side * (width / 2 - 1.35)))
@@ -305,9 +372,10 @@ export function buildPaving(environment: TrainingEnvironment) {
         z + (width / 2) * Math.sin((i * Math.PI) / 6),
       ]),
       asphalt,
-      0.065,
+      0.068,
     );
   }
+  aisleParking(environment, pave, park);
   shopParking(environment, pave, park);
   const city = environment.map.surroundings!.data;
   const popUp = city.buildings.find((b) => b.id === POP_UP);
@@ -319,8 +387,7 @@ export function buildPaving(environment: TrainingEnvironment) {
     if (lot) {
       for (const street of city.streets) {
         if (!street.points.some((p) => pointInPolygon(...p, lot))) continue;
-        for (let j = 1; j < street.points.length; j++)
-          roads.push({ a: street.points[j - 1], b: street.points[j], r: street.width / 2 + 0.7 });
+        occupied.road(street.points, street.width / 2 + 0.7);
       }
       parking(lot, pave, park);
     }
@@ -339,15 +406,25 @@ export function buildPaving(environment: TrainingEnvironment) {
       );
     }
   }
-  for (const { color, positions, uv } of surfaces.values()) {
+  const roadMaterial = campusAsphalt();
+  const carPark = parkingConcrete();
+  for (const { color, positions, uv, lanes } of surfaces.values()) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geometry.computeVertexNormals();
     const surface = environment.mesh(geometry, color, [0, 0, 0]);
+    if (lanes) {
+      geometry.setAttribute('lane', new THREE.Float32BufferAttribute(lanes, 4));
+      surface.material = roadMaterial;
+      surface.userData.ownedMaterial = true;
+    } else if (color === '#898981') {
+      surface.material = carPark;
+      surface.userData.ownedMaterial = true;
+    }
     surface.castShadow = false;
     surface.userData.ground = true;
-    // Paving sits 3–9 cm above terrain; terrain handles ground raycasting.
+    // Kerbs and paint follow the terrain, which handles ground raycasting.
     surface.raycast = () => {};
   }
   for (const walk of environment.map.walks!) canopy(environment, walk);

@@ -283,12 +283,18 @@ export function buildFacades(
       const uv = pane.geometry.getAttribute('uv');
       // Integer offsets preserve the repeating glass texture and give each
       // window run its own stable set of occupied rooms.
-      const tileX = Math.round(pane.position.x + pane.position.z);
+      // Keep a full room behind the four casements of a classroom bay.
+      // Narrow strips such as stair lights see just the middle panes.
+      const classroom = color === CLASSROOM;
+      const columns =
+        classroom && w >= 3.6 ? 4 * Math.round(w / 6) : Math.max(1, Math.round(w / 1.5));
+      const seed = Math.round(pane.position.x + pane.position.z);
+      const tileX = classroom ? seed * 4 + Math.floor(Math.max(0, 4 - columns) / 2) : seed;
       const tileY = Math.round(pane.position.y);
       for (let k = 0; k < uv.count; k++)
         uv.setXY(
           k,
-          tileX + uv.getX(k) * Math.max(1, Math.round(w / 1.5)),
+          tileX + uv.getX(k) * columns,
           tileY + uv.getY(k) * Math.max(1, Math.round(high / 2.8)),
         );
     };

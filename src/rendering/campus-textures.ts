@@ -11,6 +11,7 @@ const sources = {
   leaves: new URL('./textures/canopy.webp', import.meta.url),
   acacia: new URL('./textures/acacia.webp', import.meta.url),
   billboards: new URL('./textures/billboards.webp', import.meta.url),
+  academic: new URL('./textures/academic.webp', import.meta.url),
   shops: new URL('./textures/shops.webp', import.meta.url),
   retail: new URL('./textures/retail.webp', import.meta.url),
   venues: new URL('./textures/venues.webp', import.meta.url),

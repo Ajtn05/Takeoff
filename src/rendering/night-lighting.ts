@@ -23,31 +23,6 @@ export function lampLens(mesh: THREE.Mesh, color: string, intensity = 2.2) {
   mesh.castShadow = false;
 }
 
-// A repeated window texture spans several rooms. Keep the blinds and mullions
-// dark and vary occupancy per tile, independent of the camera or frame time.
-export function litWindows(material: THREE.MeshStandardMaterial) {
-  nightEmission(material, '#ffd197', 1.25);
-  const compile = material.onBeforeCompile;
-  const key = material.customProgramCacheKey();
-  material.customProgramCacheKey = () => key + ':lit-windows';
-  material.onBeforeCompile = (shader, renderer) => {
-    compile.call(material, shader, renderer);
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      /* glsl */ `
-        #include <emissivemap_fragment>
-        vec2 room = floor(vMapUv);
-        vec2 pane = fract(vMapUv);
-        float seed = fract(sin(dot(room, vec2(36.31, 78.233)) + 1.7) * 4375.55);
-        float frame = min(min(pane.x, 1. - pane.x), min(pane.y, 1. - pane.y));
-        frame = min(frame, abs(pane.x - 0.5));
-        float glass = smoothstep(.018, .04, frame) * (1. - smoothstep(.34, .49, diffuseColor.g));
-        totalEmissiveRadiance *= glass * smoothstep(.52, .83, seed) * (.23 + 1.65 * diffuseColor.g);
-      `,
-    );
-  };
-}
-
 export class NightLighting {
   readonly strength = { value: 0 };
   private lamps = new Set<LampMaterial>();

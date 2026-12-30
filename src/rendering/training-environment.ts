@@ -18,6 +18,7 @@ export class TrainingEnvironment extends SceneBuilder {
   map = PRACTICE_MAP;
   spot = PRACTICE_MAP.spots[0];
   forest?: THREE.Group;
+  readonly animationTime = new THREE.Uniform(0);
   traffic?: CampusTraffic;
   shade?: ReturnType<typeof groundShade>;
   readonly courseMarkers = new Map<string, (THREE.Mesh | THREE.Line)[][]>();
@@ -115,6 +116,7 @@ export class TrainingEnvironment extends SceneBuilder {
     this.selectedLandmark = undefined;
     this.courseMarkers.clear();
     this.forest = undefined;
+    this.animationTime.value = 0;
     this.traffic = undefined;
     this.shade?.texture.dispose();
     this.shade = undefined;

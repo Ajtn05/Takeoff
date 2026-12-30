@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { TrainingMap } from '../maps/maps';
 import { lampReach } from '../maps/campus-fixtures';
+import { campusRoadWidth, COLLEGE_APPROACHES, DORM_PATHS, SEC_LINKS } from '../maps/campus-roads';
 import type { MapPoint } from '../flight/simulation';
+import { noiseTile } from './noise';
 
 const SIZE = 2048;
 const coverageCache = new WeakMap<TrainingMap, Uint8Array<ArrayBuffer>>();
@@ -80,9 +82,12 @@ function coverage(map: TrainingMap) {
   if (cached) return cached;
   const pixels = new Uint8Array(SIZE * SIZE * 4);
   const half = SIZE / 2;
-  function foundation(points: MapPoint[]) {
+  function foundation(points: MapPoint[], verge?: number) {
     if (Math.abs(points[0][0]) > 1100 || Math.abs(points[0][1]) > 1100) return;
-    let [ax, az] = points[points.length - 1];
+    // A closed footprint gets a contact shadow. An open centreline
+    // contributes a narrower band at both edges of the paving.
+    const margin = verge === undefined ? 8 : verge + 2;
+    let [ax, az] = points[verge ? 0 : points.length - 1];
     for (let p = 0; p < points.length; p++) {
       const [bx, bz] = points[p];
       const dx = bx - ax;
@@ -93,10 +98,10 @@ function coverage(map: TrainingMap) {
         const maxX = ax > bx ? ax : bx;
         const minZ = az < bz ? az : bz;
         const maxZ = az > bz ? az : bz;
-        const left = Math.max(-half, Math.floor(minX - 8));
-        const right = Math.min(half, Math.ceil(maxX + 8));
-        const low = Math.max(-half, Math.floor(minZ - 8));
-        const high = Math.min(half, Math.ceil(maxZ + 8));
+        const left = Math.max(-half, Math.floor(minX - margin));
+        const right = Math.min(half, Math.ceil(maxX + margin));
+        const low = Math.max(-half, Math.floor(minZ - margin));
+        const high = Math.min(half, Math.ceil(maxZ + margin));
         if (left < right && low < high) {
           const invLengthSq = 1 / lengthSq;
           for (let z = low; z < high; z++) {
@@ -111,7 +116,10 @@ function coverage(map: TrainingMap) {
               const ez = v - dz * t;
               const d2 = ex * ex + ez * ez;
               // Two falloffs for a dark contact line and a wider penumbra.
-              const light = 151 / (1 + 1.6 * d2) + 61 / (1 + 0.097 * d2);
+              const light =
+                verge === undefined
+                  ? 151 / (1 + 1.6 * d2) + 61 / (1 + 0.097 * d2)
+                  : 86 * Math.max(0, 1 - Math.abs(Math.sqrt(d2) - verge) * 0.68) ** 2;
               if (light > pixels[idx]) pixels[idx] = light;
             }
           }
@@ -121,7 +129,14 @@ function coverage(map: TrainingMap) {
       az = bz;
     }
   }
-  for (const f of map.data!.features) if (f.kind === 'building') foundation(f.points);
+  for (const f of map.data!.features) {
+    if (f.kind === 'building') foundation(f.points);
+    if (f.kind === 'road') foundation(f.points, f.area ? 0 : campusRoadWidth(f) / 2);
+    if (f.kind === 'parking') foundation(f.points, 0);
+  }
+  for (const [a, b, c, d] of [...COLLEGE_APPROACHES, ...DORM_PATHS, ...SEC_LINKS]) {
+    foundation([a, b, c, d], 0);
+  }
   for (const b of map.surroundings!.buildings)
     if (!b.detail || b.min[1] < b.detail.base) foundation(b.footprint!);
 
@@ -134,7 +149,7 @@ function coverage(map: TrainingMap) {
     const r = height * (!setting ? 1.12 : form === 'mast' ? 0.44 : form === 'shrub' ? 1.6 : 0.66);
     const r2 = r * r;
     const invR2 = 1 / r2;
-    const intensity = form === 'palm' ? 58 : 137;
+    const intensity = form === 'palm' ? 54 : 110;
     const contact = form === 'shrub' ? 0.76 : setting ? 2.05 : 3.1;
     const contact2 = contact * contact;
     const invContact2 = 1 / contact2;
@@ -196,6 +211,19 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  const mottling = noiseTile(256, [59, 41, 29, 22, 17, 11, 9], 2771);
+  const soil = new THREE.DataTexture(
+    Uint8Array.from(mottling, (n) => THREE.MathUtils.clamp(128 + n, 0, 255)),
+    256,
+    256,
+    THREE.RedFormat,
+  );
+  soil.wrapS = soil.wrapT = THREE.RepeatWrapping;
+  soil.minFilter = THREE.LinearMipmapLinearFilter;
+  soil.magFilter = THREE.LinearFilter;
+  soil.generateMipmaps = true;
+  soil.needsUpdate = true;
+  texture.addEventListener('dispose', () => soil.dispose());
   const night = { value: 0 };
   const trees = { value: visible ? 1 : 0 };
   const materials = new Map<THREE.Material, THREE.Material>();
@@ -277,6 +305,10 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
           return;
         }
         shader.uniforms.treeCover = trees;
+        if (original.userData.turf) {
+          shader.uniforms.soil = { value: soil };
+          shader.fragmentShader = 'uniform sampler2D soil;\n' + shader.fragmentShader;
+        }
         shader.vertexShader =
           lampUv +
           'varying vec2 groundUv;\n' +
@@ -297,8 +329,9 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
             #include <color_fragment>
             vec2 occ = texture2D(coverage, groundUv).rg;
             float boundary = max(abs(groundUv.x-.5), abs(groundUv.y-.5));
-            float shade = min(.83, occ.r + treeCover * occ.g);
+            float shade = min(.77, occ.r + treeCover * occ.g);
             float coverageFade = 1. - smoothstep(.455, .50, boundary);
+            ${original.userData.turf ? meadow : ''}
             diffuseColor.rgb *= 1. - shade * coverageFade;
             totalEmissiveRadiance += diffuseColor.rgb * streetLight();
           `,
@@ -311,3 +344,21 @@ export function groundShade(map: TrainingMap, parent: THREE.Group, visible: bool
   });
   return { texture, trees, night };
 }
+
+// Fine turf and coarser, irregular patches of growth use the same world
+// coordinates on both sides of a field boundary. Foot traffic and roots
+// wear the grass away most where the contact mask meets a verge or trunk.
+const meadow = /* glsl */ `
+  float broad = texture2D(soil,vMapUv * .047).r;
+  float tufts = texture2D(soil,mat2(.39,.24,-.24,.39) * vMapUv).r;
+  float straw = .6 * broad + .4 * tufts + .58 * (patchColor.g - turf.g);
+  float dry = smoothstep(.52,.80,straw);
+  float path = smoothstep(.036,.32,occ.r);
+  float roots = treeCover * smoothstep(.56,1.,occ.g);
+  float worn = max(path,roots) * coverageFade * smoothstep(.24,.71,tufts+patchColor.r-.09);
+  vec3 earth = vec3(.177,.114,.056) * (.44+3.1*turf.r);
+  diffuseColor.rgb *= mix(vec3(.79,.89,.94),vec3(1.23,1.08,1.),broad);
+  diffuseColor.rgb *= .70+.6*tufts;
+  diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.205,.176,.064)*(.5+3.7*turf.g),dry*.73);
+  diffuseColor.rgb = mix(diffuseColor.rgb,earth,worn*.86);
+`;

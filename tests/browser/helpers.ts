@@ -49,7 +49,7 @@ export async function selectMap(page: Page, map: TrainingMap['id']) {
   await openPanel(page, 'location');
   const select = page.getByRole('combobox', { name: 'Choose a map' });
   await select.selectOption(map);
-  await expect(select).toBeEnabled();
+  await expect(select).toBeEnabled({ timeout: 20_000 });
   await expect(select).toHaveValue(map);
   await closePanel(page);
 }

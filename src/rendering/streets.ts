@@ -8,7 +8,7 @@ import { campusTextures } from './campus-textures';
 import type { Vertex } from '../maps/building-geometry';
 import { triangleMesh } from './architectural-detail';
 import { buildFootbridge } from './footbridges';
-import { RIVER } from './campus-surfaces';
+import { buildRiver } from './river';
 import { appendTerrainSurface } from './terrain';
 import type { TrainingEnvironment } from './training-environment';
 
@@ -229,8 +229,7 @@ export function buildStreets(env: TrainingEnvironment) {
       }
     }
   }
-  for (const span of roadSpans([...data.river, data.river[0]], 2.6)) pave(span, '#9a9873', 0.05);
-  pave(data.river, RIVER, 0.035);
+  buildRiver(env);
   const northbound = avenueMaterial(false),
     southbound = avenueMaterial(true);
   for (const { color, positions, uv, lane } of batches.values()) {
@@ -299,8 +298,18 @@ function buildBridges(env: TrainingEnvironment) {
         mesh.rotation.y = Math.atan2(z - v, u - x);
         mesh.rotation.z = Math.atan2(delta, length);
       };
-      rail(-thickness / 2, thickness, 0.27, '#babbb4');
-      rail(0.39, 0.78, 0.26, '#b6b3a8');
+      if (street.avenue) {
+        rail(-thickness / 2, thickness, 0.27, '#babbb4');
+        rail(0.39, 0.78, 0.26, '#b6b3a8');
+      } else {
+        // Recess the girder web between the two concrete flanges. The
+        // fascia, drip groove and parapet stay within the original span.
+        rail(-thickness / 2, thickness - 0.4, 0.17, '#6f695f');
+        rail(-thickness + 0.115, 0.23, 0.26, '#999589');
+        rail(-0.115, 0.23, 0.26, '#b1b3ac');
+        rail(0.35, 0.7, 0.22, '#aaa89e');
+        rail(0.73, 0.1, 0.26, '#d4d2c9');
+      }
     }
   }
   for (const { min, max, name } of piers) {
@@ -310,7 +319,25 @@ function buildBridges(env: TrainingEnvironment) {
     const center: Vertex = [(max[0] + min[0]) / 2, (max[1] + min[1]) / 2, (max[2] + min[2]) / 2];
     if (name === 'Katipunan footbridge pier')
       env.mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 16), '#dccfb3', center);
-    else env.box([w, h, d], '#bbb9ac', center);
+    else if (
+      name === 'Marikina river bridge pier' &&
+      pointInPolygon(center[0], center[2], env.map.surroundings!.data.river)
+    ) {
+      // Algae at the waterline, old flood marks and a shaded bearing block.
+      const layers = [
+        [0.66, '#6f695f'],
+        [0.9, '#888477'],
+        [1.13, '#999589'],
+        [h - 0.6, '#b1b3ac'],
+        [h, '#898981'],
+      ] as const;
+      let bottom = 0;
+      for (const [cap, color] of layers) {
+        if (cap <= bottom) continue;
+        env.box([w, cap - bottom, d], color, [center[0], min[1] + (bottom + cap) / 2, center[2]]);
+        bottom = cap;
+      }
+    } else env.box([w, h, d], '#bbb9ac', center);
     env.box([w + 0.22, 0.34, d + 0.22], concrete, [
       (min[0] + max[0]) / 2,
       max[1] - 0.17,

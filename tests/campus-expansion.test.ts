@@ -16,6 +16,10 @@ import { buildingParts, footprintCenter, roofHeight } from '../src/maps/landmark
 import { buildingBase } from '../src/maps/residences';
 import { loadCampus, type TrainingMap } from '../src/maps/maps';
 import { buildCampusBuilding } from '../src/rendering/campus-buildings';
+import { buildRiver } from '../src/rendering/river';
+import { applyDistrictGround } from '../src/rendering/district-ground';
+import { campusTextures } from '../src/rendering/campus-textures';
+import { TrainingEnvironment } from '../src/rendering/training-environment';
 import { districtGeometry, type DistrictBuilding } from '../src/rendering/surroundings';
 import { COURTS, LS_POOL } from '../src/maps/campus-facilities';
 import { DECK_THICKNESS } from '../src/maps/surroundings';
@@ -138,6 +142,91 @@ test('the enlarged flight area spans Katipunan and the Marikina River and ends i
   for (const pier of piers) {
     const [x, y, z] = pier.min;
     assert.ok(hit([x + 1.2, z + 1.2], (y + pier.max[1]) / 2));
+  }
+});
+
+test('the river surface follows both clipped bends and clears the bridge deck', () => {
+  const env = new TrainingEnvironment();
+  env.map = map;
+  buildRiver(env);
+  const water = env.group.getObjectByName('Marikina River');
+  assert.ok(water instanceof THREE.Mesh);
+  // The visual overlay normally leaves picking to the terrain.
+  const probe = new THREE.Mesh(water.geometry, water.material);
+  const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+  const height = (x: number, z: number) => {
+    ray.ray.origin.set(x, 100, z);
+    return ray.intersectObject(probe)[0]?.point.y;
+  };
+  const level = height(1400, 0);
+  assert.ok(level > map.ground(1400, 0) && level < map.ground(1400, 0) + 0.05);
+  for (const [x, z] of [
+    [570, 1060],
+    [1530, 422.5],
+    [1630, 1240],
+  ])
+    assert.ok(Math.abs(height(x, z) - level) < 1e-4);
+  // The map extract connects the bends along its crop line only.
+  assert.equal(height(1100, 1275), undefined);
+  const bridge = map.surroundings!.decks.find((d) =>
+    pointInPolygon(1530, 422.5, d.obstacle.footprint!),
+  )!;
+  assert.ok(bridge.obstacle.min[1] > level + 5);
+  for (const mesh of env.group.children as THREE.Mesh[]) {
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+  }
+  water.material.map.dispose();
+});
+
+test('district ground overlays paved lots around surrounding buildings while keeping campus greens clear', () => {
+  const prevConcrete = campusTextures.concrete;
+  const dummyConcrete = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  campusTextures.concrete = dummyConcrete;
+  try {
+    const material = new THREE.MeshLambertMaterial();
+    applyDistrictGround(map, material);
+    assert.ok(material.customProgramCacheKey().includes(':district-lots'));
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: '#include <begin_vertex>',
+      fragmentShader: '#include <color_fragment>',
+    };
+    material.onBeforeCompile(shader as never, {} as never);
+    const mask = shader.uniforms.districtMask.value as THREE.DataTexture;
+    const bounds = shader.uniforms.districtBounds.value as THREE.Vector4;
+    assert.ok(mask instanceof THREE.DataTexture);
+    const data = mask.image.data as Uint8Array;
+    const sample = (x: number, z: number) => {
+      const i = Math.floor(((x - bounds.x) / bounds.z) * mask.image.width);
+      const j = Math.floor(((z - bounds.y) / bounds.w) * mask.image.height);
+      const k = (j * mask.image.width + i) * 2;
+      return [data[k], data[k + 1]];
+    };
+    // Open campus ground inside the Ateneo boundary stays unmasked turf.
+    assert.deepEqual(sample(0, 0), [0, 0]);
+    // Surrounding neighborhood buildings receive paved lot coverage along their yards.
+    const { buildings, groves, clearings } = map.surroundings!.data;
+    const building = buildings.find(
+      (b) =>
+        b.points[0][0] > 700 &&
+        b.points[0][0] < 1200 &&
+        b.points[0][1] > -400 &&
+        b.points[0][1] < 400 &&
+        !groves.some((g) => pointInPolygon(...b.points[0], g)) &&
+        !clearings.some((c) => pointInPolygon(...b.points[0], c)),
+    )!;
+    const [bx, bz] = building.points[0];
+    assert.ok(sample(bx, bz)[0] > 0);
+    let disposed = false;
+    mask.addEventListener('dispose', () => {
+      disposed = true;
+    });
+    material.dispose();
+    assert.equal(disposed, true);
+  } finally {
+    campusTextures.concrete = prevConcrete;
+    dummyConcrete.dispose();
   }
 });
 
